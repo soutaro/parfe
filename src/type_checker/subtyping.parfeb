@@ -4,7 +4,7 @@ module Parfe
   module TypeChecker
     # The subtyping relation, which is nominal: a class is a subtype of its ancestors, and of the interfaces it
     # implements. What it keeps, the bounds of the scope and the ancestors that it has found, which the memos of the
-    # definitions keep, is in shared tables, so its methods are `pure`.
+    # definitions keep, is in shared tables, so its methods have no `modifies`.
     class Subtyping
       let @definitions :: Definitions
       let @bounds :: Shared::Table⟨Symbol, Types::ty⟩
@@ -23,14 +23,14 @@ module Parfe
 
       # The type parameters where the code that is checked from here on is: those of its class, and those of its method.
       # A type parameter is a subtype of what its upper bound is.
-      pure def scope(class_parameters :: view Array⟨TypeParameter⟩, method_parameters :: view Array⟨TypeParameter⟩) → void
+      def scope(class_parameters :: view Array⟨TypeParameter⟩, method_parameters :: view Array⟨TypeParameter⟩) → void
         @bounds.clear
         bounds(class_parameters, method_parameters).each { |name, bound| @bounds[name] = bound }
       end
 
       # The upper bounds of the type parameters of a class and of a method of it, by their names. A parameter of the
       # method hides the one of the class with the same name.
-      pure def bounds(class_parameters :: view Array⟨TypeParameter⟩, method_parameters :: view Array⟨TypeParameter⟩) → fresh Hash⟨Symbol, Types::ty⟩
+      def bounds(class_parameters :: view Array⟨TypeParameter⟩, method_parameters :: view Array⟨TypeParameter⟩) → fresh Hash⟨Symbol, Types::ty⟩
         let bounds = new Hash⟨Symbol, Types::ty⟩()
         let hidden = method_parameters.map { |parameter| parameter.name }
         class_parameters.each do |parameter|
@@ -50,22 +50,22 @@ module Parfe
       end
 
       # The upper bound of a type parameter in the scope, and nil of one without a bound
-      pure def upper_bound(variable :: Types::Variable) → Types::ty?
+      def upper_bound(variable :: Types::Variable) → Types::ty?
         @bounds[variable.name]
       end
 
       # The type of the values of `subject` where a type parameter of the scope is its upper bound: a value of `N < Node`
       # is a `Node`
-      pure def bounded(subject :: Types::ty) → Types::ty
+      def bounded(subject :: Types::ty) → Types::ty
         bounded_by(subject, @bounds.to_h)
       end
 
       # The same with the upper bounds of `bounds`
-      pure def bounded_by(subject :: Types::ty, bounds :: view Hash⟨Symbol, Types::ty⟩) → Types::ty
+      def bounded_by(subject :: Types::ty, bounds :: view Hash⟨Symbol, Types::ty⟩) → Types::ty
         bounded_within(subject, bounds, DEPTH)
       end
 
-      private pure def bounded_within(subject :: Types::ty, bounds :: view Hash⟨Symbol, Types::ty⟩, depth :: Integer) → Types::ty
+      private def bounded_within(subject :: Types::ty, bounds :: view Hash⟨Symbol, Types::ty⟩, depth :: Integer) → Types::ty
         decreases depth
         if bounds.empty? || depth <= 0
           return subject
@@ -91,19 +91,19 @@ module Parfe
 
       # The ancestors of the instances of a class, from the nearest: the prepended modules, the class, the mixed
       # modules, and the ancestors of the superclass. A class without superclass inherits `Object`.
-      pure def ancestors(subject :: Types::ClassInstance) → frozen Array⟨Types::ClassInstance⟩
+      def ancestors(subject :: Types::ClassInstance) → frozen Array⟨Types::ClassInstance⟩
         collect_ancestors(subject, false, DEPTH)
       end
 
       # The ancestors that the class is a subtype of: a class with a `redefine` method is not a subtype of its superclass,
       # but it is an `Object`
-      pure def supertypes(subject :: Types::ClassInstance) → frozen Array⟨Types::ClassInstance⟩
+      def supertypes(subject :: Types::ClassInstance) → frozen Array⟨Types::ClassInstance⟩
         collect_ancestors(subject, true, DEPTH)
       end
 
       # A class that inherits itself, which is an error of its declaration, has the ancestors that are found as deep as
       # `depth`
-      private pure def collect_ancestors(subject :: Types::ClassInstance, subtyping :: bool, depth :: Integer) → frozen Array⟨Types::ClassInstance⟩
+      private def collect_ancestors(subject :: Types::ClassInstance, subtyping :: bool, depth :: Integer) → frozen Array⟨Types::ClassInstance⟩
         decreases depth, 0
         # The ancestors of the classes do not change after the definitions are read
         let memos = @definitions.memos
@@ -147,17 +147,17 @@ module Parfe
       end
 
       # The ancestors of `subject` that are not found yet
-      private pure def more_ancestors(found :: view Array⟨Types::ClassInstance⟩, subject :: Types::ClassInstance, subtyping :: bool, depth :: Integer) → fresh Array⟨Types::ClassInstance⟩
+      private def more_ancestors(found :: view Array⟨Types::ClassInstance⟩, subject :: Types::ClassInstance, subtyping :: bool, depth :: Integer) → fresh Array⟨Types::ClassInstance⟩
         decreases depth, 1
         collect_ancestors(subject, subtyping, depth).reject { |ancestor| found.any? { |existing| existing.name == ancestor.name } }
       end
 
-      private pure def substitute_class(subject :: Types::ClassInstance, mapping :: view Hash⟨Symbol, Types::ty⟩) → Types::ClassInstance
+      private def substitute_class(subject :: Types::ClassInstance, mapping :: view Hash⟨Symbol, Types::ty⟩) → Types::ClassInstance
         let substituted = Types.substitute(subject, mapping)
         substituted.is_a?(Types::ClassInstance) ? substituted : subject
       end
 
-      pure def mapping(parameters :: view Array⟨TypeParameter⟩, arguments :: view Array⟨Types::ty⟩) → fresh Hash⟨Symbol, Types::ty⟩
+      def mapping(parameters :: view Array⟨TypeParameter⟩, arguments :: view Array⟨Types::ty⟩) → fresh Hash⟨Symbol, Types::ty⟩
         let mapping = new Hash⟨Symbol, Types::ty⟩()
         parameters.each_with_index do |parameter, index|
           mapping[parameter.name] = arguments[index] || new Types::Unknown()
@@ -166,21 +166,21 @@ module Parfe
       end
 
       # The class of the values of a literal
-      pure def literal_class(literal :: Types::Literal) → Types::ClassInstance
+      def literal_class(literal :: Types::Literal) → Types::ClassInstance
         Types.literal_class(literal)
       end
 
       # `bool` is `true | false`
-      pure def bool_classes → Types::ty
+      def bool_classes → Types::ty
         Types.union([new Types::ClassInstance(name: [:TrueClass], arguments: []), new Types::ClassInstance(name: [:FalseClass], arguments: [])])
       end
 
-      pure def subtype?(sub :: Types::ty, sup :: Types::ty) → bool
+      def subtype?(sub :: Types::ty, sup :: Types::ty) → bool
         subtype_within?(sub, sup, DEPTH)
       end
 
       # The subtyping of the types as far as `depth` calls of the methods below read them
-      private pure def subtype_within?(sub :: Types::ty, sup :: Types::ty, depth :: Integer) → bool
+      private def subtype_within?(sub :: Types::ty, sup :: Types::ty, depth :: Integer) → bool
         decreases depth
         if sub == sup || sub.is_a?(Types::Invalid) || sup.is_a?(Types::Invalid)
           return true
@@ -216,7 +216,7 @@ module Parfe
       # The subtyping of a type with an alias, which an alias that names itself in its type arguments, as
       # `type tree = Leaf | Node⟨tree⟩`, meets again: it holds there, as the types are the same as far as they are
       # read, and fails only where a part of them that is not an alias does
-      private pure def assuming(sub :: Types::ty, sup :: Types::ty, &blk :: λ() → bool) → bool
+      private def assuming(sub :: Types::ty, sup :: Types::ty, &blk :: λ() → bool) → bool
         if @assumed.include?([sub, sup])
           return true
         end
@@ -230,7 +230,7 @@ module Parfe
       end
 
       # `sub` is not a union or an alias, and is a subtype of a member of `sup`
-      private pure def subtype_of_members?(sub :: Types::ty, sup :: Types::ty, depth :: Integer) → bool
+      private def subtype_of_members?(sub :: Types::ty, sup :: Types::ty, depth :: Integer) → bool
         decreases depth
         if depth <= 0
           return false
@@ -243,7 +243,7 @@ module Parfe
       end
 
       # Neither type is a union or an alias
-      private pure def subtype_of_member?(sub :: Types::ty, sup :: Types::ty, depth :: Integer) → bool
+      private def subtype_of_member?(sub :: Types::ty, sup :: Types::ty, depth :: Integer) → bool
         decreases depth
         if depth <= 0
           return false
@@ -316,7 +316,7 @@ module Parfe
 
       # The objects of `data` and the sequences, the texts, the maps, and the sets of the specifications do not change,
       # and have no owners
-      pure def immutable?(name :: view Array⟨Symbol⟩) → bool
+      def immutable?(name :: view Array⟨Symbol⟩) → bool
         let definition = @definitions.class_definition(name)
         definition ? definition.kind == :data || [[:seq], [:text], [:map], [:set]].include?(name) : false
       end
@@ -325,7 +325,7 @@ module Parfe
       # representation or shared, and is not known to be new. An object of the representation of `self` and a shared
       # one are not each other. A place that freezes what it takes takes a new object and one that nothing else
       # changes, which are frozen there.
-      private pure def ownership_subtype?(given :: Types::ownership, sup :: Types::ownership) → bool
+      private def ownership_subtype?(given :: Types::ownership, sup :: Types::ownership) → bool
         let sub = (given == :freezing ? :frozen : given) :: Types::ownership
         if sup == :freezing
           return sub == :frozen || sole?(sub)
@@ -333,16 +333,16 @@ module Parfe
         sub == sup || sup == :view || (sub == :fresh && sup != :fresh && sup != :frozen) || (sub == :unique && (sup.nil? || sup == :own))
       end
 
-      private pure def sole?(ownership :: Types::ownership) → bool
+      private def sole?(ownership :: Types::ownership) → bool
         ownership == :fresh || ownership == :unique
       end
 
       # `Object`, `BasicObject`, and `Kernel`, which every value but `nil` and the type variables is
-      private pure def object?(subject :: Types::ty) → bool
+      private def object?(subject :: Types::ty) → bool
         subject.is_a?(Types::ClassInstance) && [[:Object], [:BasicObject], [:Kernel]].include?(subject.name)
       end
 
-      private pure def class_subtype?(sub :: Types::ClassInstance, sup :: Types::ty, depth :: Integer) → bool
+      private def class_subtype?(sub :: Types::ClassInstance, sup :: Types::ty, depth :: Integer) → bool
         decreases depth
         if depth <= 0
           return false
@@ -371,7 +371,7 @@ module Parfe
       end
 
       # Whether the class implements the interface, with type arguments that are subtypes of those of the interface
-      private pure def implements?(ancestor :: Types::ClassInstance, sup :: Types::Interface, depth :: Integer) → bool
+      private def implements?(ancestor :: Types::ClassInstance, sup :: Types::Interface, depth :: Integer) → bool
         decreases depth
         if depth <= 0
           return false
@@ -392,13 +392,13 @@ module Parfe
       end
 
       # An `Array`, a `Hash`, or a `Set` that is frozen or only read, which keeps no value that it is given, as its
-      # `pure` methods only compare what they take: its type arguments are those of `out`
-      pure def read_only?(subject :: Types::ClassInstance) → bool
+      # methods without `modifies` only compare what they take: its type arguments are those of `out`
+      def read_only?(subject :: Types::ClassInstance) → bool
         [:frozen, :freezing, :view].include?(subject.ownership) && [[:Array], [:Hash], [:Set]].include?(subject.name)
       end
 
       # The type arguments, compared by the variance of the parameters, or as those of `out` where `read_only`
-      private pure def arguments_subtype?(name :: view Array⟨Symbol⟩, subs :: view Array⟨Types::ty⟩, sups :: view Array⟨Types::ty⟩, read_only :: bool, depth :: Integer) → bool
+      private def arguments_subtype?(name :: view Array⟨Symbol⟩, subs :: view Array⟨Types::ty⟩, sups :: view Array⟨Types::ty⟩, read_only :: bool, depth :: Integer) → bool
         decreases depth
         if depth <= 0
           return false
@@ -432,7 +432,7 @@ module Parfe
       end
 
       # The class and its superclasses
-      private pure def singleton_ancestors(name :: frozen Array⟨Symbol⟩) → fresh Array⟨frozen Array⟨Symbol⟩⟩
+      private def singleton_ancestors(name :: frozen Array⟨Symbol⟩) → fresh Array⟨frozen Array⟨Symbol⟩⟩
         let names = new Array⟨frozen Array⟨Symbol⟩⟩()
         var current = name :: frozen Array⟨Symbol⟩?
         # Each class once, and `Object` and `BasicObject`, which a program may not declare

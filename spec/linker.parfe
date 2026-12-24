@@ -68,7 +68,7 @@ module Parfe
     measure fulfills(method :: AST::DefNode, written :: AST::DefNode, declaration :: AST::DefNode) → bool ≜
       method.name = written.name ∧ method.singleton = written.singleton ∧ method.body = written.body ∧ method.location = written.location ∧
         method.visibility = declaration.visibility ∧ method.modifier = declaration.modifier ∧ method.final = declaration.final ∧
-        method.pure = declaration.pure ∧ method.trusted = declaration.trusted ∧ method.type_parameters = declaration.type_parameters ∧
+        method.trusted = declaration.trusted ∧ method.type_parameters = declaration.type_parameters ∧
         method.parameters = declaration.parameters ∧ method.return_type = declaration.return_type ∧ method.formula = declaration.formula ∧
         declaration.contract->elements ⊑ method.contract->elements ∧
         ∀ clause ∈ method.contract->elements.last(method.contract.size - declaration.contract.size). method_clause(clause)
@@ -166,10 +166,10 @@ module Parfe
         written[attribute.namespace->elements + [attribute.definer, attribute.argument.value]] = attribute.argument
 
     # The attribute is as the declaration of its method says: `attr_reader` and the others prove no contract and no
-    # formula, their methods are public, and a writer changes its object. The type checker compares the types.
+    # formula, their methods are public, and a writer changes its object, as its name says. The type checker compares the types.
     measure suits(attribute :: Attribute, declaration :: AST::node) → bool ≜
       declaration is AST::DefNode ∧ declaration.contract.size = 0 ∧ declaration.formula = nil ∧ declaration.visibility = :public ∧
-        declaration.modifier ≠ :abstract ∧ (declaration.pure ⇒ attribute.name = attribute.argument.value)
+        declaration.modifier ≠ :abstract
 
     # What the type checker and the emitter read of the links: the methods and the lemmas of the specifications that are
     # implemented, by their paths, and the attributes, which define the other methods
@@ -178,7 +178,7 @@ module Parfe
       attributes = {} :: frozen Hash⟨frozen Array⟨Symbol⟩, Attribute⟩
     )
       # The declarations of the methods and the lemmas by the keys (`AST.key`) of those that implement them
-      pure def declarations → fresh Hash⟨[frozen String, Integer], AST::DefNode | AST::LemmaNode⟩
+      def declarations → fresh Hash⟨[frozen String, Integer], AST::DefNode | AST::LemmaNode⟩
     end
 
     # The declarations of the specifications and those of the implementations, by their paths, the implementations with

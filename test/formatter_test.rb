@@ -432,12 +432,12 @@ class FormatterTest < Minitest::Test
   end
 
   def test_extern
-    assert_format(<<~PARFE, "extern \"json\"\n  module JSON\n    def self.parse(source :: String) -> unknown\n      raises ParserError\n    pure def size -> Integer\n  end\nend")
+    assert_format(<<~PARFE, "extern \"json\"\n  module JSON\n    def self.parse(source :: String) -> unknown\n      raises ParserError\n    def size -> Integer\n  end\nend")
       extern "json"
         module JSON
           def self.parse(source :: String) → unknown
             raises ParserError
-          pure def size → Integer
+          def size → Integer
         end
       end
     PARFE
@@ -619,7 +619,7 @@ class FormatterTest < Minitest::Test
           ensures  count′ = 0
         end
 
-        trusted pure def count → Integer
+        trusted def count → Integer
           1
         end
 
@@ -772,7 +772,7 @@ class FormatterTest < Minitest::Test
             @pair
           end
 
-          pure def last → Entry ≜
+          def last → Entry ≜
               Entry(
                 :deposit,
                 a_long_name_of_an_amount_of_the_entry,
@@ -799,7 +799,7 @@ class FormatterTest < Minitest::Test
             @pair
           end
 
-          pure def last → Entry ≜ Entry(:deposit, a_long_name_of_an_amount_of_the_entry, a_long_name_of_a_memo_of_the_entry_that_is_written)
+          def last → Entry ≜ Entry(:deposit, a_long_name_of_an_amount_of_the_entry, a_long_name_of_a_memo_of_the_entry_that_is_written)
             @last
           end
         end
@@ -810,49 +810,49 @@ class FormatterTest < Minitest::Test
   def test_methods_with_formulas
     assert_format(<<~PARFE, <<~INPUT)
       class Account
-        pure def balance → Integer ≜ signed_sum(entries)
+        def balance → Integer ≜ signed_sum(entries)
           @balance
         end
 
-        pure def covers?(amount :: Integer) → bool ≜ amount ≤ balance
+        def covers?(amount :: Integer) → bool ≜ amount ≤ balance
           requires amount > 0
           amount <= @balance
         end
 
-        pure def larger_of_the_two(first_parameter :: Integer, second :: Integer) → Integer ≜
+        def larger_of_the_two(first_parameter :: Integer, second :: Integer) → Integer ≜
             if first_parameter > second then first_parameter else second
           [first_parameter, second].max
         end
 
-        private pure def first → Entry? ≜ if entries.size > 0 then entries[0] else nil # the oldest
+        private def first → Entry? ≜ if entries.size > 0 then entries[0] else nil # the oldest
           @entries.first
         end
 
-        pure def total → Integer ≜ Σ entry ∈ entries. signed(entry)
+        def total → Integer ≜ Σ entry ∈ entries. signed(entry)
           @balance
         end
       end
     PARFE
       class Account
-        pure def balance  →  Integer  ≜  signed_sum( entries )
+        def balance  →  Integer  ≜  signed_sum( entries )
           @balance
         end
 
-        pure def covers?(amount :: Integer) → bool ≜
+        def covers?(amount :: Integer) → bool ≜
           amount ≤ balance
           requires amount > 0
           amount <= @balance
         end
 
-        pure def larger_of_the_two(first_parameter :: Integer, second :: Integer) → Integer ≜ if first_parameter > second then first_parameter else second
+        def larger_of_the_two(first_parameter :: Integer, second :: Integer) → Integer ≜ if first_parameter > second then first_parameter else second
           [first_parameter, second].max
         end
 
-        private pure def first → Entry? ≜ if entries.size > 0 then entries[0] else nil # the oldest
+        private def first → Entry? ≜ if entries.size > 0 then entries[0] else nil # the oldest
           @entries.first
         end
 
-        pure def total → Integer ≜ (Σ entry ∈ entries. signed(entry))
+        def total → Integer ≜ (Σ entry ∈ entries. signed(entry))
           @balance
         end
       end
@@ -985,7 +985,7 @@ class FormatterTest < Minitest::Test
     assert_format(<<~PARFE, <<~INPUT)
       extern
         class Bag⟨T⟩
-          pure def each_with_object⟨U⟩(object :: U, items :: Array⟨T⟩, &blk :: λ(T, U) → void) → U
+          def each_with_object⟨U⟩(object :: U, items :: Array⟨T⟩, &blk :: λ(T, U) → void) → U
             blk keeps items
             blk takes items->elements, object
             ensures result = object
@@ -994,7 +994,7 @@ class FormatterTest < Minitest::Test
     PARFE
       extern
         class Bag⟨T⟩
-          pure def each_with_object⟨U⟩(object :: U, items :: Array⟨T⟩, &blk :: λ(T, U) → void) → U
+          def each_with_object⟨U⟩(object :: U, items :: Array⟨T⟩, &blk :: λ(T, U) → void) → U
             blk keeps items
             blk   takes items->elements,
               object
@@ -1010,11 +1010,11 @@ class FormatterTest < Minitest::Test
         class Bag⟨T⟩
           model elements :: seq⟨T⟩
 
-          pure def joined(other :: Bag⟨T⟩) → String
+          def joined(other :: Bag⟨T⟩) → String
             calls to_s, == of elements
             calls hash of other->elements
             requires other ≠ self
-          pure def walk → void
+          def walk → void
             calls succ, <=> of T
             calls == of other with to_str
             calls inspect of Array⟨T⟩?
@@ -1025,11 +1025,11 @@ class FormatterTest < Minitest::Test
         class Bag⟨T⟩
           model elements :: seq⟨T⟩
 
-          pure def joined(other :: Bag⟨T⟩) → String
+          def joined(other :: Bag⟨T⟩) → String
             calls   to_s ,  == of  elements
             calls  hash  of other->elements
             requires other ≠ self
-          pure def walk → void
+          def walk → void
             calls succ,<=> of   T
             calls == of  other   with  to_str
             calls inspect of Array⟨T⟩ ?
@@ -1309,7 +1309,7 @@ class FormatterTest < Minitest::Test
     )
     assert_format(<<~PARFE, <<~INPUT)
       class Window
-        pure def scaled(
+        def scaled(
           left :: Integer where left ≥ 0,
           by = 2 :: Integer where by > 0,
           offset: 0 :: Integer where offset ≥ 0,
@@ -1321,7 +1321,7 @@ class FormatterTest < Minitest::Test
       end
     PARFE
       class Window
-        pure def scaled(left :: Integer where left >= 0, by = 2 :: Integer where by > 0, offset: 0 :: Integer where offset >= 0, limit: :: Integer where limit > 0) -> Integer
+        def scaled(left :: Integer where left >= 0, by = 2 :: Integer where by > 0, offset: 0 :: Integer where offset >= 0, limit: :: Integer where limit > 0) -> Integer
           ensures result >= 0
           left
         end

@@ -16,7 +16,7 @@ module Parfe
       end
 
       # The paths of the classes and the modules whose methods give `self`. The objects of `data` do not change.
-      pure def classes → frozen Array⟨frozen Array⟨Symbol⟩⟩
+      def classes → frozen Array⟨frozen Array⟨Symbol⟩⟩
         # The methods that give their receiver back, as `tap` and `then`: a call of one on `self` has `self` as a value
         let handing = new Hash⟨Symbol, bool⟩()
         @definitions.class_definitions.each do |definition|
@@ -37,7 +37,7 @@ module Parfe
       end
 
       # Whether the type `self` is in the types of the syntax, as deep as `depth`
-      private pure def self_type_in?(value :: unknown, depth :: Integer) → bool
+      private def self_type_in?(value :: unknown, depth :: Integer) → bool
         decreases depth
         if depth <= 0
           return true
@@ -56,7 +56,7 @@ module Parfe
         end
       end
 
-      private pure def method_gives_self?(method :: MethodDefinition, handing :: view Hash⟨Symbol, bool⟩) → bool
+      private def method_gives_self?(method :: MethodDefinition, handing :: view Hash⟨Symbol, bool⟩) → bool
         let node = method.node
         let body = node ? node.body : nil
         unless node && body
@@ -70,7 +70,7 @@ module Parfe
       end
 
       # Whether `self` is a value in the code, and not only the receiver of calls, as deep as `depth`
-      private pure def self_given?(value :: unknown, handing :: view Hash⟨Symbol, bool⟩, depth :: Integer) → bool
+      private def self_given?(value :: unknown, handing :: view Hash⟨Symbol, bool⟩, depth :: Integer) → bool
         decreases depth
         if depth <= 0
           return true

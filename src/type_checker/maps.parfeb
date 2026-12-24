@@ -88,7 +88,7 @@ module Parfe
       end
 
       # Whether the name is of a function of the comprehensions, which is of the sort `(Seq Value)` to itself
-      pure def function?(name :: view String) → bool
+      def function?(name :: view String) → bool
         @named.key?(name)
       end
 
@@ -196,7 +196,7 @@ module Parfe
       end
 
       # The quantifier that says that the two sequences, of the sort `(Seq Value)`, have the same elements
-      pure def self.same_elements(first :: SMT::term, second :: SMT::term) → SMT::Quantifier
+      def self.same_elements(first :: SMT::term, second :: SMT::term) → SMT::Quantifier
         let index = SMT.named(INDEX)
         let same = SMT.equality(SMT.apply("seq.nth", [first, index]), SMT.apply("seq.nth", [second, index]))
         new SMT::Quantifier(kind: :forall, variable: index, low: SMT.number(0), high: SMT.apply("seq.len", [first]), body: same)
@@ -304,7 +304,7 @@ module Parfe
       end
 
       # Whether the value is a sequence that is written with a comprehension, as `(v.seq (seq.++ (map.0 s) t))`
-      private pure def comprehension?(subject :: SMT::term) → bool
+      private def comprehension?(subject :: SMT::term) → bool
         unless subject.is_a?(SMT::Apply) && subject.function == "v.seq"
           return false
         end
@@ -312,7 +312,7 @@ module Parfe
       end
 
       # Whether the term has the variable of a quantifier or of a sum, which `Verifier` names `?0`, `?1`, and so on
-      private pure def variable?(subject :: SMT::Apply) → bool
+      private def variable?(subject :: SMT::Apply) → bool
         SMT.bound?(subject)
       end
     end

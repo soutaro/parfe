@@ -492,17 +492,16 @@ module Parfe
     # - `singleton` is true for `def self.foo`.
     # - `visibility` is `:public`, `:private`, or `:protected`.
     # - `modifier` is nil, `:overridable`, `:abstract`, `:override`, or `:redefine`.
-    # - `pure` is a method that changes nothing, which the checker checks unless it is `trusted`. `final` is for
+    # - `trusted` is a method that the checker does not check to change only what its `modifies` says. `final` is for
     #   `extern`.
     # - `type_parameters_location` is of `⟨ ⟩`.
     # - `contract` are the clauses in the lines after the signature: `RequiresNode`s, `EnsuresNode`s, `ModifiesNode`s,
     #   `RaisesNode`s, `DecreasesNode`s, `DivergesNode`s, `KeepsNode`s, `TakesNode`s, `LeavesNode`s, and `CallsNode`s, and
     #   `contract_location` is of their lines.
     # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
-    # - `formula` is the term of `pure def balance → Integer ≜ signed_sum(entries)`, of `Spec`: what the method
+    # - `formula` is the term of `def balance → Integer ≜ signed_sum(entries)`, of `Spec`: what the method
     #   returns, which the contracts read where they call it. It is nil for the other methods.
-    ::Parfe::AST::DefNode = ::Data.define(:name, :name_location, :singleton, :visibility, :modifier, :final, :pure, :trusted, :type_parameters, :type_parameters_location, :parameters, :return_type, :formula, :contract, :contract_location, :body, :location); class ::Parfe::AST::DefNode; def initialize(name:, name_location:, singleton:, visibility:, modifier: nil, final:, pure:, trusted:, type_parameters:, type_parameters_location: nil, parameters: nil, return_type: nil, formula: nil, contract:, contract_location: nil, body: nil, location:) = super(name: name, name_location: name_location, singleton: singleton, visibility: visibility, modifier: modifier, final: final, pure: pure, trusted: trusted, type_parameters: type_parameters.freeze, type_parameters_location: type_parameters_location, parameters: parameters, return_type: return_type, formula: formula, contract: contract.freeze, contract_location: contract_location, body: body, location: location)
-
+    ::Parfe::AST::DefNode = ::Data.define(:name, :name_location, :singleton, :visibility, :modifier, :final, :trusted, :type_parameters, :type_parameters_location, :parameters, :return_type, :formula, :contract, :contract_location, :body, :location); class ::Parfe::AST::DefNode; def initialize(name:, name_location:, singleton:, visibility:, modifier: nil, final:, trusted:, type_parameters:, type_parameters_location: nil, parameters: nil, return_type: nil, formula: nil, contract:, contract_location: nil, body: nil, location:) = super(name: name, name_location: name_location, singleton: singleton, visibility: visibility, modifier: modifier, final: final, trusted: trusted, type_parameters: type_parameters.freeze, type_parameters_location: type_parameters_location, parameters: parameters, return_type: return_type, formula: formula, contract: contract.freeze, contract_location: contract_location, body: body, location: location)
 
 
 

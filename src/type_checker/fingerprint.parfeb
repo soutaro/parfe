@@ -25,7 +25,7 @@ module Parfe
       end
 
       # The digest of what is written
-      pure def digest → fresh String
+      def digest → fresh String
         Digest::SHA256.hexdigest(@text)
       end
 
@@ -120,7 +120,7 @@ module Parfe
       end
 
       # The declarations have no body of a method and no proof of a lemma
-      private pure def check_elided(node :: AST::DefNode | AST::LemmaNode) → void
+      private def check_elided(node :: AST::DefNode | AST::LemmaNode) → void
         let body = node.body
         if body && !body.is_a?(AST::ElidedNode)
           raise "the body at #{node.location} is in the declarations"

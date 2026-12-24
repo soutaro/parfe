@@ -63,7 +63,7 @@ The contracts in `spec/` are flat: 29 clauses of the same weight, most of which 
 2. **Proved**: what links the representation to the model, lemmas, and the facts that follow from the model. The checker proves them, and a reviewer does not read them.
 3. **Trusted**: the contracts of `extern` and the prelude that the proofs use, and anything `trusted`. A reviewer reads this too, or trusts that someone did.
 
-The syntax below is a sketch, not Parfe: `model`, `measure` with a body, `Seq`, `Σ`, `constraint`, `⊑`, `raises … when`, and a `pure def` whose body is its specification are all open in the design.
+The syntax below is a sketch, not Parfe: `model`, `measure` with a body, `Seq`, `Σ`, `constraint`, `⊑`, `raises … when`, and a `def` whose body is its specification are all open in the design.
 
 ### Read
 
@@ -81,18 +81,18 @@ class Account
 
   def initialize
     ensures entries′ = []
-  pure def balance = signed_sum(entries)
+  def balance = signed_sum(entries)
   def deposit(amount, memo)
     ensures entries′ = entries + [Entry(:deposit, amount, memo)]
   def withdraw(amount, memo)
     raises  Overdraft when amount > balance   # and changes nothing
     ensures entries′ = entries + [Entry(:withdrawal, amount, memo)]
-  pure def recent(count :: Integer where count ≥ 0) = entries.last(count)
-  pure def largest_deposit → Entry?
+  def recent(count :: Integer where count ≥ 0) = entries.last(count)
+  def largest_deposit → Entry?
     ensures result = nil ⇔ ¬(∃ e ∈ entries. e.kind = :deposit)
     ensures result ≠ nil ⇒ result ∈ entries ∧ result.kind = :deposit
     ensures result ≠ nil ⇒ ∀ e ∈ entries. e.kind = :deposit ⇒ e.amount ≤ result.amount
-  pure def statement → Array⟨String⟩
+  def statement → Array⟨String⟩
     ensures result.size = entries.size      # the format of a line is read in the body
 end
 ```

@@ -62,7 +62,7 @@ module Shop
       end
     end
 
-    private pure def price(item :: item) → cents
+    private def price(item :: item) → cents
       case item
       when Book then item.price
       when Food then item.price

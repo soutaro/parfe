@@ -14,7 +14,7 @@ module Parfe
 
     # The SMT names of the values and of the fields in the checked code, with their types and the names in the source
     # that errors show. The objects of a check share it, and what it adds is not seen by the contracts: its tables
-    # are shared tables, so its methods are `pure`.
+    # are shared tables, so its methods have no `modifies`.
     class Values
 
 

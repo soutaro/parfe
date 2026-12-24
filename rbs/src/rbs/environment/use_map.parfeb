@@ -110,7 +110,7 @@ module RBS
       end
 
       # The namespace that the names give a relative namespace
-      private pure def expand(namespace :: Namespace) → Namespace?
+      private def expand(namespace :: Namespace) → Namespace?
         requires  ¬namespace.absolute
         ensures   result = expanded(map, namespace)
         ensures   result ≠ nil ⇒ result.absolute

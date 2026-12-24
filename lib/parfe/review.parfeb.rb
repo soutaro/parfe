@@ -3,8 +3,8 @@
 module Parfe
   module Review
     # A line of what the proofs trust: where it is declared, as `prelude` or the path of the file, its name, as
-    # `Array#last(count)`, and what is trusted of it, in lines: what it returns, with `pure` of one that changes
-    # nothing, and the clauses of its contract, as they are written
+    # `Array#last(count)`, and what is trusted of it, in lines: what it returns, and the clauses of its contract, as
+    # they are written
     ::Parfe::Review::Trusted = ::Data.define(:origin, :name, :clauses); class ::Parfe::Review::Trusted; def initialize(origin:, name:, clauses:) = super(origin: origin.freeze, name: name.freeze, clauses: clauses.freeze)
     end
 
@@ -150,7 +150,7 @@ module Parfe
     # --- The thin specifications
 
     # The public methods of the specifications that say nothing: without a formula, and without an `ensures` that reads
-    # `result` or a state after the method, `x′`. A `pure` method that returns nothing has nothing to say.
+    # `result` or a state after the method, `x′`.
     private_class_method def self.thin_methods(specifications); specifications.freeze
       specifications.flat_map do |program|
         declared_methods(program.statements, nil).select { |method| method.node.visibility == :public && thin?(method.node) }
@@ -159,10 +159,6 @@ module Parfe
 
     private_class_method def self.thin?(node)
       if node.formula
-        return false
-      end
-      return_type = node.return_type
-      if node.pure && (return_type.nil? || return_type.location.text == "void".freeze)
         return false
       end
       node.contract.none? do |clause|
@@ -247,7 +243,7 @@ module Parfe
     # after the others
     private_class_method def self.trusted_rows_of(project, report)
       declared = ::Array.new()
-      declared.concat(trusted_lines(project, report.trusted, "trusted pure, which is not checked".freeze))
+      declared.concat(trusted_lines(project, report.trusted, "trusted, what it changes is not checked".freeze))
       declared.concat(trusted_lines(project, report.redefined, "redefine, which the methods that the class inherits call unchecked".freeze))
       declared.concat(trusted_lines(project, report.decreasing, "decreases trusted, whose end is not proved".freeze))
       declared.concat(placed_lines(project, report.loops, "a loop with decreases trusted, whose end is not proved".freeze))
@@ -337,17 +333,10 @@ module Parfe
       "#{path.join("::".freeze)}#{node.singleton ? ".".freeze : "#".freeze}#{node.name}#{names.empty? ? "".freeze : "(#{names.join(", ".freeze)})"}"
     end
 
-    # What the declaration says before its contract: `pure → fresh Array⟨T⟩`
+    # What the declaration says before its contract: `→ fresh Array⟨T⟩`
     private_class_method def self.signature(node)
       return_type = node.return_type
-      words = ::Array.new()
-      if node.pure
-        words << "pure".freeze
-      end
-      if return_type
-        words << "→ #{one_line(return_type.location.text)}"
-      end
-      words.empty? ? "def".freeze.dup : words.join(" ".freeze)
+      return_type ? "→ #{one_line(return_type.location.text)}" : "def".freeze.dup
     end
 
     private_class_method def self.one_line(text)

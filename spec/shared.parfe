@@ -4,94 +4,94 @@ module Parfe
   # The tables that the objects of a check share
   module Shared
     # A table that a check fills as it goes, and that the objects of the check share, as the names of the values and
-    # their types. What it has is not of the state that the contracts read, so its methods that change it are trusted
-    # to be `pure`: a method that changes only such tables is `pure` too.
+    # their types. What it has is not of the state that the contracts read, so its methods that change it are
+    # `trusted`, and do not say it in `modifies`: a method that changes only such tables has no `modifies` either.
     class Table⟨K, V⟩
       def initialize → void
 
-      pure def [](key :: view K) → V?
+      def [](key :: view K) → V?
 
-      pure def fetch(key :: view K) → V
+      def fetch(key :: view K) → V
 
-      pure def key?(key :: view K) → bool
+      def key?(key :: view K) → bool
 
-      pure def size → Integer
+      def size → Integer
 
-      pure def empty? → bool
+      def empty? → bool
 
-      pure def keys → fresh Array⟨K⟩
+      def keys → fresh Array⟨K⟩
 
-      pure def values → fresh Array⟨V⟩
+      def values → fresh Array⟨V⟩
 
-      pure def to_h → fresh Hash⟨K, V⟩
+      def to_h → fresh Hash⟨K, V⟩
 
-      trusted pure def []=(key :: K, value :: V) → void
+      trusted def []=(key :: K, value :: V) → void
 
-      trusted pure def delete(key :: view K) → void
+      trusted def delete(key :: view K) → void
 
-      trusted pure def clear → void
+      trusted def clear → void
     end
 
     # A list that a check adds to as it goes, and that the objects of the check share, as the errors that it finds,
-    # which a part of the check takes back where it reads the code again. Its methods that change it are trusted to be
-    # `pure`, as those of a `Table` are.
+    # which a part of the check takes back where it reads the code again. Its methods that change it are `trusted`,
+    # as those of a `Table` are.
     class Log⟨T⟩
       def initialize → void
 
-      pure def size → Integer
+      def size → Integer
 
-      pure def empty? → bool
+      def empty? → bool
 
-      pure def to_a → fresh Array⟨T⟩
+      def to_a → fresh Array⟨T⟩
 
-      pure def include?(element :: view T) → bool
+      def include?(element :: view T) → bool
 
       # The element at the index, which is within the size
-      pure def fetch(index :: Integer) → T
+      def fetch(index :: Integer) → T
 
-      trusted pure def <<(element :: T) → void
+      trusted def <<(element :: T) → void
 
       # The element at the index is the one given, where the index is within the size
-      trusted pure def replace(index :: Integer, element :: T) → void
+      trusted def replace(index :: Integer, element :: T) → void
 
       # The element at the index is taken away, where the index is within the size
-      trusted pure def delete_at(index :: Integer) → void
+      trusted def delete_at(index :: Integer) → void
 
       # The elements from `count` on are taken away, and given in their order
-      trusted pure def truncate(count :: Integer) → fresh Array⟨T⟩
+      trusted def truncate(count :: Integer) → fresh Array⟨T⟩
     end
 
     # A number that a check counts up as it goes, and that the objects of the check share, as the number of the last
-    # name of a value. Its methods that change it are trusted to be `pure`, as those of a `Table` are.
+    # name of a value. Its methods that change it are `trusted`, as those of a `Table` are.
     class Counter
       # It begins at 0
       def initialize → void
 
-      pure def value → Integer
+      def value → Integer
 
       # The number is one more, and is given
-      trusted pure def count_up → Integer
+      trusted def count_up → Integer
 
-      trusted pure def set(value :: Integer) → void
+      trusted def set(value :: Integer) → void
     end
 
     # A program that a check runs and talks to by lines of text, as `z3 -in`, which the objects of the check share.
-    # What it answers is not of the state that the contracts read, so its methods that talk to it are trusted to be
-    # `pure`. It starts when it is first asked, and writes `prelude` then.
+    # What it answers is not of the state that the contracts read, so its methods that talk to it are `trusted`.
+    # It starts when it is first asked, and writes `prelude` then.
     class Pipe
       def initialize(command :: frozen Array⟨frozen String⟩, prelude :: frozen String) → void
 
       # Writes the text, and reads the lines that the program writes until the line `ending`, which are given without
       # it. It is nil when the program does not start, or stops before it: `failure` says why, and the program is not
       # asked again.
-      trusted pure def ask(text :: view String, ending :: view String) → fresh Array⟨String⟩ | nil
+      trusted def ask(text :: view String, ending :: view String) → fresh Array⟨String⟩ | nil
 
       # Writes the text where the program runs, which answers nothing to it
-      trusted pure def tell(text :: view String) → void
+      trusted def tell(text :: view String) → void
 
-      pure def failure → frozen String | nil
+      def failure → frozen String | nil
 
-      trusted pure def close → void
+      trusted def close → void
     end
   end
 end

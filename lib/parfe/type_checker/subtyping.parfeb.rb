@@ -4,7 +4,7 @@ module Parfe
   module TypeChecker
     # The subtyping relation, which is nominal: a class is a subtype of its ancestors, and of the interfaces it
     # implements. What it keeps, the bounds of the scope and the ancestors that it has found, which the memos of the
-    # definitions keep, is in shared tables, so its methods are `pure`.
+    # definitions keep, is in shared tables, so its methods have no `modifies`.
     class Subtyping
 
 
@@ -392,7 +392,7 @@ module Parfe
       end
 
       # An `Array`, a `Hash`, or a `Set` that is frozen or only read, which keeps no value that it is given, as its
-      # `pure` methods only compare what they take: its type arguments are those of `out`
+      # methods without `modifies` only compare what they take: its type arguments are those of `out`
       def read_only?(subject)
         [:frozen, :freezing, :view].freeze.include?(subject.ownership) && [[:Array].freeze, [:Hash].freeze, [:Set].freeze].freeze.include?(subject.name)
       end

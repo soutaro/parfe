@@ -310,7 +310,7 @@ module Parfe
 
     # The places in the order of the files, each once: the code of a loop is read again where the rounds of a loop around
     # it are
-    private pure def self.in_order(locations :: view Array⟨Location⟩) → fresh Array⟨Location⟩
+    private def self.in_order(locations :: view Array⟨Location⟩) → fresh Array⟨Location⟩
       let found = new Hash⟨[frozen String, Integer], Location⟩()
       locations.each do |location|
         let key = ([location.source.name, location.start_pos] :: [frozen String, Integer])

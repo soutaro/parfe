@@ -80,17 +80,17 @@ module RBS
       def initialize(names :: unique Set⟨TypeName⟩, aliases :: unique Hash⟨TypeName, Alias⟩) → void
         requires ∀ x ∈ aliases->entries. x ∉ names->elements ∧ x.kind = :class
 
-      pure def resolve(type_name :: TypeName, context: :: Context?) → TypeName?
+      def resolve(type_name :: TypeName, context: :: Context?) → TypeName?
         ensures result = resolved(declared, aliases, type_name, context)
 
       # The same of the name of a class or a module
-      pure def resolve_namespace(type_name :: TypeName, context: :: Context?) → TypeName?
+      def resolve_namespace(type_name :: TypeName, context: :: Context?) → TypeName?
         requires type_name.kind = :class
         ensures  result = resolved(declared, aliases, type_name, context)
 
       # What a name resolves to, with the names that it depends on, which RBS reads to resolve the name again after an
       # edit of them
-      pure def resolve_with_dependencies(type_name :: TypeName, context: :: Context?) → Resolution
+      def resolve_with_dependencies(type_name :: TypeName, context: :: Context?) → Resolution
         ensures result.type_name = resolved(declared, aliases, type_name, context)
         ensures depends_only(declared, aliases, result.names->elements, type_name, context)
 

@@ -115,11 +115,11 @@ module Csv
     decreases rows.size
 
   # The table as a text
-  pure def self.encode(rows :: view Array⟨row⟩) → fresh String
+  def self.encode(rows :: view Array⟨row⟩) → fresh String
     ensures result->text = written(table(rows->elements))
 
   # The table that the text is read as
-  pure def self.decode(source :: view String) → fresh Array⟨row⟩
+  def self.decode(source :: view String) → fresh Array⟨row⟩
     raises  Malformed when read(source->text) = nil
     ensures table(result->elements) = read(source->text)
 end

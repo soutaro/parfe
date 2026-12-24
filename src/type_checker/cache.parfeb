@@ -58,7 +58,7 @@ module Parfe
         nil
       end
 
-      private pure def path(key :: view String) → fresh String
+      private def path(key :: view String) → fresh String
         File.join(@directory, "proved", key[0, 2] || "", key[2..] || "")
       end
     end

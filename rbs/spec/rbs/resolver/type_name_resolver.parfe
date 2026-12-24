@@ -86,15 +86,12 @@ module RBS
 
       # What the name resolves to in the context. A module of the context that is not declared stops the program, where
       # the resolution reads it: RBS expects the modules of a context to be declared.
-      pure def resolve(type_name :: TypeName, context: :: Context?) → TypeName?
+      def resolve(type_name :: TypeName, context: :: Context?) → TypeName?
         ensures result = resolved(declared, aliases, type_name, context)
 
       # The same of the name of a class or a module, or of a declared absolute name. It is false where the resolution
       # stops at an alias that leads to itself, and another name stops the program.
-      pure def resolve_namespace(
-        type_name :: TypeName,
-        context: :: Context?
-      ) → TypeName | false | nil
+      def resolve_namespace(type_name :: TypeName, context: :: Context?) → TypeName | false | nil
         ensures type_name.kind = :class ∨ type_name.namespace.absolute ∧ type_name ∈ declared
         ensures if result is TypeName
           then result = resolved(declared, aliases, type_name, context)
@@ -102,7 +99,7 @@ module RBS
 
       # What a name resolves to, with the names that it depends on, which RBS reads to resolve the name again after an
       # edit of them
-      pure def resolve_with_dependencies(type_name :: TypeName, context: :: Context?) → Resolution
+      def resolve_with_dependencies(type_name :: TypeName, context: :: Context?) → Resolution
         ensures result.type_name = resolved(declared, aliases, type_name, context)
         ensures depends_only(declared, aliases, result.names->elements, type_name, context)
 

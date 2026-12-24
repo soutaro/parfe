@@ -75,6 +75,16 @@ module Parfe
         with(overloads: [found].freeze, node: nodes[index], overload_nodes: nil)
       end
 
+      # Whether a call of the method changes nothing that was there before it, but the objects that it is given for good:
+      # it has no `modifies`, and it is not `initialize`, which makes its object, or the writer of an attribute
+      def unchanging?
+        if attribute
+          return !name.to_s.end_with?("=".freeze)
+        end
+        nodes = overload_nodes || [node].freeze
+        (singleton || name != :initialize) && nodes.all? { |found| !found.nil? && found.contract.none? { |clause| clause.is_a?(::Parfe::AST::ModifiesNode) } }
+      end
+
       # The method as it is declared, without its body
       def outline
         declared = node

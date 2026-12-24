@@ -7,7 +7,7 @@ module LZ77
     invariant 0 ≤ byte ≤ 255
 
     # The number of bytes that it writes
-    pure def length → Integer ≜ 1
+    def length → Integer ≜ 1
   end
 
   # The `length` bytes that begin `distance` bytes back, which can be bytes that it writes itself: a copy of distance 1

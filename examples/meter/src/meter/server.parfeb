@@ -2,7 +2,7 @@ module Meter
   # A server for `main.parfeb`, on the other side of the socket: nothing is proved of what it does with the lines
   class Server
     # Sends its port, serves one connection, and returns the values that it has accepted, which are 100 at most
-    pure def self.run(token :: view String, port :: Ractor::Port⟨Integer⟩) → fresh Array⟨Integer⟩
+    def self.run(token :: view String, port :: Ractor::Port⟨Integer⟩) → fresh Array⟨Integer⟩
       raises IOError, SystemCallError, Ractor::ClosedError
       diverges
       let server = new TCPServer("127.0.0.1", 0)

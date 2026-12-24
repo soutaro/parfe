@@ -68,7 +68,7 @@ class TypeCheckerTest < Minitest::Test
           amount
         end
 
-        pure def twice → Integer
+        def twice → Integer
           ensures result = @count * 3
           @count * 2
         end
@@ -321,27 +321,27 @@ class TypeCheckerTest < Minitest::Test
         type shape = Small | Large
 
         class Reader
-          pure def size(s :: shape) → Integer
+          def size(s :: shape) → Integer
             ensures result = s.size
             s.size
           end
 
-          pure def counted(s :: shape | Counted) → Integer
+          def counted(s :: shape | Counted) → Integer
             ensures result = s.size
             s.size
           end
 
-          pure def wrong(s :: shape) → Integer
+          def wrong(s :: shape) → Integer
             ensures result = s.size + 1
             s.size
           end
 
-          pure def name(s :: shape) → Symbol
+          def name(s :: shape) → Symbol
             ensures result = s.name
             s.name
           end
 
-          pure def known → Integer
+          def known → Integer
             ensures result = 3
             let s = new Small(size: 3, name: :a)
             size(s)
@@ -367,11 +367,11 @@ class TypeCheckerTest < Minitest::Test
         end
 
         data Line(kind :: :hard | :soft)
-          pure def hard → bool ≜ kind = :hard
+          def hard → bool ≜ kind = :hard
             kind == :hard
           end
 
-          pure def wide(n :: Integer) → bool ≜ n > 1
+          def wide(n :: Integer) → bool ≜ n > 1
             n > 1
           end
         end
@@ -383,36 +383,36 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Reader
-          pure def concat(parts :: frozen Array⟨doc⟩) → Concat
+          def concat(parts :: frozen Array⟨doc⟩) → Concat
             new Concat(parts: parts, hard: parts.any? { |part| part.hard })
           end
 
-          pure def wrong(parts :: frozen Array⟨doc⟩) → Concat
+          def wrong(parts :: frozen Array⟨doc⟩) → Concat
             new Concat(parts: parts, hard: parts.any? { |part| !part.hard })
           end
 
-          pure def read(d :: doc) → bool
+          def read(d :: doc) → bool
             ensures result ⇔ d.hard
             d.hard
           end
 
-          pure def negated(d :: doc) → bool
+          def negated(d :: doc) → bool
             ensures result ⇔ ¬d.hard
             d.hard
           end
 
-          pure def known → bool
+          def known → bool
             ensures result
             read(new Line(kind: :hard))
           end
 
-          pure def soft → bool
+          def soft → bool
             ensures ¬result
             let d = new Line(kind: :soft) :: doc
             d.hard
           end
 
-          pure def wide(d :: doc) → bool
+          def wide(d :: doc) → bool
             ensures result ⇔ d.wide
             d.wide
           end
@@ -576,7 +576,7 @@ class TypeCheckerTest < Minitest::Test
         type tree = Leaf | Pair
 
         class Walker
-          pure def count(t :: tree) → Integer
+          def count(t :: tree) → Integer
             decreases t
             case t
             when Leaf then 1
@@ -584,7 +584,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
 
-          pure def leaves(t :: tree) → Integer
+          def leaves(t :: tree) → Integer
             decreases t
             case t
             when Leaf then 1
@@ -592,7 +592,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
 
-          pure def rank(s :: :low | :high | :none) → Integer
+          def rank(s :: :low | :high | :none) → Integer
             ensures s = :low ⇒ result = 1
             ensures s = :none ⇒ result = 1
             case s
@@ -601,7 +601,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
 
-          pure def wrong(s :: :low | :high | :none) → Integer
+          def wrong(s :: :low | :high | :none) → Integer
             ensures s = :high ⇒ result = 1
             case s
             when :low, :none then 1
@@ -849,7 +849,7 @@ class TypeCheckerTest < Minitest::Test
           :square
         end
 
-        override pure def to_s → frozen String
+        override def to_s → frozen String
           "square"
         end
       end
@@ -960,7 +960,7 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Reader
-        pure def parse(text :: view String) → Integer
+        def parse(text :: view String) → Integer
           raises ParseError
           raise new ParseError("bad") if text.empty?
           text.size
@@ -1124,8 +1124,8 @@ class TypeCheckerTest < Minitest::Test
         "17:15: `T` is `in`, but `read` gives a value of it",
         "20:6: `T` is `out`, but `Box` is a `Base⟨T⟩`, which does not give values of it only",
         "39:6: `T` is `out`, but `write` takes a value of it",
-        "44:11: `T` is `out`, but `items` has it in a type argument that is neither `out` nor `in`, whose values are given and taken",
-        "52:11: `T` is `out`, but `listed` has it in a type argument that is neither `out` nor `in`, whose values are given and taken",
+        "44:6: `T` is `out`, but `items` has it in a type argument that is neither `out` nor `in`, whose values are given and taken",
+        "52:6: `T` is `out`, but `listed` has it in a type argument that is neither `out` nor `in`, whose values are given and taken",
         "56:6: `T` is `out`, but `either` takes a value of it",
         "60:6: `T` is `out`, but `fill` takes a value of it",
         "64:6: `T` is `out`, but `bounded` takes a value of it",
@@ -1165,7 +1165,7 @@ class TypeCheckerTest < Minitest::Test
           @value = value
         end
 
-        pure def read → T
+        def read → T
           @value
         end
 
@@ -1178,15 +1178,15 @@ class TypeCheckerTest < Minitest::Test
           set(value)
         end
 
-        pure def items → Array⟨T⟩
+        def items → Array⟨T⟩
           [@value].dup
         end
 
-        pure def maybe → T?
+        def maybe → T?
           @value
         end
 
-        pure def listed → list⟨T⟩
+        def listed → list⟨T⟩
           [@value].dup
         end
 
@@ -1234,12 +1234,13 @@ class TypeCheckerTest < Minitest::Test
   end
 
   # An object of a class of `extern` that is frozen or only read gives the values of its type arguments only, as its
-  # `pure` methods only compare what they take. A `pure` method of a class of the program can do more with them.
+  # methods without `modifies` only compare what they take. Such a method of a class of the program can do more with
+  # them.
   def test_variance_of_frozen_collections
     assert_errors(
       [
-        "15:11: `T` is `out`, but `shared` has it in a type argument that is neither `out` nor `in`, whose values are given and taken",
-        "19:11: `T` is `out`, but `boxed` has it in a type argument that is neither `out` nor `in`, whose values are given and taken",
+        "15:6: `T` is `out`, but `shared` has it in a type argument that is neither `out` nor `in`, whose values are given and taken",
+        "19:6: `T` is `out`, but `boxed` has it in a type argument that is neither `out` nor `in`, whose values are given and taken",
         "32:6: `T` is `in`, but `copied` has it in a type argument that is neither `out` nor `in`, whose values are given and taken"
       ],
       <<~PARFE
@@ -1257,15 +1258,15 @@ class TypeCheckerTest < Minitest::Test
             @items = items
           end
 
-          pure def shared → fresh Array⟨T⟩
+          def shared → fresh Array⟨T⟩
             @items.dup
           end
 
-          pure def boxed → view Box⟨T⟩?
+          def boxed → view Box⟨T⟩?
             nil
           end
 
-          pure def viewed → view Array⟨T⟩
+          def viewed → view Array⟨T⟩
             @items
           end
         end
@@ -1287,7 +1288,7 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "6:17: expected `Array⟨view String⟩`, but `frozen Array⟨frozen String⟩`",
-        "26:7: `<<` is not pure, and cannot be called on `view Array⟨view String⟩`, which is only read"
+        "26:7: `<<` changes its receiver, and cannot be called on `view Array⟨view String⟩`, which is only read"
       ],
       <<~PARFE
         class Words
@@ -1298,19 +1299,19 @@ class TypeCheckerTest < Minitest::Test
             ok && shared(xs, name)
           end
 
-          pure def read(xs :: view Array⟨view String⟩, name :: String) → bool
+          def read(xs :: view Array⟨view String⟩, name :: String) → bool
             xs.include?(name)
           end
 
-          pure def look(h :: frozen Hash⟨view String, bool⟩, name :: String) → bool
+          def look(h :: frozen Hash⟨view String, bool⟩, name :: String) → bool
             h[name] || false
           end
 
-          pure def kept(xs :: frozen Array⟨view String⟩) → bool
+          def kept(xs :: frozen Array⟨view String⟩) → bool
             xs.empty?
           end
 
-          pure def shared(xs :: Array⟨view String⟩, name :: String) → bool
+          def shared(xs :: Array⟨view String⟩, name :: String) → bool
             xs.include?(name)
           end
 
@@ -1329,13 +1330,13 @@ class TypeCheckerTest < Minitest::Test
       [
         "9:23: expected `view String`, but `Integer`",
         "32:14: expected `T`, but `view T`",
-        "37:11: `T` is `out`, but `has?` takes a value of it"
+        "37:6: `T` is `out`, but `has?` takes a value of it"
       ],
       <<~PARFE
         class Table
           NAMES = { "foo" => 1 } :: frozen Hash⟨frozen String, Integer⟩
 
-          pure def look(name :: String, shown :: view String) → Integer
+          def look(name :: String, shown :: view String) → Integer
             let a = NAMES[name] || 0
             let b = NAMES.fetch(shown, 0)
             let shared = new Hash⟨String, Integer⟩()
@@ -1343,7 +1344,7 @@ class TypeCheckerTest < Minitest::Test
             a + b + c + (NAMES[1] || 0)
           end
 
-          pure def symbols → Integer?
+          def symbols → Integer?
             ensures result = 1
             let h = { a: 1 }
             h[:a]
@@ -1357,7 +1358,7 @@ class TypeCheckerTest < Minitest::Test
             @items = new Array⟨T⟩()
           end
 
-          pure def has?(item :: view T) → bool
+          def has?(item :: view T) → bool
             @items.include?(item)
           end
 
@@ -1368,13 +1369,13 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Shelf⟨out T⟩
-          pure def has?(item :: view T) → bool
+          def has?(item :: view T) → bool
             false
           end
         end
 
         class Use
-          pure def run(name :: String) → bool
+          def run(name :: String) → bool
             let box = new Box⟨frozen String⟩()
             box.has?(name)
           end
@@ -1399,7 +1400,7 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Reader
-        pure def parse(text :: String) → Integer
+        def parse(text :: String) → Integer
           raises Failure
           raise new Failure("bad") if text.empty?
           text.size
@@ -1449,7 +1450,7 @@ class TypeCheckerTest < Minitest::Test
           n || 0
         end
 
-        pure def count(n :: Integer) → Integer
+        def count(n :: Integer) → Integer
           n
         end
       end
@@ -1735,7 +1736,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def level → Integer
+        def level → Integer
           ensures result ≥ 0
           @level
         end
@@ -1770,6 +1771,7 @@ class TypeCheckerTest < Minitest::Test
     assert_equal(
       [
         "14:16: `StopIteration` is not created: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`",
+        "12:4: the invariant `@level ≥ 0` does not hold when `run` returns, when @level = -1",
         "34:13: `Done` does not inherit `StopIteration`: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`",
         "37:14: `Later` does not inherit `Done`: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`",
         "42:14: `ClosedQueueError` is not created: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`"
@@ -1859,12 +1861,12 @@ class TypeCheckerTest < Minitest::Test
           @count = 0
         end
 
-        protected pure def secret → Integer
+        protected def secret → Integer
           ensures result = @count
           @count
         end
 
-        pure def same?(other :: Counter) → bool
+        def same?(other :: Counter) → bool
           other.secret == self.secret && secret == 0
         end
 
@@ -1874,13 +1876,13 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Sub < Counter
-        pure def peek_other(other :: Counter) → Integer
+        def peek_other(other :: Counter) → Integer
           other.secret
         end
       end
 
       module Peeker
-        pure def peek_counter(c :: Counter) → Integer
+        def peek_counter(c :: Counter) → Integer
           c.secret
         end
       end
@@ -1907,13 +1909,13 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Plain
-        pure def label → frozen String
+        def label → frozen String
           "plain"
         end
       end
 
       class Hidden
-        private pure def label → frozen String
+        private def label → frozen String
           "hidden"
         end
       end
@@ -2186,7 +2188,7 @@ class TypeCheckerTest < Minitest::Test
 
     assert_errors(["28:4: the postcondition `result = 2` of `bad` does not hold, when result = 1"], <<~PARFE)
       class Mask
-        pure def |(other :: Mask) → Integer
+        def |(other :: Mask) → Integer
           ensures result = 1
           1
         end
@@ -2296,7 +2298,6 @@ class TypeCheckerTest < Minitest::Test
   def test_invariants
     assert_errors(
       [
-        "21:4: the invariant `@state = :open ⇔ @paid_at = nil` does not hold before calling `puts`, when @state = :paid, @paid_at = nil",
         "21:4: the invariant `@state = :open ⇔ @paid_at = nil` does not hold when `pay_loudly` raises `IOError`, when @state = :paid, @paid_at = nil",
         "21:4: the invariant `@state = :open ⇔ @paid_at = nil` does not hold when `pay_loudly` raises `SystemCallError`, when @state = :paid, @paid_at = nil",
         "27:4: the invariant `@state = :open ⇔ @paid_at = nil` does not hold when `close` returns, when @state = :paid, @paid_at = nil",
@@ -2454,7 +2455,7 @@ class TypeCheckerTest < Minitest::Test
 
           attr_reader :state
 
-          pure def open? → bool
+          def open? → bool
             ensures result ⇔ @state = :open
             @state == :open
           end
@@ -2533,9 +2534,9 @@ class TypeCheckerTest < Minitest::Test
         "31:4: expected `Counter`, but `own Counter`",
         "36:17: expected `unique Counter`, but `Counter`",
         "43:9: expected `Counter`, but `own Counter`",
-        "54:11: `peek` is `pure`, and cannot call `increment`, which is not pure",
-        "55:4: `peek` is `pure`, and cannot assign `@total`",
-        "72:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read"
+        "54:11: `increment` changes what `self` owns: add `modifies @first` to `peek`",
+        "55:4: `peek` assigns `@total`: add `modifies @total`",
+        "72:16: `increment` changes its receiver, and cannot be called on `view Counter`, which is only read"
       ],
       <<~PARFE
         class Counter
@@ -2586,23 +2587,23 @@ class TypeCheckerTest < Minitest::Test
           def keep(counter :: Counter) → void
           end
 
-          pure def first → own Counter
+          def first → own Counter
             @first
           end
 
-          pure def peek → Integer
+          def peek → Integer
             @first.increment
             @total = 1
             0
           end
 
-          pure def created → Array⟨Integer⟩
+          def created → Array⟨Integer⟩
             let numbers = new Array⟨Integer⟩()
             numbers << new Counter.increment
             numbers
           end
 
-          trusted pure def count → Integer
+          trusted def count → Integer
             @first.increment
           end
         end
@@ -2649,7 +2650,7 @@ class TypeCheckerTest < Minitest::Test
           counter
         end
 
-        pure def points → own Array⟨own Point⟩
+        def points → own Array⟨own Point⟩
           @points
         end
 
@@ -2666,7 +2667,7 @@ class TypeCheckerTest < Minitest::Test
           first ? first.with(x: 3) : nil
         end
 
-        pure def words(text :: view String) → Array⟨String⟩
+        def words(text :: view String) → Array⟨String⟩
           let parts = text.split(",")
           parts << "end".dup
           parts
@@ -2912,9 +2913,9 @@ class TypeCheckerTest < Minitest::Test
         "36:4: `note` changes `@log`, which is not in the `modifies` of `quietly`",
         "40:9: `<<` changes `@log`, which is not in the `modifies` of `forget`",
         "72:7: `<<` changes `xs`, which is not in the `modifies` of `fill_quietly`",
-        "97:9: `<<` is not pure, and cannot be called on `frozen String`, which does not change",
-        "102:7: `peek` is `pure`, and cannot call `<<`, which is not pure",
-        "107:14: `<<` is not pure, and cannot be called on `view Array⟨Integer⟩`, which is only read"
+        "97:9: `<<` changes its receiver, and cannot be called on `frozen String`, which does not change",
+        "102:7: `<<` changes `xs`, which is not in the `modifies` of `peek`",
+        "107:14: `<<` changes its receiver, and cannot be called on `view Array⟨Integer⟩`, which is only read"
       ],
       <<~PARFE
         class Box
@@ -2968,7 +2969,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
 
-          pure def items → own Array⟨Integer⟩
+          def items → own Array⟨Integer⟩
             @items
           end
         end
@@ -3017,7 +3018,7 @@ class TypeCheckerTest < Minitest::Test
             text
           end
 
-          pure def peek(xs :: Array⟨Integer⟩) → Integer
+          def peek(xs :: Array⟨Integer⟩) → Integer
             xs << 1
             xs.size
           end
@@ -3162,7 +3163,7 @@ class TypeCheckerTest < Minitest::Test
         "52:10: expected `own Counter`, but `Counter`",
         "59:10: expected `own Counter`, but `Counter`",
         "73:16: expected `unique Counter`, but `Counter`",
-        "80:6: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "80:6: `increment` changes its receiver, and cannot be called on `view Counter`, which is only read",
         "98:12: expected `own Counter`, but `view Counter`"
       ],
       <<~PARFE
@@ -3282,7 +3283,7 @@ class TypeCheckerTest < Minitest::Test
         "102:4: cannot prove `@shop.counter.count ≠ 1`, when @shop.counter.count = 1",
         "109:4: cannot prove `@shop.counter.count ≠ 1`, when @shop.counter.count = 1",
         "116:4: cannot prove `@history.size ≠ 1`, when @history.size = 1",
-        "134:9: a lambda cannot call `bump`, which is not pure",
+        "134:9: a lambda cannot call `bump`, which changes an object that was there before",
         "140:4: cannot prove `@count ≠ 1`, when @count = 1"
       ],
       <<~PARFE
@@ -3459,7 +3460,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "75:25: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`",
         "13:35: `[3].take(0).freeze` may not be `{ overloads :: frozen Array⟨Integer⟩ where overloads.size > 0 }`",
-        "48:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
+        "48:7: `<<` changes its receiver, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
         "52:4: only a new object can be frozen, and `xs` is `Array⟨Integer⟩`",
         "63:9: expected `Array⟨Integer⟩`, but `frozen Array⟨Integer⟩`"
       ],
@@ -3554,36 +3555,36 @@ class TypeCheckerTest < Minitest::Test
       ],
       <<~PARFE
         class Paths
-          pure def same?(a :: view Array⟨Symbol⟩, b :: view Array⟨Symbol⟩) → bool
+          def same?(a :: view Array⟨Symbol⟩, b :: view Array⟨Symbol⟩) → bool
             ensures result ⇔ a.size = b.size
             a.size == b.size
           end
 
-          pure def second(a :: view Array⟨Integer⟩) → Integer
+          def second(a :: view Array⟨Integer⟩) → Integer
             requires a.size > 1
             ensures result = a->elements[1]
             a.fetch(1)
           end
 
-          pure def compared?(xs :: frozen Array⟨Symbol⟩, ys :: frozen Array⟨Symbol⟩) → bool
+          def compared?(xs :: frozen Array⟨Symbol⟩, ys :: frozen Array⟨Symbol⟩) → bool
             ensures result ⇔ xs.size = ys.size
             same?(xs, ys)
           end
 
-          pure def taken(xs :: frozen Array⟨Integer⟩) → Integer
+          def taken(xs :: frozen Array⟨Integer⟩) → Integer
             requires xs.size = 2
             ensures result = xs->elements[1]
             second(xs)
           end
 
-          pure def differ?(xs :: frozen Array⟨Symbol⟩, ys :: frozen Array⟨Symbol⟩) → bool
+          def differ?(xs :: frozen Array⟨Symbol⟩, ys :: frozen Array⟨Symbol⟩) → bool
             requires xs.size = 1
             requires ys.size = 1
             ensures result ⇔ xs.size = ys.size
             !same?(xs, ys)
           end
 
-          pure def short(xs :: frozen Array⟨Integer⟩) → Integer
+          def short(xs :: frozen Array⟨Integer⟩) → Integer
             requires xs.size = 1
             second(xs)
           end
@@ -3629,11 +3630,11 @@ class TypeCheckerTest < Minitest::Test
   def test_places_that_freeze
     assert_errors(
       [
-        "82:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
-        "85:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
+        "82:7: `<<` changes its receiver, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
+        "85:7: `<<` changes its receiver, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
         "89:9: expected `frozen Array⟨Integer⟩`, but `Array⟨Integer⟩`",
-        "97:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩ | fresh Array⟨Integer⟩`, which does not change",
-        "105:9: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
+        "97:7: `<<` changes its receiver, and cannot be called on `frozen Array⟨Integer⟩ | fresh Array⟨Integer⟩`, which does not change",
+        "105:9: `<<` changes its receiver, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
         "111:9: expected `frozen Array⟨Integer⟩`, but `fresh Array⟨Integer⟩`: write `.freeze`, as the Ruby does not freeze it here",
         "116:11: expected `frozen Array⟨Integer⟩`, but `fresh Array⟨Integer⟩`: write `.freeze`, as the Ruby does not freeze it here",
         "127:15: `take` is not compatible with `Base#take`: the parameter 1 is `view Array⟨Integer⟩`, which does not freeze what the callers give as `frozen Array⟨Integer⟩`"
@@ -3666,12 +3667,12 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Keep
-          pure def keep(xs :: frozen Array⟨Integer⟩) → frozen Array⟨Integer⟩
+          def keep(xs :: frozen Array⟨Integer⟩) → frozen Array⟨Integer⟩
             ensures result.size = xs.size
             xs
           end
 
-          pure def keep_any⟨U⟩(xs :: frozen Array⟨U⟩) → frozen Array⟨U⟩
+          def keep_any⟨U⟩(xs :: frozen Array⟨U⟩) → frozen Array⟨U⟩
             ensures result.size = xs.size
             xs
           end
@@ -3777,8 +3778,8 @@ class TypeCheckerTest < Minitest::Test
   def test_literals_are_frozen
     assert_errors(
       [
-        "20:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
-        "21:9: `[]=` is not pure, and cannot be called on `frozen Hash⟨Symbol, Integer⟩`, which does not change",
+        "20:7: `<<` changes its receiver, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
+        "21:9: `[]=` changes its receiver, and cannot be called on `frozen Hash⟨Symbol, Integer⟩`, which does not change",
         "39:4: the postcondition `result->elements = [1, 3]` of `changing_wrong` does not hold",
         "44:14: expected `Array⟨Integer⟩`, but `frozen Array⟨Integer⟩`: a literal is frozen, so write `new Array⟨Integer⟩()` for an array that changes",
         "45:14: expected `Array⟨Integer⟩`, but `frozen Array⟨Integer⟩`: a literal is frozen, so write `new Array⟨Integer⟩()` for an array that changes",
@@ -3855,12 +3856,12 @@ class TypeCheckerTest < Minitest::Test
   def test_string_literals_are_frozen
     assert_errors(
       [
-        "6:8: `<<` is not pure, and cannot be called on `frozen String`, which does not change",
+        "6:8: `<<` changes its receiver, and cannot be called on `frozen String`, which does not change",
         "7:11: expected `String`, but `frozen String`: a literal is frozen, so the place takes a `frozen String` or a `view String`, or `.dup` makes a string that changes",
         "7:4: `change` changes an object of `String`, which is not in the `modifies` of `run`",
-        "16:21: `<<` is not pure, and cannot be called on `frozen String`, which does not change",
-        "17:9: `<<` is not pure, and cannot be called on `frozen String`, which does not change",
-        "18:12: `<<` is not pure, and cannot be called on `frozen String`, which does not change"
+        "16:21: `<<` changes its receiver, and cannot be called on `frozen String`, which does not change",
+        "17:9: `<<` changes its receiver, and cannot be called on `frozen String`, which does not change",
+        "18:12: `<<` changes its receiver, and cannot be called on `frozen String`, which does not change"
       ],
       <<~'PARFE'
         class Names
@@ -3889,11 +3890,11 @@ class TypeCheckerTest < Minitest::Test
             text << "!"
           end
 
-          pure def read(text :: view String) → Integer
+          def read(text :: view String) → Integer
             text.size
           end
 
-          override pure def to_s → frozen String
+          override def to_s → frozen String
             NAME
           end
         end
@@ -3907,14 +3908,14 @@ class TypeCheckerTest < Minitest::Test
       ["11:4: the postcondition `result = nil` of `wrong` does not hold"],
       <<~PARFE
         class Halves
-          pure def split(n :: Integer) → [Integer, Integer] | nil
+          def split(n :: Integer) → [Integer, Integer] | nil
             ensures result = nil ⇔ n < 0
             return nil if n < 0
             let half = n / 2
             [half, n - half]
           end
 
-          pure def wrong(n :: Integer) → [Integer, Integer] | nil
+          def wrong(n :: Integer) → [Integer, Integer] | nil
             ensures result = nil
             [n, n]
           end
@@ -3938,53 +3939,53 @@ class TypeCheckerTest < Minitest::Test
         class Places
           type loc = [Integer, Integer]
 
-          pure def self.at(line :: Integer, column :: Integer) → loc
+          def self.at(line :: Integer, column :: Integer) → loc
             ensures result->elements = [line, column] ∧ result.size = 2
             [line, column]
           end
 
-          pure def self.sum(loc :: loc) → Integer
+          def self.sum(loc :: loc) → Integer
             ensures result = loc->elements[0] + loc->elements[1]
             let line, column = loc
             line + column
           end
 
-          pure def self.after(loc :: loc) → loc
+          def self.after(loc :: loc) → loc
             ensures result->elements[0] = loc->elements[0] + 1
             ensures result->elements[1] = 0
             let line, _column = loc
             [line + 1, 0]
           end
 
-          pure def self.twice(n :: Integer) → Integer
+          def self.twice(n :: Integer) → Integer
             ensures result = 2 * n
             let line, column = at(n, n)
             line + column
           end
 
-          pure def self.named(name :: Symbol, n :: Integer) → [Symbol, Integer]
+          def self.named(name :: Symbol, n :: Integer) → [Symbol, Integer]
             ensures result->elements[0] = name ∧ result->elements[1] = n
             [name, n]
           end
 
-          pure def self.wrong(n :: Integer) → loc
+          def self.wrong(n :: Integer) → loc
             ensures result->elements[0] = n + 1
             [n, 0]
           end
 
-          pure def self.swapped(loc :: loc) → Integer
+          def self.swapped(loc :: loc) → Integer
             ensures result = loc->elements[0]
             let _line, column = loc
             column
           end
 
-          pure def self.maybe(loc :: loc?) → Integer
+          def self.maybe(loc :: loc?) → Integer
             ensures loc ≠ nil ⇒ result = loc->elements[0]
             let line, _column = loc
             line || 0
           end
 
-          pure def self.fetched(loc :: loc) → Integer
+          def self.fetched(loc :: loc) → Integer
             ensures result = loc->elements[0]
             loc.fetch(0)
           end
@@ -3993,15 +3994,15 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
-  # A tuple and a record, which the Ruby freezes as literals, take only `pure` methods, and are given as a frozen array
-  # and a frozen hash
+  # A tuple and a record, which the Ruby freezes as literals, take only methods that do not change them, and are given
+  # as a frozen array and a frozen hash
   def test_tuples_and_records_are_frozen
     assert_errors(
       [
         "13:13: expected `Array⟨Integer | frozen String⟩`, but `[Integer, frozen String]`",
-        "14:9: `<<` is not pure, and cannot be called on `[Integer, frozen String]`, which does not change",
+        "14:9: `<<` changes its receiver, and cannot be called on `[Integer, frozen String]`, which does not change",
         "14:9: `<<` changes an object of `Array`, which is not in the `modifies` of `store`",
-        "17:10: `[]=` is not pure, and cannot be called on `{ a: Integer, b: frozen String }`, which does not change"
+        "17:10: `[]=` changes its receiver, and cannot be called on `{ a: Integer, b: frozen String }`, which does not change"
       ],
       <<~PARFE
         class Pairs
@@ -4029,7 +4030,7 @@ class TypeCheckerTest < Minitest::Test
 
   # `dup` of a string is a new string, which a literal without interpolation is not
   def test_new_strings
-    assert_errors(["11:31: `<<` is not pure, and cannot be called on `frozen String`, which does not change"], <<~PARFE)
+    assert_errors(["11:31: `<<` changes its receiver, and cannot be called on `frozen String`, which does not change"], <<~PARFE)
       class Printer
         def render(parts :: Array⟨String⟩) → frozen String
           let output = "".dup
@@ -4070,15 +4071,15 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Reader
-          pure def line(text :: String) → fresh String?
+          def line(text :: String) → fresh String?
             text.empty? ? nil : text.dup
           end
 
-          pure def read(text :: String) → String
+          def read(text :: String) → String
             line(text) || "".dup
           end
 
-          pure def fresh_read(text :: String) → fresh String
+          def fresh_read(text :: String) → fresh String
             line(text) || "".dup
           end
 
@@ -4101,21 +4102,21 @@ class TypeCheckerTest < Minitest::Test
             third << "."
           end
 
-          pure def created → fresh Box
+          def created → fresh Box
             new Box() || new Box()
           end
 
-          pure def pushed → fresh Array⟨Integer⟩
+          def pushed → fresh Array⟨Integer⟩
             let made = new Array⟨Integer⟩()
             made.push(2) || new Array⟨Integer⟩()
           end
 
-          pure def parenthesized(flag :: bool) → fresh Array⟨Integer⟩
+          def parenthesized(flag :: bool) → fresh Array⟨Integer⟩
             let made = flag ? new Array⟨Integer⟩() : nil
             (made) || new Array⟨Integer⟩()
           end
 
-          pure def variable(flag :: bool) → fresh Array⟨Integer⟩
+          def variable(flag :: bool) → fresh Array⟨Integer⟩
             let made = flag ? new Array⟨Integer⟩() : nil
             let other = made || new Array⟨Integer⟩()
             other
@@ -4247,38 +4248,38 @@ class TypeCheckerTest < Minitest::Test
           true
         end
 
-        override pure def nil? → bool
+        override def nil? → bool
           true
         end
 
-        pure def is_a?(klass :: Module) → bool
+        def is_a?(klass :: Module) → bool
           true
         end
 
-        override pure def kind_of?(klass :: Module) → bool
+        override def kind_of?(klass :: Module) → bool
           true
         end
 
-        pure def instance_of?(klass :: Module) → bool
+        def instance_of?(klass :: Module) → bool
           true
         end
 
-        pure def ! → bool
+        def ! → bool
           true
         end
 
-        pure def !=(other :: unknown) → bool
+        def !=(other :: unknown) → bool
           false
         end
 
         # `==` is the program's, which the type checker does not read as `=`
-        override pure def ==(other :: unknown) → bool
+        override def ==(other :: unknown) → bool
           true
         end
       end
 
       module Empty
-        pure def nil? → bool
+        def nil? → bool
           true
         end
 
@@ -4292,13 +4293,13 @@ class TypeCheckerTest < Minitest::Test
       end
 
       data Point(x :: Integer)
-        pure def is_a?(klass :: Module) → bool
+        def is_a?(klass :: Module) → bool
           true
         end
       end
 
       class Shape
-        pure def size → Integer
+        def size → Integer
           ensures result = 1
           1
         end
@@ -4308,7 +4309,7 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Stone
-        pure def size → Integer
+        def size → Integer
           ensures result = -1
           -1
         end
@@ -4336,15 +4337,15 @@ class TypeCheckerTest < Minitest::Test
     assert_equal(
       [
         "2:11: `Module#===` cannot be overridden",
-        "6:20: `Object#nil?` cannot be overridden",
-        "10:11: `Object#is_a?` cannot be overridden",
-        "14:20: `Object#kind_of?` cannot be overridden",
-        "18:11: `Object#instance_of?` cannot be overridden",
-        "22:11: `BasicObject#!` cannot be overridden",
-        "26:11: `BasicObject#!=` cannot be overridden",
+        "6:15: `Object#nil?` cannot be overridden",
+        "10:6: `Object#is_a?` cannot be overridden",
+        "14:15: `Object#kind_of?` cannot be overridden",
+        "18:6: `Object#instance_of?` cannot be overridden",
+        "22:6: `BasicObject#!` cannot be overridden",
+        "26:6: `BasicObject#!=` cannot be overridden",
         "41:11: `Module#===` cannot be overridden",
         "47:2: `nil?` of `Empty` overrides `Object#nil?`, which cannot be overridden",
-        "51:11: `Object#is_a?` cannot be overridden",
+        "51:6: `Object#is_a?` cannot be overridden",
         "80:4: the postcondition `result ≥ 0` of `instance` does not hold"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
@@ -4357,7 +4358,7 @@ class TypeCheckerTest < Minitest::Test
         "62:13: expected `Integer`, but `own Base`",
         "82:14: expected `Base | nil`, but `view Base`",
         "91:14: expected `Base | nil`, but `view Sub`",
-        "100:11: `setup` is not pure, and cannot be called on `view Base`, which is only read",
+        "100:11: `setup` changes its receiver, and cannot be called on `view Base`, which is only read",
         "111:6: cannot prove `inner.count = before`",
         "125:14: expected `frozen String`, but `unique Sub`",
         "139:13: expected `frozen String`, but `view Sub`",
@@ -4381,7 +4382,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         module Named
-          pure def name → frozen String
+          def name → frozen String
             "named"
           end
         end
@@ -4393,7 +4394,7 @@ class TypeCheckerTest < Minitest::Test
             super()
           end
 
-          pure def label → frozen String
+          def label → frozen String
             "sub"
           end
         end
@@ -4405,7 +4406,7 @@ class TypeCheckerTest < Minitest::Test
             @inner = inner
           end
 
-          pure def inner → view Base
+          def inner → view Base
             @inner
           end
 
@@ -4572,13 +4573,13 @@ class TypeCheckerTest < Minitest::Test
         end
 
         interface Shown
-          abstract pure def show → frozen String
+          abstract def show → frozen String
         end
 
         data Point(x :: Integer)
           implements Shown
 
-          pure def show → frozen String
+          def show → frozen String
             "point"
           end
         end
@@ -4612,12 +4613,12 @@ class TypeCheckerTest < Minitest::Test
             @inner = new Square()
           end
 
-          pure def inner → view Square
+          def inner → view Square
             @inner
           end
 
           # An object of an interface is shared, which one of the representation is not
-          pure def shape → Shape
+          def shape → Shape
             @inner
           end
 
@@ -4629,19 +4630,19 @@ class TypeCheckerTest < Minitest::Test
 
         class Tools
           # A value of a type parameter can be an object that is only read
-          pure def cast⟨T⟩(x :: T) → Square?
+          def cast⟨T⟩(x :: T) → Square?
             if x.is_a?(Square)
               return x
             end
             nil
           end
 
-          pure def side⟨T⟩(x :: T) → Integer
+          def side⟨T⟩(x :: T) → Integer
             x.is_a?(Square) ? x.side : 0
           end
 
           # The objects of these classes do not change
-          pure def number⟨T⟩(x :: T) → Integer
+          def number⟨T⟩(x :: T) → Integer
             case x
             when Integer then x
             when Point then point(x)
@@ -4649,39 +4650,39 @@ class TypeCheckerTest < Minitest::Test
             end
           end
 
-          pure def point(point :: Point) → Integer
+          def point(point :: Point) → Integer
             point.x
           end
 
-          pure def point_as_another⟨T⟩(x :: T) → Integer
+          def point_as_another⟨T⟩(x :: T) → Integer
             if x.is_a?(Point)
               return x
             end
             0
           end
 
-          pure def shown(point :: view Point) → Shown
+          def shown(point :: view Point) → Shown
             point
           end
 
           # A value of a type parameter with a bound is an object of the bound, which is shared
-          pure def big⟨S < Square⟩(x :: S) → Big?
+          def big⟨S < Square⟩(x :: S) → Big?
             if x.is_a?(Big)
               return x
             end
             nil
           end
 
-          pure def as_object⟨T⟩(x :: T) → Object
+          def as_object⟨T⟩(x :: T) → Object
             x
           end
 
-          pure def as_square⟨S < Square⟩(x :: S) → Object
+          def as_square⟨S < Square⟩(x :: S) → Object
             x
           end
 
           # So can a value of `unknown`
-          pure def launder(x :: unknown) → Square?
+          def launder(x :: unknown) → Square?
             case x
             when Square
               return x
@@ -4689,7 +4690,7 @@ class TypeCheckerTest < Minitest::Test
             nil
           end
 
-          pure def read(x :: unknown) → Integer
+          def read(x :: unknown) → Integer
             case x
             when Square then x.side
             when Integer then x
@@ -4697,12 +4698,12 @@ class TypeCheckerTest < Minitest::Test
             end
           end
 
-          pure def upcast(square :: view Square) → Shape
+          def upcast(square :: view Square) → Shape
             square
           end
 
           # A new object, and one that nothing else changes, are given as shared objects
-          pure def made → Shape
+          def made → Shape
             new Square()
           end
 
@@ -4710,12 +4711,12 @@ class TypeCheckerTest < Minitest::Test
             square
           end
 
-          pure def same⟨S < Shape⟩(shape :: S) → S
+          def same⟨S < Shape⟩(shape :: S) → S
             shape
           end
 
           # The type parameter of a call is a subtype of its bound, which an object that is only read is not
-          pure def bound(holder :: Holder, square :: Square) → void
+          def bound(holder :: Holder, square :: Square) → void
             same(square)
             same(holder.inner)
           end
@@ -4733,7 +4734,7 @@ class TypeCheckerTest < Minitest::Test
         "55:4: expected `N`, but `fresh Node`",
         "82:4: the type parameter `N` of `first` is `N`, which is not `Node`",
         "82:25: `location` is not a method of `N`",
-        "87:10: `grow` is not pure, and cannot be called on `view Shape`, which is only read",
+        "87:10: `grow` changes its receiver, and cannot be called on `view Shape`, which is only read",
         "95:9: the type parameter `N` of `first` is `Leaf`, which is not `Node`",
         "96:9: the type parameter `N` of `first` is `Integer`, which is not `Node`",
         "97:20: expected `Node`, but `Leaf`",
@@ -5144,7 +5145,7 @@ class TypeCheckerTest < Minitest::Test
         "137:6: expected `view String`, but `String | nil`",
         "149:21: expected `view String`, but `String | nil`",
         "162:11: expected `frozen String`, but `String | nil`",
-        "171:13: `add` is not pure, and cannot be called on `view Counter`, which is only read"
+        "171:13: `add` changes its receiver, and cannot be called on `view Counter`, which is only read"
       ],
       <<~PARFE
         class Counter
@@ -5170,7 +5171,7 @@ class TypeCheckerTest < Minitest::Test
             @names = new Array⟨String⟩()
           end
 
-          pure def counters → own Array⟨own Counter⟩
+          def counters → own Array⟨own Counter⟩
             @counters
           end
 
@@ -5618,7 +5619,7 @@ class TypeCheckerTest < Minitest::Test
           @items = new Array⟨frozen String⟩()
         end
 
-        pure def open? → bool
+        def open? → bool
           ensures result ⇔ state = :open
           @state == :open
         end
@@ -5760,9 +5761,9 @@ class TypeCheckerTest < Minitest::Test
         extern
           class Tally
             model keys :: seq⟨Symbol⟩
-            pure def count → Integer
+            def count → Integer
               ensures result = keys.size
-            pure def keys → fresh Array⟨Symbol⟩
+            def keys → fresh Array⟨Symbol⟩
               ensures result->elements = keys
           end
         end
@@ -5776,7 +5777,7 @@ class TypeCheckerTest < Minitest::Test
             @total = 0
           end
 
-          pure def read → Integer ≜ total
+          def read → Integer ≜ total
             @total
           end
         end
@@ -5790,18 +5791,18 @@ class TypeCheckerTest < Minitest::Test
             @total = 0
           end
 
-          pure def read → Integer ≜ total
+          def read → Integer ≜ total
             @total
           end
         end
 
         class Uses
-          pure def total(each :: First | Second) → Integer
+          def total(each :: First | Second) → Integer
             ensures result = each->total
             each.read
           end
 
-          pure def size(tally :: Tally) → Integer
+          def size(tally :: Tally) → Integer
             ensures result = tally->keys.size
             tally.count
           end
@@ -5821,18 +5822,18 @@ class TypeCheckerTest < Minitest::Test
       extern
         class Tally
           model keys :: seq⟨Symbol⟩
-          pure def keys → fresh Array⟨Symbol⟩
+          def keys → fresh Array⟨Symbol⟩
             ensures result->elements = keys
         end
       end
 
       class Uses
-        pure def more(tally :: Tally) → fresh Array⟨Symbol⟩
+        def more(tally :: Tally) → fresh Array⟨Symbol⟩
           ensures result->elements = tally->keys + [:a]
           tally.keys
         end
 
-        pure def all(tally :: Tally) → fresh Array⟨Symbol⟩
+        def all(tally :: Tally) → fresh Array⟨Symbol⟩
           ensures result->elements = tally->keys
           tally.keys
         end
@@ -5873,7 +5874,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
 
-          pure def room → Integer
+          def room → Integer
             ensures result = limit - @balance
             100 - @balance
           end
@@ -5992,7 +5993,7 @@ class TypeCheckerTest < Minitest::Test
           @count = 0
         end
 
-        pure def count → Integer ≜ @count
+        def count → Integer ≜ @count
           @count
         end
 
@@ -6015,11 +6016,11 @@ class TypeCheckerTest < Minitest::Test
           @steps = 0
         end
 
-        pure def left → view Counter ≜ @left
+        def left → view Counter ≜ @left
           @left
         end
 
-        pure def right → view Counter ≜ @right
+        def right → view Counter ≜ @right
           @right
         end
 
@@ -6141,7 +6142,7 @@ class TypeCheckerTest < Minitest::Test
   def test_calls_of_lambdas
     assert_errors(
       [
-        "103:25: a lambda cannot call `bump`, which is not pure",
+        "103:25: a lambda cannot call `bump`, which changes an object that was there before",
         "62:6: `Calls#forever` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
         "79:17: `decreases n` of `up` does not decrease at the call `up(n + 1)`, when n = 0",
         "83:6: `Calls#in_escaping` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller"
@@ -6172,34 +6173,34 @@ class TypeCheckerTest < Minitest::Test
             @kept = nil
           end
 
-          pure def twice(f :: λ(Integer) → Integer, x :: Integer) → Integer
+          def twice(f :: λ(Integer) → Integer, x :: Integer) → Integer
             f.call(f.call(x))
           end
 
-          pure def by_index(f :: λ(Integer) → Integer, x :: Integer) → Integer
+          def by_index(f :: λ(Integer) → Integer, x :: Integer) → Integer
             f[x]
           end
 
-          pure def given(f :: λ(Integer) → Integer, xs :: Array⟨Integer⟩) → fresh Array⟨Integer⟩
+          def given(f :: λ(Integer) → Integer, xs :: Array⟨Integer⟩) → fresh Array⟨Integer⟩
             xs.map(&f)
           end
 
-          pure def matched(f :: λ(Integer) → bool, x :: Integer) → Integer
+          def matched(f :: λ(Integer) → bool, x :: Integer) → Integer
             case x
             when f then 1
             else 0
             end
           end
 
-          pure def composed(f :: λ(Integer) → Integer, g :: λ(Integer) → Integer) → λ(Integer) → Integer
+          def composed(f :: λ(Integer) → Integer, g :: λ(Integer) → Integer) → λ(Integer) → Integer
             ->(x :: Integer) { f.call(g.call(x)) }
           end
 
-          pure def later(escaping &blk :: λ(Integer) → Integer) → Integer
+          def later(escaping &blk :: λ(Integer) → Integer) → Integer
             yield 1
           end
 
-          pure def now(&blk :: λ(Integer) → Integer) → Integer
+          def now(&blk :: λ(Integer) → Integer) → Integer
             blk.call(1)
           end
 
@@ -6277,17 +6278,16 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
-  # A `pure` method, a lambda, and an escaping block change the objects that they create, by a method of the object or by
+  # A method without `modifies`, a lambda, and an escaping block change the objects that they create, by a method of the object or by
   # one that is given it, and a method that they call on such an object changes no other
   def test_changes_of_objects_that_are_created
     assert_errors(
       [
-        "41:4: `pure_given` is `pure`, and cannot call `fill`, which is not pure",
-        "47:11: `pure_receiver` is `pure`, and cannot call `fill`, which is not pure",
-        "52:4: `pure_both` is `pure`, and cannot call `move`, which is not pure",
-        "58:11: `pure_shared` is `pure`, and cannot call `keep`, which is not pure",
-        "63:39: a lambda cannot call `fill`, which is not pure",
-        "83:4: `pure_print` is `pure`, and cannot call `print_size`, which is not pure"
+        "41:4: `fill` changes `xs`, which is not in the `modifies` of `plain_given`",
+        "47:11: `fill` changes `xs`, which is not in the `modifies` of `plain_receiver`",
+        "52:4: `move` changes `xs`, which is not in the `modifies` of `plain_both`",
+        "58:11: `keep` changes an object of `Array`, which is not in the `modifies` of `plain_shared`",
+        "63:39: a lambda cannot call `fill`, which changes an object that was there before"
       ],
       <<~PARFE
         class Filler
@@ -6329,23 +6329,23 @@ class TypeCheckerTest < Minitest::Test
             from.clear
           end
 
-          pure def pure_given(xs :: Array⟨Integer⟩) → void
+          def plain_given(xs :: Array⟨Integer⟩) → void
             fill(xs)
           end
 
           # The receiver is created, and the argument is not
-          pure def pure_receiver(xs :: Array⟨Integer⟩) → void
+          def plain_receiver(xs :: Array⟨Integer⟩) → void
             let filler = new Filler([1].dup)
             filler.fill(xs)
           end
 
-          pure def pure_both(xs :: Array⟨Integer⟩) → void
+          def plain_both(xs :: Array⟨Integer⟩) → void
             let ys = new Array⟨Integer⟩()
             move(ys, xs)
           end
 
           # What a created object shares is not created
-          pure def pure_shared(xs :: Array⟨Integer⟩) → void
+          def plain_shared(xs :: Array⟨Integer⟩) → void
             let filler = new Filler(xs)
             filler.keep
           end
@@ -6355,7 +6355,7 @@ class TypeCheckerTest < Minitest::Test
             let bad = -> { new Filler([1].dup).fill(xs) }
           end
 
-          pure def pure_ok → Integer
+          def plain_ok → Integer
             ensures result = 2
             let xs = new Array⟨Integer⟩()
             fill(xs)
@@ -6370,7 +6370,7 @@ class TypeCheckerTest < Minitest::Test
             puts 1
           end
 
-          pure def pure_print → void
+          def plain_print → void
             raises IOError, SystemCallError
             print_size
           end
@@ -6496,7 +6496,7 @@ class TypeCheckerTest < Minitest::Test
             @first.bump
           end
 
-          pure def size → Integer ≜ @items.size
+          def size → Integer ≜ @items.size
             @items.size
           end
 
@@ -6735,7 +6735,7 @@ class TypeCheckerTest < Minitest::Test
 
           def flush → void
 
-          pure def count → Integer
+          def count → Integer
             ensures result = sent.size
         end
       end
@@ -6781,8 +6781,8 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
-  # The models of a class of `extern` are of the states of its objects, as `elements` of an `Array`: a method that is
-  # not `pure` changes the state, and what it does to it is what its contract says. A method of a class that the class
+  # The models of a class of `extern` are of the states of its objects, as `elements` of an `Array`: a method with
+  # `modifies` changes the state, and what it does to it is what its contract says. A method of a class that the class
   # inherits, and that says nothing of the models, changes it too, also where the object is given as one of that class.
   def test_models_of_extern
     assert_errors(
@@ -6795,7 +6795,7 @@ class TypeCheckerTest < Minitest::Test
         "96:4: the postcondition `recorder->lines′ = recorder->lines` of `loop` does not hold",
         "106:13: `add` changes `recorder`, which is not in the `modifies` of `add`",
         "110:11: `reset` changes `device`, which is not in the `modifies` of `reset`",
-        "114:13: `clear` is `pure`, and cannot call `clear`, which is not pure"
+        "114:13: `clear` changes `recorder`, which is not in the `modifies` of `clear`"
       ],
       <<~PARFE
         extern
@@ -6814,7 +6814,7 @@ class TypeCheckerTest < Minitest::Test
               modifies lines
               ensures lines′ = lines + [line]
 
-            pure def count → Integer
+            def count → Integer
               ensures result = lines.size
 
             def clear → void
@@ -6910,7 +6910,7 @@ class TypeCheckerTest < Minitest::Test
             device.reset
           end
 
-          pure def self.clear(recorder :: Recorder) → void
+          def self.clear(recorder :: Recorder) → void
             recorder.clear
           end
         end
@@ -7118,7 +7118,7 @@ class TypeCheckerTest < Minitest::Test
       <<~PARFE
         extern
           class Array⟨T⟩
-            pure def second → T?
+            def second → T?
               ensures size ≥ 2 ⇒ result = elements[1]
           end
 
@@ -7131,17 +7131,17 @@ class TypeCheckerTest < Minitest::Test
           class Gadget⟨out T⟩
             def initialize(part :: T) → void
 
-            pure def part → T
+            def part → T
           end
         end
 
         extern
           class Gadget⟨out T⟩
-            pure def self.spare → Integer
+            def self.spare → Integer
               ensures result = 1
 
-            pure def spin(turns :: Integer) → Integer
-            pure def spin → Integer
+            def spin(turns :: Integer) → Integer
+            def spin → Integer
               ensures result = 0
           end
         end
@@ -7176,9 +7176,9 @@ class TypeCheckerTest < Minitest::Test
         "25:8: `Gadget` is declared as `Gadget⟨out T⟩` at test.parfe:2:8, and what adds to it writes the same",
         "29:8: `Gadget` is declared as `Gadget⟨out T⟩` at test.parfe:2:8, and what adds to it writes the same",
         "33:9: `Tools` is declared without type parameters at test.parfe:13:9, and what adds to it writes the same",
-        "38:13: `Gadget#part` is already declared at test.parfe:5:13",
-        "39:18: `Gadget.build` is already declared at test.parfe:7:18",
-        "40:13: `Gadget#weight` is already declared at test.parfe:18:13",
+        "38:8: `Gadget#part` is already declared at test.parfe:5:8",
+        "39:13: `Gadget.build` is already declared at test.parfe:7:13",
+        "40:8: `Gadget#weight` is already declared at test.parfe:18:8",
         "41:4: `Gadget` is declared at test.parfe:2:8, and an `extern` adds only methods to it",
         "42:4: `Gadget` is declared at test.parfe:2:8, and an `extern` adds only methods to it",
         "43:4: `Gadget` is declared at test.parfe:2:8, and an `extern` adds only methods to it",
@@ -7189,47 +7189,47 @@ class TypeCheckerTest < Minitest::Test
           class Gadget⟨out T⟩
             def initialize(part :: T) → void
 
-            pure def part → T
+            def part → T
 
-            pure def self.build → Gadget⟨Integer⟩
+            def self.build → Gadget⟨Integer⟩
           end
 
           interface Turning
           end
 
           module Tools
-            pure def self.count → Integer
+            def self.count → Integer
           end
 
           class Gadget⟨out T⟩
-            pure def weight → Integer
+            def weight → Integer
           end
 
           class Gadget⟨T⟩
-            pure def one → Integer
+            def one → Integer
           end
 
           class Gadget⟨out T < Integer⟩
-            pure def two → Integer
+            def two → Integer
           end
 
           class Gadget
-            pure def three → Integer
+            def three → Integer
           end
 
           module Tools⟨T⟩
-            pure def self.four → Integer
+            def self.four → Integer
           end
 
           class Gadget⟨out T⟩
-            pure def part → T
-            pure def self.build → Gadget⟨Integer⟩
-            pure def weight → Integer
+            def part → T
+            def self.build → Gadget⟨Integer⟩
+            def weight → Integer
             let @part :: T
             invariant true
             mix Tools
             implements Turning
-            pure def five → Integer
+            def five → Integer
             LIMIT :: Integer
           end
         end
@@ -7435,12 +7435,12 @@ class TypeCheckerTest < Minitest::Test
           xs.pop
         end
 
-        pure def head(xs :: Array⟨Integer⟩) → Integer?
+        def head(xs :: Array⟨Integer⟩) → Integer?
           ensures xs.size > 0 ⇒ result = xs->elements[0]
           xs.first
         end
 
-        pure def both(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → fresh Array⟨Integer⟩
+        def both(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → fresh Array⟨Integer⟩
           ensures result->elements = xs->elements + ys->elements
           xs + ys
         end
@@ -7477,7 +7477,7 @@ class TypeCheckerTest < Minitest::Test
           xs << a
         end
 
-        pure def head(xs :: Array⟨Integer⟩) → Integer?
+        def head(xs :: Array⟨Integer⟩) → Integer?
           ensures xs.size > 0 ⇒ result = xs->elements[0]
           xs.last
         end
@@ -7620,17 +7620,17 @@ class TypeCheckerTest < Minitest::Test
           @items << item
         end
 
-        pure def count → Integer
+        def count → Integer
           ensures result = items.size
           @items.size
         end
 
-        pure def newest → Integer?
+        def newest → Integer?
           ensures items.size > 0 ⇒ result = items[items.size - 1]
           @items.last
         end
 
-        pure def only?(item :: Integer) → bool
+        def only?(item :: Integer) → bool
           requires items.size = 1
           ensures  result ⇒ item ∈ items
           @items.fetch(0) == item
@@ -7674,7 +7674,7 @@ class TypeCheckerTest < Minitest::Test
           @items << other
         end
 
-        pure def newest → Integer?
+        def newest → Integer?
           ensures items.size > 0 ⇒ result = items[items.size - 1]
           @items.first
         end
@@ -7729,7 +7729,7 @@ class TypeCheckerTest < Minitest::Test
         def initialize → void
         end
 
-        override pure def ==(other :: unknown) → bool
+        override def ==(other :: unknown) → bool
           true
         end
       end
@@ -7740,7 +7740,7 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Derived < Base
-        override pure def ==(other :: unknown) → bool
+        override def ==(other :: unknown) → bool
           true
         end
       end
@@ -7876,7 +7876,7 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Loose
-        override pure def ==(other :: unknown) → bool
+        override def ==(other :: unknown) → bool
           true
         end
       end
@@ -7892,7 +7892,7 @@ class TypeCheckerTest < Minitest::Test
           @names = names
         end
 
-        pure def tag → Tag ≜ @tag
+        def tag → Tag ≜ @tag
           @tag
         end
 
@@ -8008,7 +8008,7 @@ class TypeCheckerTest < Minitest::Test
       ],
       <<~PARFE
         class Node
-          pure def n → Integer
+          def n → Integer
             1
           end
         end
@@ -8369,7 +8369,7 @@ class TypeCheckerTest < Minitest::Test
             puts size + @note.to_s.size
           end
 
-          pure def size → Integer
+          def size → Integer
             @count
           end
         end
@@ -9088,49 +9088,49 @@ class TypeCheckerTest < Minitest::Test
       ],
       <<~PARFE
         class Finder
-          pure def find(offset = 0 :: Integer, flag = nil :: Symbol?, strict = true :: bool) → Integer
+          def find(offset = 0 :: Integer, flag = nil :: Symbol?, strict = true :: bool) → Integer
             requires offset ≥ 0
             ensures result = offset
             ensures flag = nil ∧ strict ⇒ result ≥ 0
             offset
           end
 
-          pure def find_at(at: 0 :: Integer, step: -2 :: Integer) → Integer
+          def find_at(at: 0 :: Integer, step: -2 :: Integer) → Integer
             ensures at = 0 ⇒ result = step
             at == 0 ? step : 0
           end
 
-          pure def pad(suffix = "a" :: view String) → fresh String
+          def pad(suffix = "a" :: view String) → fresh String
             ensures result->text = suffix->text
             suffix.dup
           end
 
-          pure def given → Integer
+          def given → Integer
             ensures result = -2
             find + find_at + find_at(step: 3) - 3
           end
 
-          pure def spread(options :: Hash⟨Symbol, Integer⟩) → Integer
+          def spread(options :: Hash⟨Symbol, Integer⟩) → Integer
             ensures result = 3
             find_at(**options)
           end
 
-          pure def sum(a = 1 :: Integer, b = 0 :: Integer) → Integer
+          def sum(a = 1 :: Integer, b = 0 :: Integer) → Integer
             ensures result = a + b
             a + b
           end
 
-          pure def splat(xs :: Array⟨Integer⟩) → Integer
+          def splat(xs :: Array⟨Integer⟩) → Integer
             ensures result = 1
             sum(*xs)
           end
 
-          pure def wrong → Integer
+          def wrong → Integer
             find + find(-1)
           end
 
           # A string literal is a new object of the call
-          pure def text → fresh String
+          def text → fresh String
             ensures result->text = "a"
             pad
           end
@@ -9227,11 +9227,11 @@ class TypeCheckerTest < Minitest::Test
         "41:4: `[]=` changes `names`, which is not in the `modifies` of `changes`",
         "42:4: `[]=` changes `counts`, which is not in the `modifies` of `changes`",
         "43:4: `count=` modifies `@count` of an object that is not in the `modifies` of `changes`",
-        "44:4: `count=` is not pure, and cannot be called on `view Counter`, which is only read",
+        "44:4: `count=` changes its receiver, and cannot be called on `view Counter`, which is only read",
         "45:4: `[]=` changes `@names`, which is not in the `modifies` of `changes`",
-        "47:4: `[]=` is not pure, and cannot be called on `frozen Array⟨frozen String⟩`, which does not change",
-        "51:4: `reads` is `pure`, and cannot call `[]=`, which is not pure",
-        "52:4: `reads` is `pure`, and cannot call `[]=`, which is not pure"
+        "47:4: `[]=` changes its receiver, and cannot be called on `frozen Array⟨frozen String⟩`, which does not change",
+        "51:4: `[]=` changes `names`, which is not in the `modifies` of `reads`",
+        "52:4: `[]=` changes what `self` owns: add `modifies @items` to `reads`"
       ],
       <<~PARFE
         class Counter
@@ -9283,7 +9283,7 @@ class TypeCheckerTest < Minitest::Test
             fixed[0] ||= "b"
           end
 
-          pure def reads(names :: Array⟨String⟩) → void
+          def reads(names :: Array⟨String⟩) → void
             names[0] ||= "y".dup
             @items[0] ||= 1
           end
@@ -9319,7 +9319,7 @@ class TypeCheckerTest < Minitest::Test
         "32:19: `increment` modifies `@count` of an object that is not in the `modifies` of `wrong`",
         "34:31: expected `Integer`, but `Symbol`",
         "35:30: `zero?` takes 0 arguments, but 1 given",
-        "37:14: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "37:14: `increment` changes its receiver, and cannot be called on `view Counter`, which is only read",
         "38:13: `missing` is not a method of `Integer`",
         "39:9: `&:increment` calls `increment` of what the block is given, and the block of `loop` is given nothing"
       ],
@@ -9337,11 +9337,11 @@ class TypeCheckerTest < Minitest::Test
             @count = @count + 1
           end
 
-          pure def zero? → bool
+          def zero? → bool
             @count == 0
           end
 
-          private pure def hidden → Integer
+          private def hidden → Integer
             @count
           end
         end
@@ -9417,13 +9417,13 @@ class TypeCheckerTest < Minitest::Test
         "128:17: expected `unique Counter`, but `own Counter`",
         "129:14: expected `Box⟨unique Counter⟩`, but `own Box⟨own Counter⟩`",
         "130:13: expected `unique Box⟨own Counter⟩`, but `fresh Box⟨view Counter⟩`",
-        "135:4: the type parameter `T` of `keep` is `own Counter`, which only a `pure` method takes: another can keep its objects in two places",
-        "136:4: the type parameter `T` of `keep` is `own Counter`, which only a `pure` method takes: another can keep its objects in two places",
-        "137:12: the type parameter `T` of `keep` is `own Counter`, which only a `pure` method takes: another can keep its objects in two places",
+        "135:4: the type parameter `T` of `keep` is `own Counter`, which a method with `modifies` does not take: it can keep the objects in two places",
+        "136:4: the type parameter `T` of `keep` is `own Counter`, which a method with `modifies` does not take: it can keep the objects in two places",
+        "137:12: the type parameter `T` of `keep` is `own Counter`, which a method with `modifies` does not take: it can keep the objects in two places",
         "153:22: expected `unique Counter`, but `own Counter`",
-        "189:15: `<<` is not pure, and cannot be called on `view Array⟨view Counter⟩`, which is only read",
-        "190:24: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
-        "193:11: `increment` is not pure, and cannot be called on `view Counter`, which is only read"
+        "189:15: `<<` changes its receiver, and cannot be called on `view Array⟨view Counter⟩`, which is only read",
+        "190:24: `increment` changes its receiver, and cannot be called on `view Counter`, which is only read",
+        "193:11: `increment` changes its receiver, and cannot be called on `view Counter`, which is only read"
       ],
       <<~PARFE
         class Counter
@@ -9457,7 +9457,7 @@ class TypeCheckerTest < Minitest::Test
             other.put(@value)
           end
 
-          pure def wrap → fresh Box⟨T⟩
+          def wrap → fresh Box⟨T⟩
             new Box⟨T⟩(@value)
           end
         end
@@ -9497,11 +9497,11 @@ class TypeCheckerTest < Minitest::Test
             @helper = helper
           end
 
-          pure def list → Array⟨own Counter⟩
+          def list → Array⟨own Counter⟩
             @list
           end
 
-          pure def slots → { left: own Counter }
+          def slots → { left: own Counter }
             @slots
           end
 
@@ -9604,7 +9604,7 @@ class TypeCheckerTest < Minitest::Test
             xs << x
           end
 
-          private pure def last⟨T⟩(xs :: view Array⟨T⟩) → T
+          private def last⟨T⟩(xs :: view Array⟨T⟩) → T
             xs.fetch(-1)
           end
         end
@@ -9631,12 +9631,12 @@ class TypeCheckerTest < Minitest::Test
     # `self` only where the receiver is, and another object, which a shared receiver or a view is, only reads it.
     assert_errors(
       [
-        "34:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
-        "49:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
-        "50:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
-        "51:32: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
-        "52:20: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
-        "53:19: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "34:16: `increment` changes its receiver, and cannot be called on `view Counter`, which is only read",
+        "49:16: `increment` changes its receiver, and cannot be called on `view Counter`, which is only read",
+        "50:16: `increment` changes its receiver, and cannot be called on `view Counter`, which is only read",
+        "51:32: `increment` changes its receiver, and cannot be called on `view Counter`, which is only read",
+        "52:20: `increment` changes its receiver, and cannot be called on `view Counter`, which is only read",
+        "53:19: `increment` changes its receiver, and cannot be called on `view Counter`, which is only read",
         "63:4: expected `own Counter`, but `view Counter`"
       ],
       <<~PARFE
@@ -9662,7 +9662,7 @@ class TypeCheckerTest < Minitest::Test
             @value = value
           end
 
-          pure def value → T
+          def value → T
             @value
           end
         end
@@ -9712,8 +9712,8 @@ class TypeCheckerTest < Minitest::Test
   def test_representation_of_union_receivers
     assert_errors(
       [
-        "43:14: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
-        "44:15: `increment` is not pure, and cannot be called on `view Counter`, which is only read"
+        "43:14: `increment` changes its receiver, and cannot be called on `view Counter`, which is only read",
+        "44:15: `increment` changes its receiver, and cannot be called on `view Counter`, which is only read"
       ],
       <<~PARFE
         class Counter
@@ -9736,7 +9736,7 @@ class TypeCheckerTest < Minitest::Test
             @item = new Counter()
           end
 
-          pure def item → own Counter
+          def item → own Counter
             @item
           end
         end
@@ -9748,7 +9748,7 @@ class TypeCheckerTest < Minitest::Test
             @item = new Counter()
           end
 
-          pure def item → own Counter
+          def item → own Counter
             @item
           end
         end
@@ -9776,10 +9776,10 @@ class TypeCheckerTest < Minitest::Test
         "50:13: expected `unique Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
         "61:19: expected `unique Array⟨Integer⟩`, but `view Array⟨Integer⟩`",
         "62:19: expected `unique Array⟨Integer⟩`, but `Array⟨Integer⟩`",
-        "67:9: `<<` is not pure, and cannot be called on `view Array⟨Integer⟩`, which is only read",
+        "67:9: `<<` changes its receiver, and cannot be called on `view Array⟨Integer⟩`, which is only read",
         "72:19: expected `unique Array⟨Integer⟩`, but `Array⟨Integer⟩`",
         "80:4: the postcondition `result = 1` of `older` does not hold, when result = 2",
-        "97:4: the postcondition `result = 1` of `handed` does not hold, when result = 0",
+        "97:4: the postcondition `result = 1` of `handed` does not hold, when result = 2",
         "100:18: `unique Buffer` is the type of a parameter, of a result, of the value of an annotation, or of a `var` instance variable only",
         "105:52: expected `fresh Array⟨Integer⟩`, but `unique Array⟨Integer⟩`",
         "114:31: expected `fresh Array⟨Integer⟩`, but `unique Array⟨Integer⟩`"
@@ -9802,7 +9802,7 @@ class TypeCheckerTest < Minitest::Test
             items << 1
           end
 
-          pure def copy → unique Array⟨Integer⟩
+          def copy → unique Array⟨Integer⟩
             @items.dup
           end
 
@@ -9810,7 +9810,7 @@ class TypeCheckerTest < Minitest::Test
             @items
           end
 
-          pure def made → fresh Array⟨Integer⟩
+          def made → fresh Array⟨Integer⟩
             copy
           end
 
@@ -9912,9 +9912,9 @@ class TypeCheckerTest < Minitest::Test
         "36:6: `increment` modifies `@count` of an object that is not in the `modifies` of `bump`",
         "42:6: `increment` modifies `@count` of an object that is not in the `modifies` of `same`",
         "43:4: the postcondition `result = 0` of `same` does not hold, when result = 1",
-        "47:6: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
-        "47:6: `increment` is not pure, and cannot be called on `view Gauge`, which is only read",
-        "56:7: `<<` is not pure, and cannot be called on `view Array⟨Integer⟩ | fresh Array⟨Integer⟩`, which is only read"
+        "47:6: `increment` changes its receiver, and cannot be called on `view Counter`, which is only read",
+        "47:6: `increment` changes its receiver, and cannot be called on `view Gauge`, which is only read",
+        "56:7: `<<` changes its receiver, and cannot be called on `view Array⟨Integer⟩ | fresh Array⟨Integer⟩`, which is only read"
       ],
       <<~PARFE
         class Counter
@@ -10008,14 +10008,14 @@ class TypeCheckerTest < Minitest::Test
         "7:16: `unique Array⟨Token⟩` is the type of a parameter, of a result, of the value of an annotation, or of a `var` instance variable only",
         "8:19: an instance variable of `unique T` has no `own` in its type arguments: `unique Array⟨own Lexer⟩`",
         "38:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
-        "43:4: `@tokens` has no object when `leak2` returns: a variable took it, so assign `@tokens` before",
-        "49:16: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
-        "57:4: `@tokens` has no object before calling `bump`: a variable took it, so assign `@tokens` before",
-        "57:4: `bump` modifies `@count`: add `modifies @count` to `leak4`",
-        "64:4: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
-        "65:4: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
-        "65:4: `@tokens` has no object when `leak5` returns: a variable took it, so assign `@tokens` before",
-        "86:11: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read"
+        "44:4: `@tokens` has no object when `leak2` returns: a variable took it, so assign `@tokens` before",
+        "50:16: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
+        "58:4: `@tokens` has no object before calling `bump`: a variable took it, so assign `@tokens` before",
+        "58:4: `bump` modifies `@count`: add `modifies @count` to `leak4`",
+        "66:4: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
+        "67:4: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
+        "67:4: `@tokens` has no object when `leak5` returns: a variable took it, so assign `@tokens` before",
+        "88:11: `<<` changes its receiver, and cannot be called on `view Array⟨Token⟩`, which is only read"
       ],
       <<~PARFE
         data Token(kind :: Symbol, text :: String)
@@ -10040,7 +10040,7 @@ class TypeCheckerTest < Minitest::Test
             @tokens << token
           end
 
-          pure def size → Integer
+          def size → Integer
             ensures result = @tokens.size
             @tokens.size
           end
@@ -10059,6 +10059,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def leak2 → unique Array⟨Token⟩
+            modifies @tokens
             let tokens = @tokens
             tokens
           end
@@ -10080,6 +10081,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def leak5 → view Array⟨Token⟩
+            modifies @tokens
             let tokens = @tokens
             @tokens.size
             @tokens
@@ -10090,11 +10092,11 @@ class TypeCheckerTest < Minitest::Test
             @count += 1
           end
 
-          pure def read → view Array⟨Token⟩
+          def read → view Array⟨Token⟩
             @tokens
           end
 
-          pure def read2 → Integer
+          def read2 → Integer
             let tokens = @tokens
             tokens.size
           end
@@ -10127,17 +10129,17 @@ class TypeCheckerTest < Minitest::Test
         "98:12: `@tokens` has no object at the end of the block: a variable took it, so assign `@tokens` before",
         "108:4: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
         "108:4: `@tokens` has no object when `branch` returns: a variable took it, so assign `@tokens` before",
-        "118:8: `<<` is not pure, and cannot be called on `view Array⟨Token⟩ | unique Array⟨Token⟩`, which is only read",
+        "118:8: `<<` changes its receiver, and cannot be called on `view Array⟨Token⟩ | unique Array⟨Token⟩`, which is only read",
         "124:16: `@tokens` is taken in a body with `rescue` or `ensure`, which can stop before `@tokens` is assigned",
-        "133:25: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
+        "133:25: `<<` changes its receiver, and cannot be called on `view Array⟨Token⟩`, which is only read",
         "148:4: only a new object can be frozen, and `@tokens` is `view Array⟨Token⟩`",
-        "153:24: `push` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
+        "153:24: `push` changes its receiver, and cannot be called on `view Array⟨Token⟩`, which is only read",
         "154:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
         "158:4: `dup` gives the copy the object of `@tokens` of `Lexer`, which is `unique`",
         "163:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
         "169:15: expected `unique Array⟨Token⟩ | nil`, but `view Array⟨Token⟩`",
         "174:15: expected `unique Array⟨Token⟩ | nil`, but `view Array⟨Token⟩`",
-        "185:11: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
+        "185:11: `<<` changes its receiver, and cannot be called on `view Array⟨Token⟩`, which is only read",
         "186:14: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
         "189:12: `<<` is called on `view Array⟨Token⟩ | nil`, which can be nil"
       ],
@@ -10383,16 +10385,16 @@ class TypeCheckerTest < Minitest::Test
             end
           end
 
-          pure def each(&blk :: λ(Integer) → void) → void
+          def each(&blk :: λ(Integer) → void) → void
             blk keeps self
             @items.each { |item| yield item }
           end
 
-          pure def size → Integer
+          def size → Integer
             @items.size
           end
 
-          pure def items → view Array⟨Integer⟩
+          def items → view Array⟨Integer⟩
             @items
           end
         end
@@ -11460,12 +11462,12 @@ class TypeCheckerTest < Minitest::Test
             @items << item
           end
 
-          pure def first → Integer?
+          def first → Integer?
             ensures result ≠ nil ⇒ result > 0
             @items.first
           end
 
-          pure def last → Integer?
+          def last → Integer?
             ensures result ≠ nil ⇒ result > 1
             @items.last
           end
@@ -11639,7 +11641,7 @@ class TypeCheckerTest < Minitest::Test
             @entries = new Array⟨Entry⟩()
           end
 
-          pure def largest_deposit → Entry?
+          def largest_deposit → Entry?
             ensures result = nil ⇔ ¬(∃ entry ∈ entries. entry.kind = :deposit)
             ensures result ≠ nil ⇒ result ∈ entries ∧ result.kind = :deposit
             ensures result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount
@@ -11665,7 +11667,7 @@ class TypeCheckerTest < Minitest::Test
             best
           end
 
-          pure def first_entry → Entry?
+          def first_entry → Entry?
             ensures result = nil ⇔ ¬(∃ entry ∈ entries. entry.kind = :deposit)
             ensures result ≠ nil ⇒ result ∈ entries ∧ result.kind = :deposit
             ensures result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount
@@ -11940,7 +11942,7 @@ class TypeCheckerTest < Minitest::Test
             @balance = 0
           end
 
-          pure def balance → Integer
+          def balance → Integer
             ensures result = signed_sum(entries)
             @balance
           end
@@ -12003,8 +12005,8 @@ class TypeCheckerTest < Minitest::Test
       [
         "42:9: `add` changes what `cart` owns, which is not in the `modifies` of `without`",
         "56:12: `add` changes what `@shared` owns, which is not in the `modifies` of `held_without`",
-        "66:9: `add` is not pure, and cannot be called on `view Cart`, which is only read",
-        "70:9: `unchanged` is `pure`, and cannot call `add`, which is not pure"
+        "66:9: `add` changes its receiver, and cannot be called on `view Cart`, which is only read",
+        "70:9: `add` changes what `cart` owns, which is not in the `modifies` of `unchanged`"
       ],
       <<~PARFE
         class Cart
@@ -12075,7 +12077,7 @@ class TypeCheckerTest < Minitest::Test
             cart.add(1)
           end
 
-          pure def unchanged(cart :: Cart) → void
+          def unchanged(cart :: Cart) → void
             cart.add(1)
           end
         end
@@ -12115,41 +12117,41 @@ class TypeCheckerTest < Minitest::Test
             @balance = 0
           end
 
-          pure def balance → Integer ≜ signed_sum(entries)
+          def balance → Integer ≜ signed_sum(entries)
             @balance
           end
 
-          pure def empty? → bool ≜ entries.size = 0
+          def empty? → bool ≜ entries.size = 0
             @entries.empty?
           end
 
-          pure def covers?(amount :: Integer) → bool ≜ amount ≤ balance
+          def covers?(amount :: Integer) → bool ≜ amount ≤ balance
             amount <= @balance
           end
 
-          pure def richer?(other :: Account) → bool ≜ self.balance > other.balance
+          def richer?(other :: Account) → bool ≜ self.balance > other.balance
             balance > other.balance
           end
 
-          pure def first → Entry? ≜ if entries.size > 0 then entries[0] else nil
+          def first → Entry? ≜ if entries.size > 0 then entries[0] else nil
             @entries.first
           end
 
-          private pure def double → Integer ≜ 2 * balance
+          private def double → Integer ≜ 2 * balance
             @balance + @balance
           end
 
-          pure def twice → Integer
+          def twice → Integer
             ensures result = double
             double
           end
 
           # The body returns another value
-          pure def zero → Integer ≜ 0
+          def zero → Integer ≜ 0
             1
           end
 
-          pure def never? → bool ≜ false
+          def never? → bool ≜ false
             true
           end
 
@@ -12172,7 +12174,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Savings < Account
-          pure def rich? → bool ≜ balance > 1000
+          def rich? → bool ≜ balance > 1000
             balance > 1000
           end
         end
@@ -12187,11 +12189,11 @@ class TypeCheckerTest < Minitest::Test
             @value = nil
           end
 
-          pure def get → T? ≜ value
+          def get → T? ≜ value
             @value
           end
 
-          pure def full? → bool ≜ get ≠ nil
+          def full? → bool ≜ get ≠ nil
             !@value.nil?
           end
 
@@ -12306,19 +12308,18 @@ class TypeCheckerTest < Minitest::Test
   def test_methods_with_formulas_that_are_not_read
     assert_errors(
       [
-        "13:32: `count = 0` is not supported in contracts yet",
-        "17:30: `count` is `Integer`, which is not a condition: compare it, as `count ≠ nil`",
-        "21:32: `nothing` returns nothing, and a method with a formula returns what it is",
-        "25:28: `total` is not a `pure def`, and only a `pure def` has a formula",
-        "29:45: `limit` is `overridable`, and a method with a formula is one that no class overrides",
-        "33:37: `self.zero` is a method of the class, which does not have a formula yet",
-        "38:47: the formula of `depth` calls `depth`, which is not supported yet",
-        "46:33: the formula of `left` calls `left`, which is not supported yet",
-        "42:32: the formula of `right` calls `right`, which is not supported yet",
-        "51:32: `result` is only in `ensures`",
-        "55:33: `′` is only in `ensures`",
-        "77:41: `area` is `abstract`, and a method with a formula is one that no class overrides",
-        "81:41: `area` is `override`, and a method with a formula is one that no class overrides",
+        "13:27: `count = 0` is not supported in contracts yet",
+        "17:25: `count` is `Integer`, which is not a condition: compare it, as `count ≠ nil`",
+        "21:27: `nothing` returns nothing, and a method with a formula returns what it is",
+        "29:40: `limit` is `overridable`, and a method with a formula is one that no class overrides",
+        "33:32: `self.zero` is a method of the class, which does not have a formula yet",
+        "38:42: the formula of `depth` calls `depth`, which is not supported yet",
+        "46:28: the formula of `left` calls `left`, which is not supported yet",
+        "42:27: the formula of `right` calls `right`, which is not supported yet",
+        "51:27: `result` is only in `ensures`",
+        "55:28: `′` is only in `ensures`",
+        "77:36: `area` is `abstract`, and a method with a formula is one that no class overrides",
+        "81:36: `area` is `override`, and a method with a formula is one that no class overrides",
         "88:21: `secret` is private",
         "89:13: `with_default` takes what a formula does not give yet: a default value, a keyword, a rest, a block, or a type parameter",
         "90:13: `generic` takes what a formula does not give yet: a default value, a keyword, a rest, a block, or a type parameter",
@@ -12339,75 +12340,75 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # A formula of another type
-          pure def size → Integer ≜ count = 0
+          def size → Integer ≜ count = 0
             @count
           end
 
-          pure def none? → bool ≜ count
+          def none? → bool ≜ count
             @count == 0
           end
 
-          pure def nothing → void ≜ 0
+          def nothing → void ≜ 0
           end
 
-          # Only a `pure def` that no class overrides has a formula
+          # Only a method that changes nothing and that no class overrides has a formula
           def total → Integer ≜ count
             @count
           end
 
-          overridable pure def limit → Integer ≜ 100
+          overridable def limit → Integer ≜ 100
             100
           end
 
-          pure def self.zero → Integer ≜ 0
+          def self.zero → Integer ≜ 0
             0
           end
 
           # A formula does not call its method
-          pure def depth(n :: Integer) → Integer ≜ depth(n)
+          def depth(n :: Integer) → Integer ≜ depth(n)
             n
           end
 
-          pure def left → Integer ≜ right
+          def left → Integer ≜ right
             1
           end
 
-          pure def right → Integer ≜ left
+          def right → Integer ≜ left
             1
           end
 
           # A formula reads the state where the method is called
-          pure def same → Integer ≜ result
+          def same → Integer ≜ result
             1
           end
 
-          pure def later → Integer ≜ count′
+          def later → Integer ≜ count′
             @count
           end
 
-          private pure def secret → Integer ≜ 7
+          private def secret → Integer ≜ 7
             7
           end
 
-          pure def with_default(amount = 1 :: Integer) → Integer ≜ amount
+          def with_default(amount = 1 :: Integer) → Integer ≜ amount
             amount
           end
 
-          pure def generic⟨T⟩(value :: T) → Integer ≜ 1
+          def generic⟨T⟩(value :: T) → Integer ≜ 1
             1
           end
 
-          pure def plus(n :: Integer) → Integer ≜ count + n
+          def plus(n :: Integer) → Integer ≜ count + n
             @count + n
           end
         end
 
         class Shape
-          abstract pure def area → Integer ≜ 0
+          abstract def area → Integer ≜ 0
         end
 
         class Square < Shape
-          override pure def area → Integer ≜ 4
+          override def area → Integer ≜ 4
             4
           end
         end
@@ -12998,7 +12999,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Probe
-          pure def run(a :: Integer, b :: Integer) → void
+          def run(a :: Integer, b :: Integer) → void
             requires 0 ≤ a ≤ b
             assert b ≥ 0 by within(a, b)
           end
@@ -13925,18 +13926,18 @@ class TypeCheckerTest < Minitest::Test
         extern
           module Bag
             # A method of `extern` says what it gives its block
-            pure def self.each⟨T⟩(items :: frozen Array⟨T⟩, &blk :: λ(T) → void) → nil
+            def self.each⟨T⟩(items :: frozen Array⟨T⟩, &blk :: λ(T) → void) → nil
               blk keeps items
               blk takes items->elements
-            pure def self.wrong⟨T⟩(items :: view Array⟨T⟩, &blk :: λ(T) → void) → nil
+            def self.wrong⟨T⟩(items :: view Array⟨T⟩, &blk :: λ(T) → void) → nil
               block takes items->elements
-            pure def self.many⟨T⟩(items :: view Array⟨T⟩, &blk :: λ(T) → void) → nil
+            def self.many⟨T⟩(items :: view Array⟨T⟩, &blk :: λ(T) → void) → nil
               blk takes items->elements, items
-            pure def self.none⟨T⟩(items :: view Array⟨T⟩) → nil
+            def self.none⟨T⟩(items :: view Array⟨T⟩) → nil
               blk takes items->elements
-            pure def self.unknown⟨T⟩(&blk :: λ(T) → void) → nil
+            def self.unknown⟨T⟩(&blk :: λ(T) → void) → nil
               blk takes nothing
-            pure def self.twice⟨T⟩(items :: view Array⟨T⟩, &blk :: λ(T, T) → void) → nil
+            def self.twice⟨T⟩(items :: view Array⟨T⟩, &blk :: λ(T, T) → void) → nil
               blk takes items->elements
               blk takes items->elements, items->elements
           end
@@ -14129,7 +14130,7 @@ class TypeCheckerTest < Minitest::Test
         "61:23: the body of `ractor` runs in another Ractor, and cannot use `e`, which is outside it: list it in `ractor […]`",
         "69:24: `xs` is listed twice",
         "70:12: a lambda is not given to `ractor`: Ruby copies the variables into the other Ractor, and does not copy a lambda",
-        "71:21: the body of `ractor` cannot call `<<`, which is not pure",
+        "71:21: the body of `ractor` cannot call `<<`, which changes an object that was there before",
         "75:4: `Ractor#value` may not end (`diverges`), so `waits`, which calls it, says `diverges` too",
         "99:24: `Failed` can be raised in the body of `ractor`, which `value` would give as a `Ractor::RemoteError`: rescue it there",
         "100:24: the body of `ractor` runs in another Ractor, which does not have the block of the method",
@@ -14150,7 +14151,7 @@ class TypeCheckerTest < Minitest::Test
             @size = size
           end
 
-          pure def self.square(n :: Integer) → Integer
+          def self.square(n :: Integer) → Integer
             n * n
           end
 
@@ -14460,7 +14461,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Formula
-          pure def size → Integer ≜ 1
+          def size → Integer ≜ 1
             diverges
             1
           end
@@ -14910,7 +14911,7 @@ class TypeCheckerTest < Minitest::Test
             modifies @xs
             @xs << 1
           end
-          pure def each(&blk :: λ(Integer) → void) → void
+          def each(&blk :: λ(Integer) → void) → void
             yield 1
           end
         end
@@ -14923,7 +14924,7 @@ class TypeCheckerTest < Minitest::Test
             modifies @xs
             @xs << 1
           end
-          pure def each(&blk :: λ(Integer) → void) → void
+          def each(&blk :: λ(Integer) → void) → void
             blk keeps self
             @xs.each { |x| yield x }
           end
@@ -15242,21 +15243,21 @@ class TypeCheckerTest < Minitest::Test
         "124:20: `nothing` is not a parameter or a variable",
         "130:4: `calls` is written of the methods of `extern`, whose bodies are not read",
         "21:4: `decreases self` of `hash` does not decrease at the call `[self].hash`, which can run `Tree#hash`",
-        "27:20: `Box#to_s` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
-        "32:20: `Box#==` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
-        "37:20: `Box#hash` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
-        "47:20: `Num#==` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
-        "67:20: `Sorted#==` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
-        "54:20: `Hashed#eql?` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
-        "61:11: `Sorted#<=>` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
-        "77:20: `Sorted#to_s` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
-        "83:11: `Keyed#<=>` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
-        "112:20: `Shown#to_s` calls itself through `Writer#show`: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller"
+        "27:15: `Box#to_s` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "32:15: `Box#==` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "37:15: `Box#hash` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "47:15: `Num#==` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "67:15: `Sorted#==` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "54:15: `Hashed#eql?` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "61:6: `Sorted#<=>` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "77:15: `Sorted#to_s` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "83:6: `Keyed#<=>` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "112:15: `Shown#to_s` calls itself through `Writer#show`: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller"
       ],
       <<~'PARFE'
         data Tree(label :: Symbol, left :: Tree?)
           # `"#{l}"` calls `to_s` of the field, which is smaller
-          override pure def to_s → frozen String
+          override def to_s → frozen String
             decreases self
             let l = left
             if l
@@ -15267,12 +15268,12 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # `inspect` of an array calls `inspect` of its elements
-          override pure def inspect → frozen String
+          override def inspect → frozen String
             decreases self
             [left].inspect
           end
 
-          override pure def hash → Integer
+          override def hash → Integer
             decreases self
             [self].hash
           end
@@ -15280,17 +15281,17 @@ class TypeCheckerTest < Minitest::Test
 
         class Box
           # `join` calls `to_s` of the elements
-          override pure def to_s → frozen String
+          override def to_s → frozen String
             [self].join(",")
           end
 
           # A `data` compares its fields
-          override pure def ==(other :: unknown) → bool
+          override def ==(other :: unknown) → bool
             new Pair(left: self, right: 1) == other
           end
 
           # A key of a hash literal
-          override pure def hash → Integer
+          override def hash → Integer
             { self => 1 }.size
           end
         end
@@ -15300,27 +15301,27 @@ class TypeCheckerTest < Minitest::Test
 
         class Num
           # A number is `==` to another object where that object is `==` to it, which can be any
-          override pure def ==(other :: unknown) → bool
+          override def ==(other :: unknown) → bool
             1 == other
           end
         end
 
         class Hashed
           # `key?` calls `hash` and `eql?` of the key
-          override pure def eql?(other :: unknown) → bool
+          override def eql?(other :: unknown) → bool
             let found = new Hash⟨Hashed, Integer⟩()
             found.key?(self)
           end
         end
 
         class Sorted
-          pure def <=>(other :: Sorted) → Integer
+          def <=>(other :: Sorted) → Integer
             [self, other].sort
             0
           end
 
           # `when x` calls `x === subject`, which is `==`
-          override pure def ==(other :: unknown) → bool
+          override def ==(other :: unknown) → bool
             case other
             when self
               true
@@ -15330,13 +15331,13 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # An array of arrays joins them
-          override pure def to_s → frozen String
+          override def to_s → frozen String
             [[self]].join(",")
           end
         end
 
         class Keyed
-          pure def <=>(other :: Keyed) → Integer
+          def <=>(other :: Keyed) → Integer
             [1, 2].sort_by { |x| x }
             [self].sort_by { |x| 0 }
             [other].max_by { |x| x }
@@ -15346,13 +15347,13 @@ class TypeCheckerTest < Minitest::Test
 
         class Fine
           # Integers, symbols, and strings do not call the methods of the program
-          override pure def to_s → frozen String
+          override def to_s → frozen String
             [:a, 1].join(",") + "#{:a}#{1}" + format("%s", 1)
           end
         end
 
         class Writer
-          pure def show(n :: Integer) → String
+          def show(n :: Integer) → String
             decreases n
             format("%s", new Shown(n))
           end
@@ -15365,7 +15366,7 @@ class TypeCheckerTest < Minitest::Test
 
           let @n :: Integer
 
-          override pure def to_s → view String
+          override def to_s → view String
             if @n > 0
               new Writer().show(@n - 1)
             else
@@ -15376,7 +15377,7 @@ class TypeCheckerTest < Minitest::Test
 
         extern
           class Bag
-            pure def joined → frozen String
+            def joined → frozen String
               calls to_s of nothing
           end
         end
@@ -15398,11 +15399,11 @@ class TypeCheckerTest < Minitest::Test
       [
         "11:17: `each` of `Range⟨N⟩` calls `succ` of `N` until it reaches the end, which is not known to come, or say `diverges` of `succ`",
         "79:6: `each` of `Range⟨E⟩` calls `succ` of `E` until it reaches the end, which is not known to come, or say `diverges` of `many`",
-        "10:11: `N#succ` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
-        "20:20: `N#==` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
-        "41:20: `Item#inspect` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
-        "53:20: `Named#==` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
-        "67:20: `Failed#to_s` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller"
+        "10:6: `N#succ` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "20:15: `N#==` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "41:15: `Item#inspect` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "53:15: `Named#==` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "67:15: `Failed#to_s` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller"
       ],
       <<~PARFE
         class N
@@ -15414,17 +15415,17 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # `each` of a range calls `succ` of its elements
-          pure def succ → N
+          def succ → N
             (self..self).each { |x| x }
             new N(@v + 1)
           end
 
-          pure def <=>(other :: N) → Integer
+          def <=>(other :: N) → Integer
             @v <=> other.v
           end
 
           # `==` of a range calls `==` of its ends
-          override pure def ==(other :: unknown) → bool
+          override def ==(other :: unknown) → bool
             (self..self) == (self..self)
           end
         end
@@ -15445,44 +15446,44 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # `inspect` of `Object` calls `inspect` of the instance variables
-          override pure def inspect → view String
+          override def inspect → view String
             let holder = @holder
             holder ? holder.inspect : "item"
           end
         end
 
         class Named
-          pure def to_str → frozen String
+          def to_str → frozen String
             "x"
           end
 
           # `==` of a string calls `==` of an object with `to_str`
-          override pure def ==(other :: unknown) → bool
+          override def ==(other :: unknown) → bool
             "x" == self
           end
         end
 
         class Plain
           # Not of an object without `to_str`
-          override pure def ==(other :: unknown) → bool
+          override def ==(other :: unknown) → bool
             "x" == other
           end
         end
 
         class Failed < StandardError
           # `inspect` of an exception calls `to_s`
-          override pure def to_s → view String
+          override def to_s → view String
             inspect
           end
         end
 
         class Counting
-          pure def ints → Integer
+          def ints → Integer
             (1..3).each { |i| i }
             ("a".."c").map { |s| s }.size
           end
 
-          pure def many⟨E⟩(r :: Range⟨E⟩) → void
+          def many⟨E⟩(r :: Range⟨E⟩) → void
             r.each { |x| x }
           end
 
@@ -15492,7 +15493,7 @@ class TypeCheckerTest < Minitest::Test
             r.each { |x| x }
           end
 
-          pure def endless(n :: Integer) → bool
+          def endless(n :: Integer) → bool
             (1..n).include?(2)
           end
         end
@@ -15611,13 +15612,13 @@ class TypeCheckerTest < Minitest::Test
 
         extern class Table
           # The module of one name more after a module
-          pure def lookup(current :: Array⟨Symbol⟩, x :: Symbol) → fresh Array⟨Symbol⟩?
+          def lookup(current :: Array⟨Symbol⟩, x :: Symbol) → fresh Array⟨Symbol⟩?
             ensures result ≠ nil ⇔ denote(names, aliases, current->elements + [x], fuel).found
             ensures result ≠ nil ⇒ result->elements = denote(names, aliases, current->elements + [x], fuel).path
         end
 
         class Walker
-          pure def resolve(table :: Table, start :: Array⟨Symbol⟩, rest :: Array⟨Symbol⟩) → Array⟨Symbol⟩?
+          def resolve(table :: Table, start :: Array⟨Symbol⟩, rest :: Array⟨Symbol⟩) → Array⟨Symbol⟩?
             ensures result ≠ nil ⇒ same(walk(names, aliases, start->elements, rest->elements, fuel), Res(true, result->elements))
             var current = start
             var i = 0
@@ -15637,7 +15638,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # The round of the loop is not proved without the lemma
-          pure def without_lemma(table :: Table, start :: Array⟨Symbol⟩, rest :: Array⟨Symbol⟩) → Array⟨Symbol⟩?
+          def without_lemma(table :: Table, start :: Array⟨Symbol⟩, rest :: Array⟨Symbol⟩) → Array⟨Symbol⟩?
             ensures result ≠ nil ⇒ same(walk(names, aliases, start->elements, rest->elements, fuel), Res(true, result->elements))
             var current = start
             var i = 0
@@ -16149,7 +16150,7 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
-  def test_invariants_before_pure_methods
+  def test_invariants_before_methods_that_change_nothing
     assert_errors(
       [
         "29:16: the invariant `@twice = 2 * @count` does not hold before calling `twice`, when @twice = 0, @count = 1",
@@ -16170,12 +16171,12 @@ class TypeCheckerTest < Minitest::Test
 
           attr_reader :count
 
-          pure def twice → Integer
+          def twice → Integer
             ensures result = 2 * @count
             @twice
           end
 
-          private pure def next_count → Integer
+          private def next_count → Integer
             ensures result = @count + 1
             @count + 1
           end
@@ -16213,14 +16214,14 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Reader
-          pure def read(counter :: Counter) → Integer
+          def read(counter :: Counter) → Integer
             ensures result = 2 * counter.count
             counter.twice
           end
         end
 
         class Limit
-          pure def most → Integer
+          def most → Integer
             ensures result = 10
             10
           end
@@ -16231,18 +16232,18 @@ class TypeCheckerTest < Minitest::Test
           let @most :: Integer
           invariant 0 ≤ @count ≤ @most
 
-          # No other object has `self` yet, so a `pure def` of another object is called before the fields have their values
+          # No other object has `self` yet, so a method that reads another object is called before the fields have their values
           def initialize(limit :: Limit) → void
             @most = limit.most
             @count = 0
           end
 
-          pure def room → Integer
+          def room → Integer
             ensures result ≥ 0
             @most - @count
           end
 
-          pure def half → Integer
+          def half → Integer
             ensures result ≥ 0
             room / 2
           end
@@ -16253,7 +16254,7 @@ class TypeCheckerTest < Minitest::Test
           let @most :: Integer
           invariant 0 ≤ @count ≤ @most
 
-          # A `pure def` of `self` reads the fields
+          # A method of `self` reads the fields
           def initialize → void
             @most = 10
             @count = 11
@@ -16261,7 +16262,7 @@ class TypeCheckerTest < Minitest::Test
             @count = 0
           end
 
-          pure def room → Integer
+          def room → Integer
             ensures result ≥ 0
             @most - @count
           end
@@ -16279,7 +16280,7 @@ class TypeCheckerTest < Minitest::Test
             @first = meter
           end
 
-          pure def room → Integer
+          def room → Integer
             let first = @first
             first ? first.room : 0
           end
@@ -16301,7 +16302,7 @@ class TypeCheckerTest < Minitest::Test
             @count = 0
           end
 
-          pure def room → Integer
+          def room → Integer
             ensures result ≥ 0
             @most - @count
           end
@@ -16347,7 +16348,7 @@ class TypeCheckerTest < Minitest::Test
             @entries = new Array⟨Entry⟩()
           end
 
-          pure def covers?(amount :: amount) → bool ≜ amount ≤ entries.size
+          def covers?(amount :: amount) → bool ≜ amount ≤ entries.size
             amount <= @entries.size
           end
 
@@ -16523,7 +16524,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         data Tagged(name :: Symbol, private weight :: Integer)
-          pure def heavy? → bool
+          def heavy? → bool
             ensures result ⇔ self = Tagged(name, 100)
             weight == 100
           end
@@ -16552,7 +16553,7 @@ class TypeCheckerTest < Minitest::Test
             @most = most
           end
 
-          pure def room?(count :: amount) → bool ≜ count ≤ 10
+          def room?(count :: amount) → bool ≜ count ≤ 10
             count <= 10
           end
         end
@@ -16602,34 +16603,34 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Maker
-          pure def swapped(a :: Pair) → Pair
+          def swapped(a :: Pair) → Pair
             ensures result = Pair(a.right, a.left + 1)
             new Pair(left: a.right, right: a.left + 1)
           end
 
-          pure def listed(a :: Pair) → frozen Array⟨Integer⟩
+          def listed(a :: Pair) → frozen Array⟨Integer⟩
             ensures result->elements = [a.right, a.left + 1]
             [a.right, a.left + 1]
           end
 
-          pure def made(count :: Integer) → frozen Array⟨Pair⟩
+          def made(count :: Integer) → frozen Array⟨Pair⟩
             ensures result->elements = [Pair(count * 2, 0)]
             [new Pair(left: count * 2, right: 0)]
           end
 
-          pure def literal → frozen Array⟨Integer⟩
+          def literal → frozen Array⟨Integer⟩
             ensures result->elements = [3, 1]
             let pair = new Pair(left: 1, right: 2)
             [pair.right + 1, pair.left]
           end
 
-          pure def wrong_pair → Pair
+          def wrong_pair → Pair
             ensures result.left = 2
             let pair = new Pair(left: 1, right: 2)
             new Pair(left: pair.left + 2, right: 0)
           end
 
-          pure def wrong_list → frozen Array⟨Integer⟩
+          def wrong_list → frozen Array⟨Integer⟩
             ensures result->elements = [1, 3]
             let pair = new Pair(left: 1, right: 2)
             [pair.right + 1, pair.left]
@@ -16664,32 +16665,32 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Maker
-          pure def made → Locals
+          def made → Locals
             ensures result.model = false ∧ result.depth = 0 ∧ result.note = nil ∧ result.name = :x
             new Locals(name: :x)
           end
 
-          pure def given(note :: String) → Locals
+          def given(note :: String) → Locals
             ensures result.model ∧ result.depth = 2 ∧ result.note = note
             new Locals(name: :x, model: true, depth: 2, note: note)
           end
 
-          pure def wrong_depth → Locals
+          def wrong_depth → Locals
             ensures result.depth = 1
             new Locals(name: :x)
           end
 
-          pure def wrong_note → Locals
+          def wrong_note → Locals
             ensures result.note ≠ nil
             new Locals(name: :x)
           end
 
-          pure def missing → Locals
+          def missing → Locals
             new Locals()
           end
 
           # The Ruby, which does not read the alias, needs the field
-          pure def aliased → Aliased
+          def aliased → Aliased
             new Aliased()
           end
         end
@@ -17171,7 +17172,8 @@ class TypeCheckerTest < Minitest::Test
         "76:8: `initialize` changes what `registry` owns, which is not in the `modifies` of `quiet`",
         "83:4: cannot prove `gauge.level = 0`, when gauge.level = 5",
         "87:8: `initialize` modifies `@level` of an object that is not in the `modifies` of `other_field`",
-        "99:8: `reads` is `pure`, and cannot create `Item`, whose `initialize` changes what it is given",
+        "99:8: `initialize` modifies `@count` of an object that is not in the `modifies` of `reads`",
+        "99:8: `initialize` changes what `registry` owns, which is not in the `modifies` of `reads`",
         "105:13: a lambda cannot create `Item`, whose `initialize` changes what it is given",
         "112:0: cannot prove `registry.count = 0`, when registry.count = 1"
       ],
@@ -17273,7 +17275,7 @@ class TypeCheckerTest < Minitest::Test
             registry.count
           end
 
-          pure def reads(registry :: Registry) → Integer
+          def reads(registry :: Registry) → Integer
             new Item(registry)
             new Item(new Registry())
             registry.count
@@ -17610,7 +17612,7 @@ class TypeCheckerTest < Minitest::Test
           @log = log
         end
 
-        pure def size → Integer
+        def size → Integer
           @items.size
         end
 
@@ -17679,7 +17681,7 @@ class TypeCheckerTest < Minitest::Test
     PARFE
     assert_equal(
       [
-        "37:12: `<<` is not pure, and cannot be called on `view Array⟨Integer⟩`, which is only read",
+        "37:12: `<<` changes its receiver, and cannot be called on `view Array⟨Integer⟩`, which is only read",
         "48:6: `made` is not declared",
         "75:6: expected `Integer`, but `Integer | nil`",
         "68:4: the postcondition `result ≥ 0` of `narrowed` does not hold"
@@ -17948,7 +17950,7 @@ class TypeCheckerTest < Minitest::Test
           @count = 0
         end
 
-        pure def counted → Integer ≜ count
+        def counted → Integer ≜ count
           @count
         end
 
@@ -18195,7 +18197,7 @@ class TypeCheckerTest < Minitest::Test
           @level = 0
         end
 
-        pure def read → Integer ≜ level
+        def read → Integer ≜ level
           @level
         end
 
@@ -18269,7 +18271,7 @@ class TypeCheckerTest < Minitest::Test
           super()
         end
 
-        pure def count → Integer ≜ steps
+        def count → Integer ≜ steps
           @steps
         end
 
@@ -18361,7 +18363,7 @@ class TypeCheckerTest < Minitest::Test
           @level = 0
         end
 
-        pure def read → Integer ≜ level
+        def read → Integer ≜ level
           @level
         end
 
@@ -18466,7 +18468,7 @@ class TypeCheckerTest < Minitest::Test
           @tag = 0
         end
 
-        pure def count → Integer ≜ marks.size
+        def count → Integer ≜ marks.size
           @marks.size
         end
 
@@ -18481,7 +18483,7 @@ class TypeCheckerTest < Minitest::Test
       end
 
       # The invariants hold where an inherited method begins, and not where the inherited `initialize` does. The readers,
-      # the `pure` methods, and the methods of `extern` change nothing that an invariant reads.
+      # the methods without `modifies`, and the methods of `extern` change nothing that an invariant reads.
       class Positive < Roll
         invariant ∀ x ∈ marks. x > 0
         invariant floor ≥ 0
@@ -18606,7 +18608,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   # The invariants of the classes that inherit a class hold where its methods call what can run their methods
-  # and they begin with: a call that is not `pure`, a `pure def` of the program, the block, and `new`
+  # and they begin with: a call that changes something, a method of the program, the block, and `new`
   def test_invariants_of_the_classes_that_inherit
     errors = check(<<~'PARFE')
       class Log
@@ -18636,7 +18638,7 @@ class TypeCheckerTest < Minitest::Test
           0
         end
 
-        overridable pure def half → Integer
+        overridable def half → Integer
           0
         end
 
@@ -18689,7 +18691,7 @@ class TypeCheckerTest < Minitest::Test
           log
         end
 
-        # A `pure def` of the program reads the object as it is
+        # A method of the program reads the object as it is
         def read → Integer
           modifies @level
           ensures level′ = 0
@@ -18761,7 +18763,7 @@ class TypeCheckerTest < Minitest::Test
           level
         end
 
-        override pure def half → Integer
+        override def half → Integer
           ensures result ≥ 0
           level
         end
@@ -18959,6 +18961,7 @@ class TypeCheckerTest < Minitest::Test
         "10:4: the invariant `extra ≥ 0` of `Deep` does not hold before calling `setup`",
         "12:4: the invariant `level ≥ 0` of `Careful` does not hold before calling `setup`",
         "12:4: the invariant `level ≥ 0` of `Deep` does not hold before calling `setup`",
+        "12:4: the invariant `extra ≥ 0` of `Deep` does not hold before calling `setup`",
         "55:4: the invariant `extra ≥ 0` of `Deep` does not hold before calling `setup`",
         "74:4: the invariant `mark = nil ∨ mark ≥ 0` of `Own` does not hold before calling `initialize`",
         "84:4: the invariant `mark = nil ∨ mark ≥ 0` does not hold before calling `initialize`"
@@ -18979,28 +18982,28 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Reader
-        pure def first(xs :: frozen Array⟨Integer⟩ where ∀ i ∈ 0...xs.size. xs->elements[i] > 0) → Integer
+        def first(xs :: frozen Array⟨Integer⟩ where ∀ i ∈ 0...xs.size. xs->elements[i] > 0) → Integer
           requires xs.size > 0
           ensures result > 0
           xs.fetch(0)
         end
 
-        pure def increasing(steps :: Steps) → bool
+        def increasing(steps :: Steps) → bool
           requires steps.starts.size > 1
           ensures result
           steps.starts.fetch(0) < steps.starts.fetch(1)
         end
 
-        pure def total(xs :: frozen Array⟨Integer⟩ where (Σ x ∈ xs->elements. x) = 10) → bool
+        def total(xs :: frozen Array⟨Integer⟩ where (Σ x ∈ xs->elements. x) = 10) → bool
           ensures (Σ x ∈ xs->elements. x) > 5
           true
         end
 
-        pure def made → ascending
+        def made → ascending
           [1, 2, 3]
         end
 
-        pure def wrong(starts :: frozen Array⟨Integer⟩) → Steps
+        def wrong(starts :: frozen Array⟨Integer⟩) → Steps
           requires starts.size > 1
           new Steps(starts: starts)
         end
@@ -19018,7 +19021,7 @@ class TypeCheckerTest < Minitest::Test
       data Loc(source :: Src, start_pos :: Integer, end_pos :: Integer)
         invariant 0 ≤ start_pos ∧ start_pos ≤ end_pos ∧ end_pos ≤ source.content.bytesize
 
-        pure def size → Integer
+        def size → Integer
           ensures result ≥ 0
           end_pos - start_pos
         end
@@ -19036,42 +19039,42 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class User
-        pure def make(source :: Src, a :: Integer, b :: Integer) → Loc
+        def make(source :: Src, a :: Integer, b :: Integer) → Loc
           requires 0 ≤ a ∧ a ≤ b ∧ b ≤ source.content.bytesize
           new Loc(source: source, start_pos: a, end_pos: b)
         end
 
-        pure def empty(source :: Src, a :: Integer) → Loc
+        def empty(source :: Src, a :: Integer) → Loc
           new Loc(source: source, start_pos: a, end_pos: a)
         end
 
-        pure def shrink(loc :: Loc) → Loc
+        def shrink(loc :: Loc) → Loc
           loc.with(end_pos: loc.start_pos)
         end
 
-        pure def grow(loc :: Loc) → Loc
+        def grow(loc :: Loc) → Loc
           loc.with(end_pos: loc.end_pos + 1)
         end
 
-        pure def same(loc :: Loc) → Loc
+        def same(loc :: Loc) → Loc
           loc.with
         end
 
-        pure def either(x :: Loc | Other) → Loc | Other
+        def either(x :: Loc | Other) → Loc | Other
           x.with(end_pos: 0)
         end
 
-        pure def first_two(a :: Ascending) → bool
+        def first_two(a :: Ascending) → bool
           requires a.items.size > 1
           ensures result
           a.items.fetch(0) < a.items.fetch(1)
         end
 
-        pure def made → Ascending
+        def made → Ascending
           new Ascending(items: [1, 2, 3])
         end
 
-        pure def descending → Ascending
+        def descending → Ascending
           new Ascending(items: [2, 1])
         end
       end
@@ -19142,23 +19145,23 @@ class TypeCheckerTest < Minitest::Test
           @entries = new Array⟨Integer⟩()
         end
 
-        pure def take(count :: Integer where count ≥ 0) → Integer
+        def take(count :: Integer where count ≥ 0) → Integer
           ensures result = count
           assert count ≥ 0
           count
         end
 
-        pure def half(count :: Integer where count ≥ 0) → Integer ≜ count + 1
+        def half(count :: Integer where count ≥ 0) → Integer ≜ count + 1
           count + 1
         end
 
-        pure def at(index :: Integer where index ≥ 0) → Integer
+        def at(index :: Integer where index ≥ 0) → Integer
           requires index < entries.size
           ensures  result = entries[index]
           @entries.fetch(index)
         end
 
-        pure def known(n :: Integer, m :: Integer) → Integer
+        def known(n :: Integer, m :: Integer) → Integer
           requires n ≥ 0
           ensures  result = half(n)
           let a = take(n)
@@ -19220,7 +19223,7 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Defaults
-        pure def scaled(by = 0 :: Integer where by > 0, offset: -1 :: Integer where offset ≥ 0, limit: :: Integer where limit ≥ offset) → Integer
+        def scaled(by = 0 :: Integer where by > 0, offset: -1 :: Integer where offset ≥ 0, limit: :: Integer where limit ≥ offset) → Integer
           by + offset
         end
 
@@ -19231,7 +19234,7 @@ class TypeCheckerTest < Minitest::Test
           a + b
         end
 
-        pure def assigned(count :: Integer where count ≥ 0) → Integer
+        def assigned(count :: Integer where count ≥ 0) → Integer
           let more = count + 1
           assert more > 0
           more
@@ -19250,9 +19253,9 @@ class TypeCheckerTest < Minitest::Test
         "80:16: `0` may not be `{ times :: Integer where times > 0 }`",
         "81:16: `0` may not be `{ value :: Integer where value ≠ 0 }`",
         "84:22: `-1` may not be `{ index :: Integer where index ≥ 0 }`",
-        "90:126: `offset` is not `limit`, the value of the refinement, which is all that its formula reads",
-        "90:23: `0` may not be `{ by :: Integer where by > 0 }`",
-        "90:58: `-1` may not be `{ offset :: Integer where offset ≥ 0 }`",
+        "90:121: `offset` is not `limit`, the value of the refinement, which is all that its formula reads",
+        "90:18: `0` may not be `{ by :: Integer where by > 0 }`",
+        "90:53: `-1` may not be `{ offset :: Integer where offset ≥ 0 }`",
         "97:22: `-1` may not be `{ index :: Integer where index ≥ 0 }`",
         "108:42: `limit` is not `n`, the value of the refinement, which is all that its formula reads",
         "109:57: `low` is not `high`, the value of the refinement, which is all that its formula reads"
@@ -19280,40 +19283,40 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # The formula of a method that returns an `Array` is the sequence of its elements
-        pure def recent(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ lines.last(count)
+        def recent(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ lines.last(count)
           @lines.last(count)
         end
 
-        pure def oldest(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ lines.first(count)
+        def oldest(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ lines.first(count)
           @lines.take(count)
         end
 
-        pure def wrong(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ lines.last(count)
+        def wrong(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ lines.last(count)
           @lines.first(count)
         end
 
-        pure def longer(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ lines.last(count)
+        def longer(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ lines.last(count)
           @lines.last(count + 1)
         end
 
-        pure def same(xs :: Array⟨Integer⟩) → Array⟨Integer⟩ ≜ xs
+        def same(xs :: Array⟨Integer⟩) → Array⟨Integer⟩ ≜ xs
           xs
         end
 
-        pure def symbols → fresh Array⟨Symbol⟩ ≜ lines.first(1)
+        def symbols → fresh Array⟨Symbol⟩ ≜ lines.first(1)
           new Array⟨Symbol⟩()
         end
 
-        pure def head → fresh Array⟨Integer⟩ ≜ lines.first
+        def head → fresh Array⟨Integer⟩ ≜ lines.first
           @lines.first(1)
         end
 
-        pure def size → Integer ≜ lines.size
+        def size → Integer ≜ lines.size
           @lines.size
         end
 
         # A contract calls the method as the sequence
-        pure def newest → Integer?
+        def newest → Integer?
           ensures size > 0 ⇒ result = recent(1)[0]
           ensures size = 0 ⇒ result = nil
           @lines.last
@@ -19351,7 +19354,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # The parts of a sequence
-        pure def parts(xs :: Array⟨Integer⟩, n :: Integer where n ≥ 0) → Integer
+        def parts(xs :: Array⟨Integer⟩, n :: Integer where n ≥ 0) → Integer
           requires n ≤ xs.size
           ensures  xs->elements.first(n) + xs->elements.last(xs.size - n) = xs->elements
           ensures  xs->elements.first(n).size = n
@@ -19365,7 +19368,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # What `first`, `last`, and `take` of an `Array` give
-        pure def arrays(xs :: Array⟨Integer⟩) → void
+        def arrays(xs :: Array⟨Integer⟩) → void
           requires xs.size = 3
           let front = xs.first(2)
           assert front->elements = [xs->elements[0], xs->elements[1]]
@@ -19381,11 +19384,11 @@ class TypeCheckerTest < Minitest::Test
       [
         "27:4: `wrong` does not return `lines.last(count)`",
         "31:4: `longer` does not return `lines.last(count)`",
-        "34:69: `same` returns `Array⟨Integer⟩`, and its formula is `Array⟨Integer⟩`: the formula of a method that returns an `Array` is the sequence of its elements, `seq⟨Integer⟩`",
+        "34:64: `same` returns `Array⟨Integer⟩`, and its formula is `Array⟨Integer⟩`: the formula of a method that returns an `Array` is the sequence of its elements, `seq⟨Integer⟩`",
         "35:4: `same` does not return `xs`",
-        "38:51: `symbols` returns `fresh Array⟨Symbol⟩`, and its formula is `seq⟨Integer⟩`: the formula of a method that returns an `Array` is the sequence of its elements, `seq⟨Symbol⟩`",
+        "38:46: `symbols` returns `fresh Array⟨Symbol⟩`, and its formula is `seq⟨Integer⟩`: the formula of a method that returns an `Array` is the sequence of its elements, `seq⟨Symbol⟩`",
         "39:4: `symbols` does not return `lines.first(1)`",
-        "42:55: `first` of a sequence takes the number of the elements, as `s.first(2)`",
+        "42:50: `first` of a sequence takes the number of the elements, as `s.first(2)`",
         "74:4: cannot prove `journal.recent(2) = [1, 2]`",
         "75:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
         "85:4: cannot prove `recent.size = count`",
@@ -19403,7 +19406,7 @@ class TypeCheckerTest < Minitest::Test
         var @level :: Integer
         attr_reader :level
 
-        pure def read → Integer
+        def read → Integer
           ensures result = level
           ensures result ≥ nothing
         def bump(by :: Integer) → void
@@ -19412,14 +19415,14 @@ class TypeCheckerTest < Minitest::Test
           raises   IOError ensures level′ = missing
           raises   EOFError when by > most
         # A product of two parameters is read by a call that gives a literal for one
-        pure def scaled(by :: Integer) → Integer
+        def scaled(by :: Integer) → Integer
           ensures result = level * by
-        pure def share(parts :: Integer) → Integer
+        def share(parts :: Integer) → Integer
           ensures result = level / parts
-        pure def self.zero → Integer
+        def self.zero → Integer
           ensures result = none
         # The type parameters of a method are in its contract
-        pure def pick⟨U⟩(value :: U) → U
+        def pick⟨U⟩(value :: U) → U
           ensures result = value
           ensures result = other
       end
@@ -19469,7 +19472,7 @@ class TypeCheckerTest < Minitest::Test
       type amount = { n :: Integer where n > 0 }
 
       data Entry(kind :: :deposit | :withdrawal, amount :: amount, memo :: String)
-        pure def deposit? → bool ≜ kind = :deposit
+        def deposit? → bool ≜ kind = :deposit
           kind == :deposit
         end
       end
@@ -19482,7 +19485,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A block of one expression is a formula of its parameter, which the contracts of the prelude call
-        pure def large(entries :: Array⟨Entry⟩, least :: Integer) → fresh Array⟨Entry⟩
+        def large(entries :: Array⟨Entry⟩, least :: Integer) → fresh Array⟨Entry⟩
           ensures ∀ entry ∈ result->elements. entry ∈ entries->elements ∧ entry.amount ≥ least
           ensures ∀ entry ∈ entries->elements. entry.amount ≥ least ⇒ entry ∈ result->elements
           ensures result.size ≤ entries.size
@@ -19490,19 +19493,19 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # It reads the instance variables and calls the methods with formulas
-        pure def limited(entries :: Array⟨Entry⟩) → fresh Array⟨Entry⟩
+        def limited(entries :: Array⟨Entry⟩) → fresh Array⟨Entry⟩
           ensures ∀ entry ∈ result->elements. entry.kind = :deposit ∧ entry.amount ≤ @limit
           entries.select { |entry| entry.deposit? && entry.amount <= @limit }
         end
 
-        pure def small(entries :: Array⟨Entry⟩, least :: Integer) → fresh Array⟨Entry⟩
+        def small(entries :: Array⟨Entry⟩, least :: Integer) → fresh Array⟨Entry⟩
           ensures ∀ entry ∈ result->elements. entry.amount < least
           ensures ∀ entry ∈ entries->elements. entry.amount < least ⇒ entry ∈ result->elements
           ensures result.size ≤ entries.size
           entries.reject { |entry| entry.amount >= least }
         end
 
-        pure def checks(entries :: Array⟨Entry⟩) → void
+        def checks(entries :: Array⟨Entry⟩) → void
           let deposits = entries.all? { |entry| entry.kind == :deposit }
           let some = entries.any? { |entry| entry.kind == :deposit }
           let none = entries.none?(&:deposit?)
@@ -19516,43 +19519,43 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def found(entries :: Array⟨Entry⟩) → Entry?
+        def found(entries :: Array⟨Entry⟩) → Entry?
           ensures result ≠ nil ⇒ result ∈ entries->elements ∧ result.kind = :deposit
           ensures result = nil ⇒ ∀ entry ∈ entries->elements. entry.kind = :withdrawal
           entries.find { |entry| entry.kind == :deposit }
         end
 
-        pure def amounts(entries :: Array⟨Entry⟩) → fresh Array⟨Integer⟩
+        def amounts(entries :: Array⟨Entry⟩) → fresh Array⟨Integer⟩
           ensures result.size = entries.size
           ensures ∀ i ∈ 0...entries.size. result->elements[i] = entries->elements[i].amount
           entries.map { |entry| entry.amount }
         end
 
-        pure def doubled(entries :: Array⟨Entry⟩) → fresh Array⟨Integer⟩
+        def doubled(entries :: Array⟨Entry⟩) → fresh Array⟨Integer⟩
           ensures ∀ i ∈ 0...entries.size. result->elements[i] = entries->elements[i].amount
           entries.map { |entry| entry.amount * 2 }
         end
 
-        pure def smallest(entries :: Array⟨Entry⟩) → Entry?
+        def smallest(entries :: Array⟨Entry⟩) → Entry?
           ensures result ≠ nil ⇒ ∀ entry ∈ entries->elements. result.amount ≤ entry.amount
           ensures entries.size > 0 ⇒ result ≠ nil
           ensures entries.size = 0 ⇒ result = nil
           entries.min_by(&:amount)
         end
 
-        pure def largest(entries :: Array⟨Entry⟩) → Entry?
+        def largest(entries :: Array⟨Entry⟩) → Entry?
           ensures result ≠ nil ⇒ ∀ entry ∈ entries->elements. entry.amount ≤ result.amount
           ensures entries.size > 0 ⇒ result ≠ nil
           entries.max_by { |entry| entry.amount }
         end
 
-        pure def not_largest(entries :: Array⟨Entry⟩) → Entry?
+        def not_largest(entries :: Array⟨Entry⟩) → Entry?
           ensures result ≠ nil ⇒ ∀ entry ∈ entries->elements. entry.amount ≤ result.amount
           entries.min_by(&:amount)
         end
 
         # What a block that is not such an expression gives is not known
-        pure def memos(entries :: Array⟨Entry⟩, memo :: String) → fresh Array⟨Entry⟩
+        def memos(entries :: Array⟨Entry⟩, memo :: String) → fresh Array⟨Entry⟩
           ensures result.size ≤ entries.size
           ensures ∀ entry ∈ result->elements. entry ∈ entries->elements
           ensures ∀ entry ∈ result->elements. entry.kind = :deposit
@@ -19562,12 +19565,12 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def every(entries :: Array⟨Entry⟩) → fresh Array⟨Entry⟩
+        def every(entries :: Array⟨Entry⟩) → fresh Array⟨Entry⟩
           ensures ∀ entry ∈ result->elements. entry.kind = :deposit
           entries.filter { |entry| entry.kind == :deposit; true }
         end
 
-        pure def filtered(entries :: Array⟨Entry⟩) → fresh Array⟨Entry⟩
+        def filtered(entries :: Array⟨Entry⟩) → fresh Array⟨Entry⟩
           ensures ∀ entry ∈ result->elements. entry ∈ entries->elements ∧ entry.kind = :deposit
           ensures ∀ entry ∈ entries->elements. entry.kind = :deposit ⇒ entry ∈ result->elements
           ensures result.size ≤ entries.size
@@ -19575,13 +19578,13 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # `==` of strings is not `=`
-        pure def named(entries :: Array⟨Entry⟩, memo :: String) → fresh Array⟨Entry⟩
+        def named(entries :: Array⟨Entry⟩, memo :: String) → fresh Array⟨Entry⟩
           ensures ∀ entry ∈ result->elements. entry.memo = memo
           entries.select { |entry| entry.memo == memo }
         end
 
         # A `break` leaves the method, which has not returned
-        pure def broken(entries :: Array⟨Entry⟩) → void
+        def broken(entries :: Array⟨Entry⟩) → void
           let found = entries.select { |entry| break [entry, entry] if entry.amount > 100; entry.kind == :deposit }
           assert found.size ≤ entries.size
           let kept = entries.select { |entry| entry.amount > 100 }
@@ -19620,45 +19623,45 @@ class TypeCheckerTest < Minitest::Test
           @floor = floor
         end
 
-        pure def length → Integer ≜ entries.size
+        def length → Integer ≜ entries.size
           @entries.size
         end
 
-        pure def recent(count :: Integer where count ≥ 0) → fresh Array⟨Entry⟩ ≜ entries.last(count)
+        def recent(count :: Integer where count ≥ 0) → fresh Array⟨Entry⟩ ≜ entries.last(count)
           @entries.last(count)
         end
 
-        pure def above?(amount :: Integer) → bool ≜ amount > @floor
+        def above?(amount :: Integer) → bool ≜ amount > @floor
           amount > @floor
         end
 
         # The expression of a block calls the methods with formulas, of `self` too, whatever their formulas read
-        pure def over(xs :: Array⟨Integer⟩) → fresh Array⟨Integer⟩
+        def over(xs :: Array⟨Integer⟩) → fresh Array⟨Integer⟩
           ensures ∀ x ∈ result->elements. x > length ∧ x > @floor
           xs.select { |x| x > length && above?(x) }
         end
 
         # `if`, `!`, `||`, `nil?`, `-`, and `%` are of the formulas too
-        pure def marked(xs :: Array⟨Entry⟩) → fresh Array⟨Entry⟩
+        def marked(xs :: Array⟨Entry⟩) → fresh Array⟨Entry⟩
           ensures ∀ entry ∈ result->elements. entry.memo ≠ nil ∨ entry.amount % 2 = 0
           xs.reject { |entry| entry.memo.nil? && !(entry.amount % 2 == 0) }
         end
 
-        pure def signed(xs :: Array⟨Entry⟩) → fresh Array⟨Integer⟩
+        def signed(xs :: Array⟨Entry⟩) → fresh Array⟨Integer⟩
           ensures ∀ i ∈ 0...xs.size. xs->elements[i].kind = :withdrawal ⇒ result->elements[i] = -xs->elements[i].amount
           ensures ∀ i ∈ 0...xs.size. xs->elements[i].kind = :deposit ⇒ result->elements[i] = xs->elements[i].amount + 1
           xs.map { |entry| if entry.kind == :deposit then entry.amount else -entry.amount end }
         end
 
         # A block holds of a value where what it gives is neither `nil` nor `false`
-        pure def noted(xs :: Array⟨Entry⟩) → Entry?
+        def noted(xs :: Array⟨Entry⟩) → Entry?
           ensures result ≠ nil ⇒ result.memo ≠ nil
           ensures result = nil ⇒ ∀ entry ∈ xs->elements. entry.memo = nil
           xs.find { |entry| entry.memo }
         end
 
         # The formula of a method that returns an array is a sequence, which the program does not have
-        pure def lists(xs :: Array⟨Integer⟩) → void
+        def lists(xs :: Array⟨Integer⟩) → void
           let found = xs.map { |x| recent(2) }
           if found.size > 0
             let first = found.fetch(0)
@@ -19667,12 +19670,12 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # `check!` does not run its call either
-        pure def checked → void
+        def checked → void
           check! recent(2) ≠ nil
         end
 
         # A block that is a value of the method is not known
-        pure def given(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → bool) → fresh Array⟨Integer⟩
+        def given(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → bool) → fresh Array⟨Integer⟩
           blk keeps xs
           ensures result.size ≤ xs.size
           ensures ∀ x ∈ result->elements. x > 0
@@ -19680,7 +19683,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A method that is not of the integers is not compared
-        pure def longest(xs :: Array⟨Entry⟩) → Entry?
+        def longest(xs :: Array⟨Entry⟩) → Entry?
           ensures result ≠ nil ⇒ result ∈ xs->elements
           ensures result ≠ nil ⇒ ∀ entry ∈ xs->elements. entry.amount ≤ result.amount
           xs.max_by { |entry| entry.amount > 0 }
@@ -19707,19 +19710,20 @@ class TypeCheckerTest < Minitest::Test
         let @items :: Array⟨T⟩
         attr_reader :items
 
-        pure def pick(&blk :: λ(T) → unknown) → T?
+        def pick(&blk :: λ(T) → unknown) → T?
           requires ∀ x ∈ items->elements. blk(x)
           ensures  result ≠ nil ⇒ blk(result)
           ensures  blk(result, result)
           ensures  blk(1)
           ensures  result ≠ nil ⇒ block(result)
-        pure def keep(&blk :: λ(T) → unknown) → Bag⟨T⟩
+        def keep(&blk :: λ(T) → unknown) → Bag⟨T⟩
           ensures ∀ x ∈ result.items->elements. blk(x)
-        pure def rank(&blk :: λ(T) → Integer) → T?
+        def rank(&blk :: λ(T) → Integer) → T?
           ensures result ≠ nil ⇒ ∀ x ∈ items->elements. blk(x) ≤ blk(result)
-        pure def key⟨U⟩(&blk :: λ(T) → U) → T?
+        def key⟨U⟩(&blk :: λ(T) → U) → T?
           ensures result ≠ nil ⇒ ∀ x ∈ items->elements. blk(x) ≤ blk(result)
         def sift(&blk :: λ(T) → unknown) → Bag⟨T⟩
+          modifies self
           ensures ∀ x ∈ result.items->elements. blk(x)
       end
 
@@ -19735,13 +19739,13 @@ class TypeCheckerTest < Minitest::Test
           @books = books
         end
 
-        pure def every(&blk :: λ(Integer) → unknown) → bool
+        def every(&blk :: λ(Integer) → unknown) → bool
           blk keeps self
           ensures result ⇒ ∀ x ∈ @books->elements. blk(x)
           @books.all? { |book| yield book }
         end
 
-        pure def use(bag :: Bag⟨Integer⟩, least :: Integer) → void
+        def use(bag :: Bag⟨Integer⟩, least :: Integer) → void
           let kept = bag.keep { |x| x >= least }
           assert ∀ x ∈ kept.items->elements. x ≥ least
           let best = bag.rank { |x| x - least }
@@ -19752,7 +19756,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        # A method that is not `pure` can change what the block reads, so what its block gives is not known
+        # A method with `modifies` can change what the block reads, so what its block gives is not known
         def change(bag :: Bag⟨Integer⟩, least :: Integer) → void
           modifies bag
           let sifted = bag.sift { |x| x >= least }
@@ -19762,16 +19766,16 @@ class TypeCheckerTest < Minitest::Test
     PARFE
     assert_equal(
       [
-        "36:51: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(x)` is what the block of a call gives",
-        "47:6: cannot prove `best > first`",
-        "55:4: cannot prove `∀ x ∈ sifted.items->elements. x ≥ least`",
+        "37:51: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(x)` is what the block of a call gives",
+        "48:6: cannot prove `best > first`",
+        "56:4: cannot prove `∀ x ∈ sifted.items->elements. x ≥ least`",
         "7:40: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(x)` is what the block of a call gives",
         "9:13: the block `blk` takes 1 argument",
         "10:17: `1` is `1`, and the block `blk` takes `T`",
         "11:32: `block` is not a measure",
         "17:58: `blk(x)` is `U`, which is not an integer",
         "17:69: `blk(result)` is `U`, which is not an integer",
-        "24:31: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(result)` is what the block of a call gives"
+        "25:31: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(result)` is what the block of a call gives"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -20158,7 +20162,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # What `select` keeps and what `max_by` finds are known of the elements of the array
-        pure def largest_deposit → Entry?
+        def largest_deposit → Entry?
           ensures result = nil ⇔ ¬(∃ entry ∈ entries. entry.kind = :deposit)
           ensures result ≠ nil ⇒ result ∈ entries ∧ result.kind = :deposit
           ensures result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount
@@ -20166,20 +20170,20 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # The contracts do not contradict each other
-        pure def consistent → Entry?
+        def consistent → Entry?
           let found = @entries.select { |entry| entry.kind == :deposit }.max_by { |entry| entry.amount }
           assert false
           found
         end
 
-        pure def by_reject → Entry?
+        def by_reject → Entry?
           ensures result = nil ⇔ ¬(∃ entry ∈ entries. entry.kind = :deposit)
           ensures result ≠ nil ⇒ result ∈ entries ∧ result.kind = :deposit
           ensures result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount
           @entries.reject { |entry| entry.kind != :deposit }.max_by(&:amount)
         end
 
-        pure def pipeline(entries :: Array⟨Entry⟩) → Entry?
+        def pipeline(entries :: Array⟨Entry⟩) → Entry?
           ensures result ≠ nil ⇒ result ∈ entries->elements ∧ result.kind = :deposit ∧ result.flagged
           ensures result ≠ nil ⇒ ∀ entry ∈ entries->elements. entry.kind = :deposit ∧ entry.flagged ⇒ entry.amount ≤ result.amount
           ensures result = nil ⇔ ¬(∃ entry ∈ entries->elements. entry.kind = :deposit ∧ entry.flagged)
@@ -20202,7 +20206,7 @@ class TypeCheckerTest < Minitest::Test
       ],
       <<~'PARFE'
         class Greeter
-          pure def hello(name :: view String) → frozen String
+          def hello(name :: view String) → frozen String
             ensures result->text = "Hello, " + name->text + "!\n  bye\n"
             <<~EOS
               Hello, #{name}!
@@ -20210,7 +20214,7 @@ class TypeCheckerTest < Minitest::Test
             EOS
           end
 
-          pure def raw → frozen String
+          def raw → frozen String
             ensures result->text = "\\t \#{x}\n"
             ensures result.size = 8
             <<~'EOS'
@@ -20218,7 +20222,7 @@ class TypeCheckerTest < Minitest::Test
             EOS
           end
 
-          pure def indented → frozen String
+          def indented → frozen String
             ensures result->text = "b"
             <<~EOS
               b
@@ -20257,7 +20261,7 @@ class TypeCheckerTest < Minitest::Test
         measure viewed(text :: view text) → text ≜ shout(text)
 
         class Probe
-          pure def texts(entry :: Entry, n :: Integer) → void
+          def texts(entry :: Entry, n :: Integer) → void
             assert "a" + "b" = "ab"
             assert "ab" ≠ "ba"
             assert "ab".size = 2 ∧ "ab".length = 2
@@ -20278,7 +20282,7 @@ class TypeCheckerTest < Minitest::Test
             assert entry.memo->text.size = 0 ⇒ entry.memo->text = ""
           end
 
-          pure def wrong(entry :: Entry, n :: Integer) → void
+          def wrong(entry :: Entry, n :: Integer) → void
             assert "a" + "b" = "ba"
             assert "é".size = 2
             assert n = 8 ⇒ n.to_s = "7"
@@ -20325,58 +20329,58 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # A literal has its characters
-          pure def literal → frozen String
+          def literal → frozen String
             ensures result->text = "abc" ∧ result.size = 3
             "abc"
           end
 
-          pure def escaped → frozen String
+          def escaped → frozen String
             ensures result->text = "a\"b\\c\n" ∧ result.size = 6
             "a\"b\\c\n"
           end
 
-          pure def empty → frozen String
+          def empty → frozen String
             ensures result.empty?
             ""
           end
 
-          pure def frozen → frozen String
+          def frozen → frozen String
             ensures result->text = "abc"
             "abc".freeze
           end
 
           # The methods of the prelude say what they do to the texts
-          pure def size_of(s :: String) → Integer
+          def size_of(s :: String) → Integer
             ensures result = s->text.size
             s.length
           end
 
-          pure def join(a :: String, b :: String) → fresh String
+          def join(a :: String, b :: String) → fresh String
             ensures result->text = a->text + " " + b->text
             a + " " + b
           end
 
-          pure def digits(n :: Integer) → String
+          def digits(n :: Integer) → String
             ensures result->text = n.to_s
             n.to_s
           end
 
-          pure def copy(a :: String) → fresh String
+          def copy(a :: String) → fresh String
             ensures result->text = a->text
             a.dup
           end
 
-          pure def same(a :: String) → view String
+          def same(a :: String) → view String
             ensures result->text = a->text
             a.to_s
           end
 
-          pure def thawed(a :: String) → String
+          def thawed(a :: String) → String
             ensures result->text = a->text
             +a
           end
 
-          pure def interned(a :: String) → frozen String
+          def interned(a :: String) → frozen String
             ensures result->text = a->text
             -a
           end
@@ -20402,24 +20406,24 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # An interpolation has the characters that are written, the digits of an integer, and the text of a string
-          pure def greeting(count :: amount) → fresh String
+          def greeting(count :: amount) → fresh String
             ensures result->text = "<" + @name->text + "> x" + count.to_s
             "<#{@name}> x#{count}"
           end
 
-          pure def show(entry :: Entry) → fresh String
+          def show(entry :: Entry) → fresh String
             ensures result->text = line(entry)
             let sign = entry.kind == :deposit ? "+" : "-"
             "#{sign}#{entry.amount} #{entry.memo}"
           end
 
-          pure def nested(n :: Integer) → fresh String
+          def nested(n :: Integer) → fresh String
             ensures result->text = "[" + n.to_s + "]"
             let inner = "#{n}"
             "[#{inner}]" ""
           end
 
-          pure def nothing → fresh String
+          def nothing → fresh String
             ensures result->text = "ab"
             "a#{}b"
           end
@@ -20442,24 +20446,24 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Wrong
-          pure def literal → frozen String
+          def literal → frozen String
             ensures result->text = "abc"
             "abd"
           end
 
-          pure def join(a :: String, b :: String) → fresh String
+          def join(a :: String, b :: String) → fresh String
             requires a->text = "a" ∧ b->text = "b"
             ensures  result->text = "ab"
             b + a
           end
 
-          pure def digits(n :: Integer) → String
+          def digits(n :: Integer) → String
             requires n = 1
             ensures  result->text = "1"
             (n + 1).to_s
           end
 
-          pure def copy(a :: String) → fresh String
+          def copy(a :: String) → fresh String
             requires a->text = "a"
             ensures  result->text = a->text
             a.dup + "!"
@@ -20473,14 +20477,14 @@ class TypeCheckerTest < Minitest::Test
             a << b
           end
 
-          pure def show(entry :: Entry) → fresh String
+          def show(entry :: Entry) → fresh String
             requires entry.kind = :deposit ∧ entry.amount = 5 ∧ entry.memo->text = "rent"
             ensures  result->text = line(entry)
             let sign = entry.kind == :deposit ? "-" : "+"
             "#{sign}#{entry.amount} #{entry.memo}"
           end
 
-          pure def spaces(entry :: Entry) → fresh String
+          def spaces(entry :: Entry) → fresh String
             requires entry.kind = :deposit ∧ entry.amount = 5 ∧ entry.memo->text = "rent"
             ensures  result->text = line(entry)
             "+#{entry.amount}  #{entry.memo}"
@@ -20501,24 +20505,24 @@ class TypeCheckerTest < Minitest::Test
     errors = check(<<~'PARFE')
       class Probe
         # `to_s` of an object that is not an integer or a string is not known
-        pure def symbol(kind :: Symbol) → fresh String
+        def symbol(kind :: Symbol) → fresh String
           ensures result->text = "<>"
           "<#{kind}>"
         end
 
-        pure def nilable(s :: view String?) → fresh String
+        def nilable(s :: view String?) → fresh String
           ensures s ≠ nil ⇒ result->text = s->text
           "#{s}"
         end
 
         # The digits of another base are not known
-        pure def based(n :: Integer) → String
+        def based(n :: Integer) → String
           ensures result->text = n.to_s
           n.to_s(10)
         end
 
         # Z3 has the characters to U+2FFFF
-        pure def plane → frozen String
+        def plane → frozen String
           ensures result.size = 1
           "\u{10FFFF}"
         end
@@ -20531,12 +20535,12 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # Two strings with the same text can be of encodings that `==` does not compare
-        pure def same(a :: view String, b :: view String) → bool
+        def same(a :: view String, b :: view String) → bool
           ensures a->text = b->text ⇒ result
           a == b
         end
 
-        pure def upcase(s :: view String) → fresh String
+        def upcase(s :: view String) → fresh String
           ensures result->text.size = s->text.size
           s.upcase
         end
@@ -20577,7 +20581,7 @@ class TypeCheckerTest < Minitest::Test
       ],
       <<~'PARFE'
         class Probe
-          pure def errors(memo :: String, other :: String, n :: Integer) → void
+          def errors(memo :: String, other :: String, n :: Integer) → void
             # A string is not its text
             assert memo = "rent"
             assert "rent" ≠ memo
@@ -20635,7 +20639,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Probe
-          pure def parts(t :: text) → void
+          def parts(t :: text) → void
             assert "abc"[0] = "a" ∧ "abc"[2] = "c"
             # There is no character out of the text
             assert "abc"[3] = "" ∧ "abc"[-1] = ""
@@ -20651,21 +20655,21 @@ class TypeCheckerTest < Minitest::Test
             assert count("banana", "a") = 3
           end
 
-          pure def characters(source :: view String) → void
+          def characters(source :: view String) → void
             let found = source.chars
             assert found.size = source->text.size
             assert found.size > 1 ⇒ found->elements[1]->text = source->text[1]
             assert found.size > 1 ⇒ source->text.first(2) = found->elements[0]->text + found->elements[1]->text
           end
 
-          pure def wrong(t :: text) → void
+          def wrong(t :: text) → void
             assert "abc"[1] = "a"
             assert t.first(1) = t[0] + "!"
             assert t[0].size = 1
             assert t.last(2).size = 2
           end
 
-          pure def errors(t :: text) → void
+          def errors(t :: text) → void
             # What is not a number of characters
             assert t.first = "a"
             assert t.last(1, 2) = "a"
@@ -20683,7 +20687,7 @@ class TypeCheckerTest < Minitest::Test
       ["17:4: the postcondition `result ⇔ c->text = \"ab\"` of `wrong` does not hold, when result = true, c->text = \"\""],
       <<~'PARFE'
         class Probe
-          pure def comma?(c :: view String) → bool
+          def comma?(c :: view String) → bool
             requires c->text.size = 1
             ensures  result ⇔ c->text = ","
             c.include?(",")
@@ -20696,7 +20700,7 @@ class TypeCheckerTest < Minitest::Test
             out.clear
           end
 
-          pure def wrong(c :: view String) → bool
+          def wrong(c :: view String) → bool
             ensures result ⇔ c->text = "ab"
             c.include?("ab")
           end
@@ -20791,7 +20795,7 @@ class TypeCheckerTest < Minitest::Test
 
         class Probe
           # The digits of an integer that a fact gives, as the field of an entry
-          pure def digits(e :: Entry) → void
+          def digits(e :: Entry) → void
             assert e.amount = 5 ⇒ e.amount.to_s + "!" = "5!"
             assert e.kind = :deposit ∧ e.amount = 5 ∧ e.memo->text = "rent" ⇒ line(e) = "+5 rent"
             assert e.amount = 5 ⇒ e.amount.to_s + "!" = "6!"
@@ -20854,7 +20858,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # The formula of a method that returns an array is a sequence, which a comprehension is
-          pure def amounts → fresh Array⟨Integer⟩ ≜ [entry.amount | entry ∈ entries]
+          def amounts → fresh Array⟨Integer⟩ ≜ [entry.amount | entry ∈ entries]
             @entries.map { |entry| entry.amount }
           end
 
@@ -20865,12 +20869,12 @@ class TypeCheckerTest < Minitest::Test
             @entries << entry
           end
 
-          pure def doubled() → fresh Array⟨Integer⟩
+          def doubled() → fresh Array⟨Integer⟩
             ensures result->elements = [entry.amount * 2 | entry ∈ entries]
             @entries.map { |entry| entry.amount * 2 }
           end
 
-          pure def wrong() → fresh Array⟨Integer⟩
+          def wrong() → fresh Array⟨Integer⟩
             ensures result->elements = [entry.amount + 1 | entry ∈ entries]
             @entries.map { |entry| entry.amount }
           end
@@ -20883,7 +20887,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Probe
-          pure def proved(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩, pairs :: seq⟨seq⟨Integer⟩⟩) → void
+          def proved(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩, pairs :: seq⟨seq⟨Integer⟩⟩) → void
             # It has the size of the sequence, and the term of each element
             assert [x + 1 | x ∈ s].size = s.size
             assert 0 ≤ i < s.size ⇒ [x + 1 | x ∈ s][i] = s[i] + 1
@@ -20891,7 +20895,7 @@ class TypeCheckerTest < Minitest::Test
             assert [x + 1 | x ∈ xs->elements].size = xs.size
           end
 
-          pure def parts(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩) → void
+          def parts(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩) → void
             # Of a sequence that is written with its elements and its parts
             assert [x + 1 | x ∈ []] = []
             assert [x + 1 | x ∈ [1, 2]] = [2, 3]
@@ -20900,13 +20904,13 @@ class TypeCheckerTest < Minitest::Test
             assert amounts([e, e]) = [e.amount, e.amount]
           end
 
-          pure def same_terms(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩) → void
+          def same_terms(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩) → void
             # Two comprehensions with the same term are equal for equal sequences, whatever the element is called
             assert [x + 1 | x ∈ s] = [y + 1 | y ∈ s]
             assert s = [1, 2] ⇒ [x * 2 | x ∈ s] = [2, 4]
           end
 
-          pure def quantified(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩) → void
+          def quantified(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩) → void
             # The quantifiers read its elements
             assert ∀ y ∈ [x + 1 | x ∈ s]. (∃ x ∈ s. y = x + 1)
             assert (∀ x ∈ s. x > 0) ⇒ ∀ y ∈ [x + 1 | x ∈ s]. y > 1
@@ -20914,19 +20918,19 @@ class TypeCheckerTest < Minitest::Test
             assert (Σ x ∈ [y * 2 | y ∈ [1, 2]]. x) = 6
           end
 
-          pure def different_terms(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩) → void
+          def different_terms(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩) → void
             # Two with different terms are equal where the terms are, of every element
             assert [y * 2 | y ∈ [x + 1 | x ∈ s]] = [(x + 1) * 2 | x ∈ s]
             assert (∀ x ∈ entries. x.kind = :deposit) ⇒ [x.kind | x ∈ entries] = [:deposit | x ∈ entries]
           end
 
-          pure def names_around(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩) → void
+          def names_around(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩) → void
             # The term reads the names around it
             assert [x + i | x ∈ [1, 2]] = [1 + i, 2 + i]
             assert [[y + 1 | y ∈ s].size + z | z ∈ [0]] = [s.size]
           end
 
-          pure def of_types(s :: seq⟨Integer⟩, i :: Integer, pairs :: seq⟨seq⟨Integer⟩⟩) → void
+          def of_types(s :: seq⟨Integer⟩, i :: Integer, pairs :: seq⟨seq⟨Integer⟩⟩) → void
             # Its elements are of the type of its term, and the elements that the term reads of theirs
             assert ∀ y ∈ [x | x ∈ s]. y + 0 = y
             assert 0 ≤ i < s.size ⇒ [x | x ∈ s][i] + 0 = s[i]
@@ -20935,13 +20939,13 @@ class TypeCheckerTest < Minitest::Test
             assert [[x, x] | x ∈ [1, 2]] = [[1, 1], [2, 2]]
           end
 
-          pure def nested(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩) → void
+          def nested(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩) → void
             # One of another, of a sequence that is written with its parts
             assert [y * 2 | y ∈ [x + 1 | x ∈ s + [5]]] = [y * 2 | y ∈ [x + 1 | x ∈ s]] + [12]
             assert [x + 1 | x ∈ [x + 1 | x ∈ s + [5]]] = [x + 1 | x ∈ [x + 1 | x ∈ s]] + [7]
           end
 
-          pure def rejected(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry) → void
+          def rejected(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry) → void
             assert [x + 1 | x ∈ s] = [x + 2 | x ∈ s]
             assert [x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s] + [5]
             assert [x + 1 | x ∈ [1, 2]] = [3, 2]
@@ -20996,19 +21000,19 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # The texts of the strings of an array are a comprehension of its elements
-        pure def memos() → fresh Array⟨String⟩
+        def memos() → fresh Array⟨String⟩
           ensures [memo->text | memo ∈ result->elements] = [entry.memo->text | entry ∈ entries]
           @entries.map { |entry| entry.memo }
         end
 
-        pure def wrong_memos() → fresh Array⟨String⟩
+        def wrong_memos() → fresh Array⟨String⟩
           ensures [memo->text | memo ∈ result->elements] = [line(entry) | entry ∈ entries]
           @entries.map { |entry| entry.memo }
         end
       end
 
       class Probe
-        pure def texts(entries :: seq⟨Entry⟩, e :: Entry, strings :: seq⟨String⟩) → void
+        def texts(entries :: seq⟨Entry⟩, e :: Entry, strings :: seq⟨String⟩) → void
           assert lines(entries + [e]) = lines(entries) + [line(e)]
           assert lines([e]) = [line(e)]
           assert e.kind = :deposit ∧ e.amount = 5 ∧ e.memo->text = "rent" ⇒ lines([e, e]) = ["+5 rent", "+5 rent"]
@@ -21017,7 +21021,7 @@ class TypeCheckerTest < Minitest::Test
           assert [n.to_s | n ∈ [1, 20]] = ["1", "20"]
         end
 
-        pure def rejected(entries :: seq⟨Entry⟩, e :: Entry) → void
+        def rejected(entries :: seq⟨Entry⟩, e :: Entry) → void
           assert [entry.memo->text | entry ∈ entries + [e]] = [e.memo->text] + [entry.memo->text | entry ∈ entries]
           assert lines(entries) = [entry.memo->text | entry ∈ entries]
           assert [n.to_s | n ∈ [1, 20]] = ["1", "2"]
@@ -21057,7 +21061,7 @@ class TypeCheckerTest < Minitest::Test
       ],
       <<~'PARFE'
         class Probe
-          pure def errors(s :: seq⟨Integer⟩, xs :: Array⟨Integer⟩, n :: Integer) → void
+          def errors(s :: seq⟨Integer⟩, xs :: Array⟨Integer⟩, n :: Integer) → void
             # A comprehension is of a sequence
             assert [x + 1 | x ∈ n].size = 0
             assert [x + 1 | x ∈ xs].size = 0
@@ -21210,7 +21214,7 @@ class TypeCheckerTest < Minitest::Test
             @counters = new Array⟨own Counter⟩()
           end
 
-          pure def put(n :: Integer) → void
+          def put(n :: Integer) → void
             requires counters.size > 0 ⇒ amount(counters[0]) = 1 ∧ n > 0
           end
         end
@@ -21225,11 +21229,11 @@ class TypeCheckerTest < Minitest::Test
             @items = given
           end
 
-          pure def put(n :: Integer) → void
+          def put(n :: Integer) → void
             requires items.size > 0 ⇒ Cell⟨T⟩(items[0]) = Cell⟨T⟩(items[0]) ∧ n > 0
           end
 
-          pure def begin_with(x :: T) → void
+          def begin_with(x :: T) → void
             requires items.size > 0
             requires Cell⟨T⟩(items[0]) = Cell⟨T⟩(x)
           end
@@ -21263,12 +21267,12 @@ class TypeCheckerTest < Minitest::Test
   def test_preconditions_that_are_not_linear_at_calls
     errors = check(<<~'PARFE')
       extern class Sheet
-        pure def area(a :: Integer, b :: Integer) → Integer
+        def area(a :: Integer, b :: Integer) → Integer
           requires a * b > 0
       end
 
       interface Shape
-        abstract pure def scaled(a :: Integer, b :: Integer) → Integer
+        abstract def scaled(a :: Integer, b :: Integer) → Integer
           requires a / b > 0
       end
 
@@ -21305,15 +21309,15 @@ class TypeCheckerTest < Minitest::Test
             @item = x
           end
 
-          pure def item → T
+          def item → T
             ensures result ≠ nil
             @item
           end
 
-          pure def put(x :: T where x ≠ nil) → void
+          def put(x :: T where x ≠ nil) → void
           end
 
-          pure def give(x :: T, on :: bool where on) → void
+          def give(x :: T, on :: bool where on) → void
             requires x ≠ nil
             put(x)
           end
@@ -21358,7 +21362,7 @@ class TypeCheckerTest < Minitest::Test
             @counters = new Array⟨own Counter⟩()
           end
 
-          pure def put(n :: Integer) → void
+          def put(n :: Integer) → void
             requires ∀ c :: own Counter ∈ counters. n > 0
           end
         end
@@ -21373,7 +21377,7 @@ class TypeCheckerTest < Minitest::Test
             @items = given
           end
 
-          pure def sized?(n :: Integer) → bool ≜ ∀ x :: T ∈ items. n > 0
+          def sized?(n :: Integer) → bool ≜ ∀ x :: T ∈ items. n > 0
             @items.empty? || n > 0
           end
 
@@ -21381,7 +21385,7 @@ class TypeCheckerTest < Minitest::Test
             requires ∀ x :: T ∈ items. n > 0
           end
 
-          pure def size → Integer
+          def size → Integer
             ensures ∀ x :: T ∈ items. result = 5
             @items.empty? ? 0 : 5
           end
@@ -21444,18 +21448,18 @@ class TypeCheckerTest < Minitest::Test
 
       class Probe
         # `#{x}` writes `to_s` of an object, which is not known, and not what its reader `text` gives
-        pure def label(label :: Label) → fresh String
+        def label(label :: Label) → fresh String
           ensures result->text = label.text->text
           "#{label}"
         end
 
-        pure def tag(tag :: Tag) → fresh String
+        def tag(tag :: Tag) → fresh String
           ensures result->text.size = 7
           "<#{tag}>"
         end
 
         # A string that is frozen, or of a refinement, is written with its text
-        pure def string(text :: String, item :: Item) → fresh String
+        def string(text :: String, item :: Item) → fresh String
           ensures result->text = "<" + text->text + item.word->text + item.tag->text + ">"
           "<#{text}#{item.word}#{item.tag}>"
         end
@@ -21673,7 +21677,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Probe
-          pure def run(k :: Symbol) → void
+          def run(k :: Symbol) → void
             check! {k => 1}[k] = 1
           end
         end
@@ -21693,11 +21697,11 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Tag
-        override pure def hash → Integer
+        override def hash → Integer
           1
         end
 
-        override pure def eql?(other :: unknown) → bool
+        override def eql?(other :: unknown) → bool
           true
         end
       end
@@ -21706,7 +21710,7 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Counter
-        pure def count(index :: Hash⟨Symbol, Integer⟩, key :: Symbol) → Integer
+        def count(index :: Hash⟨Symbol, Integer⟩, key :: Symbol) → Integer
           ensures key ∈ index->entries ⇒ result = index->entries[key]
           ensures key ∉ index->entries ⇒ result = 0
           let found = index[key]
@@ -21724,7 +21728,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def literal → Integer
+        def literal → Integer
           ensures result = 3
           let h = { a: 1, b: 2 } :: frozen Hash⟨Symbol, Integer⟩
           h.fetch(:a) + h.fetch(:b)
@@ -21770,22 +21774,22 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A hash finds a string, a `data` of a string, and an object of a class with its own `hash` by `eql?`
-        pure def strings(index :: Hash⟨String, Integer⟩, key :: String) → Integer?
+        def strings(index :: Hash⟨String, Integer⟩, key :: String) → Integer?
           ensures result = index->entries[key]
           index[key]
         end
 
-        pure def names(index :: Hash⟨Named, Integer⟩, key :: Named) → Integer?
+        def names(index :: Hash⟨Named, Integer⟩, key :: Named) → Integer?
           ensures result = index->entries[key]
           index[key]
         end
 
-        pure def tags(index :: Hash⟨Tag, Integer⟩, key :: Tag) → Integer?
+        def tags(index :: Hash⟨Tag, Integer⟩, key :: Tag) → Integer?
           ensures result = index->entries[key]
           index[key]
         end
 
-        pure def string_literal → Integer?
+        def string_literal → Integer?
           ensures result = 1
           let h = { "a" => 1 } :: frozen Hash⟨frozen String, Integer⟩
           h["a"]
@@ -21830,12 +21834,12 @@ class TypeCheckerTest < Minitest::Test
             @known[decl.name] = decl
           end
 
-          pure def find(name :: Symbol) → Decl?
+          def find(name :: Symbol) → Decl?
             ensures result = known[name]
             @known[name]
           end
 
-          pure def depth(name :: Symbol) → Integer
+          def depth(name :: Symbol) → Integer
             requires name ∈ known
             ensures  name ∈ known ⇒ result = known[name].depth
             @known.fetch(name).depth
@@ -21912,7 +21916,7 @@ class TypeCheckerTest < Minitest::Test
           | row.items.size = source.items.size ∧ (∀ i ∈ 0...row.items.size. row.items->elements[i] = source.items->elements[i]) ⟹ lists(row, source)
 
         class Rows
-          pure def self.copy(row :: Row) → Row
+          def self.copy(row :: Row) → Row
             ensures lists(result, row)
             row
           end
@@ -21975,29 +21979,29 @@ class TypeCheckerTest < Minitest::Test
       ],
       <<~PARFE
         class Depths
-          pure def self.names(depths :: view Hash⟨Symbol, Integer⟩) → fresh Array⟨Symbol⟩
+          def self.names(depths :: view Hash⟨Symbol, Integer⟩) → fresh Array⟨Symbol⟩
             ensures ∀ name ∈ depths->entries. ∃ found ∈ result->elements. found = name
             depths.keys
           end
 
           # A frozen array of symbols is a key by its elements
-          pure def self.paths(depths :: view Hash⟨frozen Array⟨Symbol⟩, Integer⟩) → fresh Array⟨frozen Array⟨Symbol⟩⟩
+          def self.paths(depths :: view Hash⟨frozen Array⟨Symbol⟩, Integer⟩) → fresh Array⟨frozen Array⟨Symbol⟩⟩
             ensures ∀ path ∈ depths->entries. ∃ found ∈ result->elements. found->elements = path
             depths.keys
           end
 
-          pure def self.none(depths :: view Hash⟨Symbol, Integer⟩) → bool
+          def self.none(depths :: view Hash⟨Symbol, Integer⟩) → bool
             ensures result ⇒ :top ∉ depths->entries
             let names = depths.keys
             names.empty?
           end
 
-          pure def self.wrong(depths :: view Hash⟨Symbol, Integer⟩) → fresh Array⟨Symbol⟩
+          def self.wrong(depths :: view Hash⟨Symbol, Integer⟩) → fresh Array⟨Symbol⟩
             ensures ∀ name ∈ depths->entries. ∃ found ∈ result->elements. found = name
             new Array⟨Symbol⟩()
           end
 
-          pure def self.wrong_path(depths :: view Hash⟨frozen Array⟨Symbol⟩, Integer⟩) → bool
+          def self.wrong_path(depths :: view Hash⟨frozen Array⟨Symbol⟩, Integer⟩) → bool
             ensures result ⇒ [:A] ∉ depths->entries
             let paths = depths.keys
             !paths.empty?
@@ -22187,12 +22191,12 @@ class TypeCheckerTest < Minitest::Test
           @known[path] = n
         end
 
-        pure def find(path :: view Array⟨Symbol⟩) → Integer?
+        def find(path :: view Array⟨Symbol⟩) → Integer?
           ensures result = known[path->elements]
           @known[path]
         end
 
-        pure def deep?(path :: view Array⟨Symbol⟩) → bool
+        def deep?(path :: view Array⟨Symbol⟩) → bool
           ensures result ⇔ path->elements ∈ known ∧ path.size > 1
           let found = @known[path]
           found ? path.size > 1 : false
@@ -22215,7 +22219,7 @@ class TypeCheckerTest < Minitest::Test
           registry.find([:A].dup) || 0
         end
 
-        pure def self.lookup(index :: Hash⟨frozen Array⟨Integer⟩, Symbol⟩, key :: view Array⟨Integer⟩) → Symbol?
+        def self.lookup(index :: Hash⟨frozen Array⟨Integer⟩, Symbol⟩, key :: view Array⟨Integer⟩) → Symbol?
           ensures result = index->entries[key->elements]
           index[key]
         end
@@ -22227,12 +22231,12 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # An array that is not frozen can change after it is a key, and a string is not of the keys by their contents
-        pure def self.mutable(index :: Hash⟨Array⟨Symbol⟩, Integer⟩, key :: Array⟨Symbol⟩) → Integer?
+        def self.mutable(index :: Hash⟨Array⟨Symbol⟩, Integer⟩, key :: Array⟨Symbol⟩) → Integer?
           ensures result = index->entries[key->elements]
           index[key]
         end
 
-        pure def self.strings(index :: Hash⟨frozen Array⟨String⟩, Integer⟩, key :: frozen Array⟨String⟩) → Integer?
+        def self.strings(index :: Hash⟨frozen Array⟨String⟩, Integer⟩, key :: frozen Array⟨String⟩) → Integer?
           ensures result = index->entries[key->elements]
           index[key]
         end
@@ -22329,7 +22333,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Probe
-          pure def run(k :: Symbol) → void
+          def run(k :: Symbol) → void
             check! k ∈ {k}
           end
         end
@@ -22363,12 +22367,12 @@ class TypeCheckerTest < Minitest::Test
           @tags.delete(name)
         end
 
-        pure def tagged?(name :: Symbol) → bool
+        def tagged?(name :: Symbol) → bool
           ensures result ⇔ name ∈ tags
           @tags.include?(name)
         end
 
-        pure def common(other :: Set⟨Symbol⟩) → fresh Set⟨Symbol⟩
+        def common(other :: Set⟨Symbol⟩) → fresh Set⟨Symbol⟩
           ensures result->elements ⊆ tags
           @tags & other
         end
@@ -22386,7 +22390,7 @@ class TypeCheckerTest < Minitest::Test
           assert tagged
         end
 
-        pure def strings(set :: Set⟨String⟩, s :: String) → bool
+        def strings(set :: Set⟨String⟩, s :: String) → bool
           ensures result ⇔ s ∈ set->elements
           set.include?(s)
         end
@@ -22430,7 +22434,7 @@ class TypeCheckerTest < Minitest::Test
 
         # A block that writes a string gives a new one each time, whose text is what the block writes: the characters, the
         # digits of an integer, and the text of a string. The `let` variables before the string are read for their names.
-        pure def statement → fresh Array⟨String⟩
+        def statement → fresh Array⟨String⟩
           ensures [text->text | text ∈ result->elements] = [line(entry) | entry ∈ entries]
           @entries.map do |entry|
             let sign = entry.kind == :deposit ? "+" : "-"
@@ -22438,12 +22442,12 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def joined → fresh Array⟨String⟩
+        def joined → fresh Array⟨String⟩
           ensures [text->text | text ∈ result->elements] = [line(entry) | entry ∈ entries]
           @entries.map { |entry| (entry.kind == :deposit ? "+" : "-") + entry.amount.to_s + " " + entry.memo }
         end
 
-        pure def branches → fresh Array⟨String⟩
+        def branches → fresh Array⟨String⟩
           ensures [text->text | text ∈ result->elements] = [line(entry) | entry ∈ entries]
           @entries.map do |entry|
             if entry.kind == :deposit
@@ -22455,7 +22459,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # The block reads the variables and the instance variables of the method, in the state of the call
-        pure def titled(mark :: view String) → fresh Array⟨String⟩
+        def titled(mark :: view String) → fresh Array⟨String⟩
           ensures [text->text | text ∈ result->elements] = [@title->text + mark->text + (entry.amount * 2).to_s | entry ∈ entries]
           @entries.map do |entry|
             let amount = entry.amount
@@ -22464,51 +22468,51 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def amounts → fresh Array⟨String⟩
+        def amounts → fresh Array⟨String⟩
           ensures [text->text | text ∈ result->elements] = [entry.amount.to_s | entry ∈ entries]
           @entries.map { |entry| entry.amount }.map(&:to_s)
         end
 
-        pure def twice → fresh Array⟨String⟩
+        def twice → fresh Array⟨String⟩
           ensures [text->text | text ∈ result->elements] = [entry.memo->text + entry.memo->text | entry ∈ entries]
           @entries.map { |entry| entry.memo + entry.memo }
         end
 
         # A string that was there and a literal have their texts too
-        pure def notes → fresh Array⟨frozen String⟩
+        def notes → fresh Array⟨frozen String⟩
           ensures [text->text | text ∈ result->elements] = [(if entry.kind = :deposit then entry.memo->text else "none") | entry ∈ entries]
           @entries.map { |entry| entry.kind == :deposit ? entry.memo : "none" }
         end
 
         # A block that gives the strings that are there is a formula, and the strings that a block writes are not they
-        pure def memos → fresh Array⟨frozen String⟩
+        def memos → fresh Array⟨frozen String⟩
           ensures result->elements = [entry.memo | entry ∈ entries]
           @entries.map { |entry| entry.memo }
         end
 
-        pure def copies → fresh Array⟨String⟩
+        def copies → fresh Array⟨String⟩
           ensures result->elements = [entry.memo | entry ∈ entries]
           @entries.map { |entry| "#{entry.memo}" }
         end
 
         # A string is neither `nil` nor `false`
-        pure def every → bool
+        def every → bool
           ensures result
           @entries.all? { |entry| "#{entry.amount}" }
         end
 
-        pure def none → bool
+        def none → bool
           ensures result ⇔ entries.size = 0
           @entries.none? { |entry| entry.amount.to_s }
         end
 
-        pure def kept → fresh Array⟨Entry⟩
+        def kept → fresh Array⟨Entry⟩
           ensures ∀ entry ∈ entries. entry ∈ result->elements
           @entries.select { |entry| entry.memo + "!" }
         end
 
         # The bodies that write other lines
-        pure def swapped → fresh Array⟨String⟩
+        def swapped → fresh Array⟨String⟩
           ensures [text->text | text ∈ result->elements] = [line(entry) | entry ∈ entries]
           @entries.map do |entry|
             let sign = entry.kind == :deposit ? "-" : "+"
@@ -22516,7 +22520,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def reordered → fresh Array⟨String⟩
+        def reordered → fresh Array⟨String⟩
           ensures [text->text | text ∈ result->elements] = [line(entry) | entry ∈ entries]
           @entries.map do |entry|
             let sign = entry.kind == :deposit ? "+" : "-"
@@ -22524,12 +22528,12 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def packed → fresh Array⟨String⟩
+        def packed → fresh Array⟨String⟩
           ensures [text->text | text ∈ result->elements] = [line(entry) | entry ∈ entries]
           @entries.map { |entry| (entry.kind == :deposit ? "+" : "-") + entry.amount.to_s + entry.memo }
         end
 
-        pure def tripled(mark :: view String) → fresh Array⟨String⟩
+        def tripled(mark :: view String) → fresh Array⟨String⟩
           ensures [text->text | text ∈ result->elements] = [@title->text + mark->text + (entry.amount * 2).to_s | entry ∈ entries]
           @entries.map do |entry|
             let amount = entry.amount
@@ -22538,7 +22542,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def untitled(mark :: view String) → fresh Array⟨String⟩
+        def untitled(mark :: view String) → fresh Array⟨String⟩
           ensures [text->text | text ∈ result->elements] = [@title->text + mark->text + (entry.amount * 2).to_s | entry ∈ entries]
           @entries.map do |entry|
             let amount = entry.amount
@@ -22547,7 +22551,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def noted → fresh Array⟨frozen String⟩
+        def noted → fresh Array⟨frozen String⟩
           ensures [text->text | text ∈ result->elements] = [(if entry.kind = :deposit then entry.memo->text else "none") | entry ∈ entries]
           @entries.map { |entry| entry.kind == :deposit ? "none" : entry.memo }
         end
@@ -22572,7 +22576,7 @@ class TypeCheckerTest < Minitest::Test
 
       # A string that is frozen, or of a refinement, is written with its text
       class Words
-        pure def all(words :: Array⟨Word⟩) → fresh Array⟨String⟩
+        def all(words :: Array⟨Word⟩) → fresh Array⟨String⟩
           ensures [text->text | text ∈ result->elements] = [word.word->text + word.tag->text | word ∈ words->elements]
           words.map { |word| "#{word.word}#{word.tag}" }
         end
@@ -22601,134 +22605,134 @@ class TypeCheckerTest < Minitest::Test
         let @items :: Array⟨Integer⟩
         attr_reader :items
 
-        pure def apply⟨U⟩(x :: Integer, &blk :: λ(Integer) → U) → U
+        def apply⟨U⟩(x :: Integer, &blk :: λ(Integer) → U) → U
           ensures items.size ≥ 0 ∧ result = blk(x)
-        pure def pick(x :: Integer, &blk :: λ(Integer) → unknown) → unknown
+        def pick(x :: Integer, &blk :: λ(Integer) → unknown) → unknown
           ensures result = blk(x)
-        pure def either⟨U⟩(x :: Integer, y :: Integer, &blk :: λ(Integer) → U) → U
+        def either⟨U⟩(x :: Integer, y :: Integer, &blk :: λ(Integer) → U) → U
           ensures result = blk(x) ∨ blk(y) = result
-        pure def sample⟨U⟩(&blk :: λ(Integer) → U) → U?
+        def sample⟨U⟩(&blk :: λ(Integer) → U) → U?
           ensures result ≠ nil ⇒ ∃ x ∈ items->elements. result = blk(x)
-        pure def chosen⟨U⟩(x :: Integer, y :: Integer, first :: bool, &blk :: λ(Integer) → U) → U
+        def chosen⟨U⟩(x :: Integer, y :: Integer, first :: bool, &blk :: λ(Integer) → U) → U
           ensures if first then result = blk(x) else result = blk(y) ∧ items.size ≥ 0
-        pure def other⟨U⟩(x :: Integer, fallback :: U, &blk :: λ(Integer) → U) → U
+        def other⟨U⟩(x :: Integer, fallback :: U, &blk :: λ(Integer) → U) → U
           ensures ¬(result = blk(x))
-        pure def differs⟨U⟩(x :: Integer, fallback :: U, &blk :: λ(Integer) → U) → U
+        def differs⟨U⟩(x :: Integer, fallback :: U, &blk :: λ(Integer) → U) → U
           ensures result ≠ blk(x)
-        pure def test⟨U⟩(x :: Integer, candidate :: U, &blk :: λ(Integer) → U) → bool
+        def test⟨U⟩(x :: Integer, candidate :: U, &blk :: λ(Integer) → U) → bool
           ensures result ⇔ candidate = blk(x)
-        pure def premise⟨U⟩(x :: Integer, candidate :: U, &blk :: λ(Integer) → U) → bool
+        def premise⟨U⟩(x :: Integer, candidate :: U, &blk :: λ(Integer) → U) → bool
           ensures candidate = blk(x) ⇒ result
-        pure def conditional⟨U⟩(x :: Integer, candidate :: U, &blk :: λ(Integer) → U) → Integer
+        def conditional⟨U⟩(x :: Integer, candidate :: U, &blk :: λ(Integer) → U) → Integer
           ensures result = (if candidate = blk(x) then 1 else 0)
-        pure def decided⟨U⟩(x :: Integer, candidate :: U, &blk :: λ(Integer) → U) → bool
+        def decided⟨U⟩(x :: Integer, candidate :: U, &blk :: λ(Integer) → U) → bool
           ensures if candidate = blk(x) then result else ¬result
-        pure def same⟨U⟩(x :: Integer, y :: Integer, &blk :: λ(Integer) → U) → bool
+        def same⟨U⟩(x :: Integer, y :: Integer, &blk :: λ(Integer) → U) → bool
           ensures blk(x) = blk(y) ⇒ result
-        pure def holds(x :: Integer, &blk :: λ(Integer) → unknown) → bool
+        def holds(x :: Integer, &blk :: λ(Integer) → unknown) → bool
           ensures result ⇔ blk(x)
-        pure def fails(x :: Integer, &blk :: λ(Integer) → unknown) → bool
+        def fails(x :: Integer, &blk :: λ(Integer) → unknown) → bool
           ensures result ⇔ ¬blk(x)
-        pure def equal⟨U⟩(x :: Integer, y :: Integer, &blk :: λ(Integer) → U) → void
+        def equal⟨U⟩(x :: Integer, y :: Integer, &blk :: λ(Integer) → U) → void
           ensures blk(x) = blk(y)
       end
 
       class Probe
-        pure def apply(bag :: Bag, n :: Integer) → String
+        def apply(bag :: Bag, n :: Integer) → String
           ensures result->text = "<" + n.to_s + ">"
           bag.apply(n) { |x| "<#{x}>" }
         end
 
-        pure def either(bag :: Bag, n :: Integer) → String
+        def either(bag :: Bag, n :: Integer) → String
           ensures result->text = "<" + n.to_s + ">" ∨ result->text = "<" + (n + 1).to_s + ">"
           bag.either(n, n + 1) { |x| "<#{x}>" }
         end
 
-        pure def sample(bag :: Bag) → String?
+        def sample(bag :: Bag) → String?
           ensures result ≠ nil ⇒ result->text.size ≥ 3
           bag.sample { |x| "<#{x}>" }
         end
 
-        pure def chosen(bag :: Bag, first :: bool) → String
+        def chosen(bag :: Bag, first :: bool) → String
           ensures result->text = (if first then "<1>" else "<2>")
           bag.chosen(1, 2, first) { |x| "<#{x}>" }
         end
 
-        pure def pick(bag :: Bag) → void
+        def pick(bag :: Bag) → void
           let picked = bag.pick(1) { |x| "<#{x}>" }
           assert picked ≠ nil
         end
 
         # A string is neither `nil` nor `false`, whatever is around the condition
-        pure def holds(bag :: Bag) → bool
+        def holds(bag :: Bag) → bool
           ensures result
           bag.holds(1) { |x| "<#{x}>" }
         end
 
-        pure def fails(bag :: Bag) → bool
+        def fails(bag :: Bag) → bool
           ensures ¬result
           bag.fails(1) { |x| "<#{x}>" }
         end
 
         # Another string can have the text, and the block gives a new string each time, so a call knows nothing from an
         # equality that is not given: under `¬`, on the left of `⇒`, in `⇔`, as a condition, and of two strings of the block
-        pure def other(bag :: Bag, fallback :: String) → String
+        def other(bag :: Bag, fallback :: String) → String
           ensures result->text ≠ "<1>"
           bag.other(1, fallback) { |x| "<#{x}>" }
         end
 
-        pure def differs(bag :: Bag, fallback :: String) → String
+        def differs(bag :: Bag, fallback :: String) → String
           ensures result->text ≠ "<1>"
           bag.differs(1, fallback) { |x| "<#{x}>" }
         end
 
-        pure def differs_not(bag :: Bag, fallback :: String) → String
+        def differs_not(bag :: Bag, fallback :: String) → String
           ensures result->text = "<1>"
           bag.differs(1, fallback) { |x| "<#{x}>" }
         end
 
-        pure def test(bag :: Bag, candidate :: String) → bool
+        def test(bag :: Bag, candidate :: String) → bool
           requires candidate->text = "<1>"
           ensures  result
           bag.test(1, candidate) { |x| "<#{x}>" }
         end
 
-        pure def test_not(bag :: Bag, candidate :: String) → bool
+        def test_not(bag :: Bag, candidate :: String) → bool
           requires candidate->text = "<2>"
           ensures  ¬result
           bag.test(1, candidate) { |x| "<#{x}>" }
         end
 
-        pure def premise(bag :: Bag, candidate :: String) → bool
+        def premise(bag :: Bag, candidate :: String) → bool
           requires candidate->text = "<1>"
           ensures  result
           bag.premise(1, candidate) { |x| "<#{x}>" }
         end
 
-        pure def conditional(bag :: Bag, candidate :: String) → Integer
+        def conditional(bag :: Bag, candidate :: String) → Integer
           requires candidate->text = "<1>"
           ensures  result = 1
           bag.conditional(1, candidate) { |x| "<#{x}>" }
         end
 
-        pure def conditional_not(bag :: Bag, candidate :: String) → Integer
+        def conditional_not(bag :: Bag, candidate :: String) → Integer
           requires candidate->text = "<2>"
           ensures  result = 0
           bag.conditional(1, candidate) { |x| "<#{x}>" }
         end
 
-        pure def decided(bag :: Bag, candidate :: String) → bool
+        def decided(bag :: Bag, candidate :: String) → bool
           requires candidate->text = "<1>"
           ensures  result
           bag.decided(1, candidate) { |x| "<#{x}>" }
         end
 
-        pure def same(bag :: Bag) → bool
+        def same(bag :: Bag) → bool
           ensures result
           bag.same(1, 1) { |x| "<#{x}>" }
         end
 
-        pure def equal(bag :: Bag) → void
+        def equal(bag :: Bag) → void
           ensures false
           bag.equal(1, 2) { |x| "<#{x}>" }
         end
@@ -22766,14 +22770,14 @@ class TypeCheckerTest < Minitest::Test
           @entries = new Array⟨Integer⟩()
         end
 
-        pure def recent(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ entries.last(count)
+        def recent(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ entries.last(count)
           @entries.last(count)
         end
       end
 
       # `all?` of a block that is known to give a string is true
       class Probe
-        pure def known(items :: Array⟨Item⟩) → bool
+        def known(items :: Array⟨Item⟩) → bool
           ensures result
           items.all? do |item|
             let count = item.count + 1
@@ -22784,7 +22788,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A string that can be nil is one where the condition says so
-        pure def noted(items :: Array⟨Item⟩) → bool
+        def noted(items :: Array⟨Item⟩) → bool
           ensures result
           items.all? do |item|
             let note = item.note
@@ -22792,7 +22796,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def noted_first(items :: Array⟨Item⟩) → bool
+        def noted_first(items :: Array⟨Item⟩) → bool
           ensures result
           items.all? do |item|
             let note = item.note
@@ -22801,62 +22805,62 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A string that can be nil, and `to_s` of a symbol and of an object, are not known
-        pure def note(items :: Array⟨Item⟩) → bool
+        def note(items :: Array⟨Item⟩) → bool
           ensures result
           items.all? { |item| "#{item.note}" }
         end
 
-        pure def kind(items :: Array⟨Item⟩) → bool
+        def kind(items :: Array⟨Item⟩) → bool
           ensures result
           items.all? { |item| "#{item.kind}" }
         end
 
-        pure def item(items :: Array⟨Item⟩) → bool
+        def item(items :: Array⟨Item⟩) → bool
           ensures result
           items.all? { |item| "#{item}" }
         end
 
-        pure def based(items :: Array⟨Item⟩) → bool
+        def based(items :: Array⟨Item⟩) → bool
           ensures result
           items.all? { |item| item.count.to_s(2) }
         end
 
         # A method of `String` that the contracts do not call
-        pure def upcased(items :: Array⟨Item⟩) → bool
+        def upcased(items :: Array⟨Item⟩) → bool
           ensures result
           items.all? { |item| "#{item.name.upcase}" }
         end
 
         # A block that does not give a string in each branch
-        pure def mixed(items :: Array⟨Item⟩) → bool
+        def mixed(items :: Array⟨Item⟩) → bool
           ensures result
           items.all? { |item| item.kind == :big ? "big" : item.count }
         end
 
-        pure def joined(items :: Array⟨Item⟩) → bool
+        def joined(items :: Array⟨Item⟩) → bool
           ensures result
           items.all? { |item| item.name + item.count.to_s + (item.note || "") }
         end
 
         # The program does not have the sequence that a method with a formula is in the contracts
-        pure def recent(journals :: Array⟨Journal⟩) → bool
+        def recent(journals :: Array⟨Journal⟩) → bool
           ensures result
           journals.all? { |journal| "#{journal.recent(2).size}" }
         end
 
         # `==` of two strings compares their characters, and `=` of the contracts the objects
-        pure def compared(items :: Array⟨Item⟩, other :: view String) → fresh Array⟨frozen String⟩
+        def compared(items :: Array⟨Item⟩, other :: view String) → fresh Array⟨frozen String⟩
           ensures ∀ i ∈ 0...items.size. items->elements[i].name ≠ other ⇒ result->elements[i]->text = "other"
           items.map { |item| item.name == other ? "same" : "other" }
         end
 
-        pure def counted(items :: Array⟨Item⟩, count :: Integer) → fresh Array⟨frozen String⟩
+        def counted(items :: Array⟨Item⟩, count :: Integer) → fresh Array⟨frozen String⟩
           ensures ∀ i ∈ 0...items.size. items->elements[i].count ≠ count ⇒ result->elements[i]->text = "other"
           items.map { |item| item.count == count ? "same" : "other" }
         end
 
         # A block with another statement than `let`
-        pure def assigned(items :: Array⟨Item⟩) → bool
+        def assigned(items :: Array⟨Item⟩) → bool
           ensures result
           items.all? do |item|
             var text = "a"
@@ -22865,7 +22869,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def stated(items :: Array⟨Item⟩) → bool
+        def stated(items :: Array⟨Item⟩) → bool
           ensures result
           items.all? do |item|
             let text = "a"
@@ -22875,7 +22879,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A `let` whose expression is not read: it can be any call
-        pure def named(items :: Array⟨Item⟩) → bool
+        def named(items :: Array⟨Item⟩) → bool
           ensures result
           items.all? do |item|
             let upper = item.name.upcase
@@ -22883,7 +22887,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def labelled(items :: Array⟨Item⟩) → bool
+        def labelled(items :: Array⟨Item⟩) → bool
           ensures result
           items.all? do |item|
             let label = "<#{item.name.upcase}>"
@@ -22891,7 +22895,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def renamed(items :: Array⟨Item⟩) → bool
+        def renamed(items :: Array⟨Item⟩) → bool
           ensures result
           items.all? do |item|
             let upper = item.name.upcase
@@ -22900,7 +22904,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def counted_twice(items :: Array⟨Item⟩) → fresh Array⟨Integer⟩
+        def counted_twice(items :: Array⟨Item⟩) → fresh Array⟨Integer⟩
           ensures ∀ i ∈ 0...items.size. result->elements[i] = items->elements[i].count
           items.map do |item|
             let upper = item.name.upcase
@@ -22908,7 +22912,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def listed(items :: Array⟨Item⟩) → bool
+        def listed(items :: Array⟨Item⟩) → bool
           ensures result
           items.all? do |item|
             let pair = [item.count, 1]
@@ -22916,7 +22920,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def unpacked(items :: Array⟨Item⟩) → bool
+        def unpacked(items :: Array⟨Item⟩) → bool
           ensures result
           items.all? do |item|
             let (a, b) = [item.count, item.count]
@@ -22949,10 +22953,10 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
-  def test_invariants_before_pure_methods_without_bodies
+  def test_invariants_before_methods_that_change_nothing_without_bodies
     errors = check(<<~'PARFE')
       interface Sized
-        abstract pure def size → Integer
+        abstract def size → Integer
           ensures result ≥ 0
       end
 
@@ -22967,13 +22971,13 @@ class TypeCheckerTest < Minitest::Test
           @x = 0
         end
 
-        pure def size → Integer
+        def size → Integer
           ensures result ≥ 0
           @x
         end
 
         # The method of a class that inherits the shape can call `size`, which reads `@x` with the invariant
-        abstract pure def area → Integer
+        abstract def area → Integer
           ensures result ≥ 0
 
         def broken → Integer
@@ -23013,7 +23017,7 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Square < Shape
-        override pure def area → Integer
+        override def area → Integer
           ensures result ≥ 0
           size
         end
@@ -23298,10 +23302,10 @@ class TypeCheckerTest < Minitest::Test
         overridable def plain → void
         end
 
-        overridable pure def peek(&blk :: (λ() → void)?) → void
+        overridable def peek(&blk :: (λ() → void)?) → void
         end
 
-        overridable pure def keep(escaping &blk :: (λ() → void)?) → void
+        overridable def keep(escaping &blk :: (λ() → void)?) → void
         end
 
         def store(escaping &blk :: λ() → void) → void
@@ -23351,12 +23355,12 @@ class TypeCheckerTest < Minitest::Test
           store { yield }
         end
 
-        override pure def peek(&blk :: (λ() → void)?) → void
+        override def peek(&blk :: (λ() → void)?) → void
           let job = -> { super() }
         end
 
         # An escaping block is called after the method, with `yield` in an escaping block too
-        override pure def keep(escaping &blk :: (λ() → void)?) → void
+        override def keep(escaping &blk :: (λ() → void)?) → void
           let job = -> { super() }
         end
 
@@ -23406,12 +23410,12 @@ class TypeCheckerTest < Minitest::Test
           @last = nil
         end
 
-        pure def value → Integer
+        def value → Integer
           ensures result ≥ 0
           @count
         end
 
-        # `initialize` of a class of the program can call a `pure def` of `self`, which reads the fields with the invariants
+        # `initialize` of a class of the program can call a method of `self`, which reads the fields with the invariants
         def broken → Integer
           modifies @count
           ensures result ≥ 0
@@ -23438,8 +23442,8 @@ class TypeCheckerTest < Minitest::Test
           @count = 0
         end
 
-        # The invariants hold all through a `pure def`
-        pure def looked → Integer
+        # The invariants hold all through a method that changes nothing
+        def looked → Integer
           ensures result ≥ 0
           new Probe(self).seen
         end
@@ -23514,7 +23518,7 @@ class TypeCheckerTest < Minitest::Test
           yield
         end
 
-        pure def peek(&blk :: λ() → void) → void
+        def peek(&blk :: λ() → void) → void
           yield
         end
 
@@ -23618,7 +23622,7 @@ class TypeCheckerTest < Minitest::Test
           counter.fill(log) { assert log.size = 0 }
         end
 
-        # A `pure` method changes nothing, and neither does a method that changes another object
+        # A method without `modifies` changes nothing, and neither does a method that changes another object
         def read(counter :: Counter, wallet :: Wallet) → void
           modifies counter
           requires counter.count = 0
@@ -23670,7 +23674,7 @@ class TypeCheckerTest < Minitest::Test
           n
         end
 
-        pure def peek(log :: Array⟨Integer⟩, &blk :: λ() → void) → Integer
+        def peek(log :: Array⟨Integer⟩, &blk :: λ() → void) → Integer
           ensures result = log.size
           let n = log.size
           yield
@@ -23834,7 +23838,7 @@ class TypeCheckerTest < Minitest::Test
           yield
         end
 
-        pure def look(&blk :: λ() → void) → void
+        def look(&blk :: λ() → void) → void
           yield
         end
       end
@@ -23870,7 +23874,7 @@ class TypeCheckerTest < Minitest::Test
           yield
         end
 
-        pure def positive? → bool
+        def positive? → bool
           @count > 0
         end
 
@@ -23950,7 +23954,7 @@ class TypeCheckerTest < Minitest::Test
           @count = 0
         end
 
-        # A `pure def` of the program can run a `pure def` of `self`
+        # A method of the program that changes nothing can run a method of `self`
         def looks(helper :: Helper) → void
           modifies @count
           helper.look { @count = -1 }
@@ -23977,13 +23981,13 @@ class TypeCheckerTest < Minitest::Test
     errors = check(<<~'PARFE')
       extern class Timer
         def initialize → void
-        pure def later(escaping &blk :: λ() → void) → Integer
+        def later(escaping &blk :: λ() → void) → Integer
           ensures result = 1
       end
 
       extern class Source
         def initialize → void
-        overridable pure def scan(&blk :: λ(Integer) → void) → Integer
+        overridable def scan(&blk :: λ(Integer) → void) → Integer
           ensures result = 1
       end
 
@@ -23993,7 +23997,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # `super` gives the block of the method, which changes anything
-        override pure def scan(&blk :: λ(Integer) → void) → Integer
+        override def scan(&blk :: λ(Integer) → void) → Integer
           ensures result = 1
           super()
         end
@@ -24190,7 +24194,7 @@ class TypeCheckerTest < Minitest::Test
       class Maker
         # An array that the method creates is not there where the method begins: what a postcondition reads of it without
         # ′ is its state where the method returns
-        pure def pair → fresh Array⟨Integer⟩
+        def pair → fresh Array⟨Integer⟩
           ensures result.size = 2
           ensures result->elements = [5, 1]
           ensures result.size′ = 2
@@ -24199,7 +24203,7 @@ class TypeCheckerTest < Minitest::Test
           ys
         end
 
-        pure def pair_wrong → fresh Array⟨Integer⟩
+        def pair_wrong → fresh Array⟨Integer⟩
           ensures result.size = 1
           let ys = [5].dup
           ys << 1
@@ -24288,19 +24292,19 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # The formula of a method that returns an array is of the array where the method returns
-        pure def both → fresh Array⟨Integer⟩ ≜ [1, 2]
+        def both → fresh Array⟨Integer⟩ ≜ [1, 2]
           let ys = [1].dup
           ys << 2
           ys
         end
 
-        pure def both_wrong → fresh Array⟨Integer⟩ ≜ [1]
+        def both_wrong → fresh Array⟨Integer⟩ ≜ [1]
           let ys = [1].dup
           ys << 2
           ys
         end
 
-        pure def chosen(first :: bool) → fresh Array⟨Integer⟩ ≜ [1, 2]
+        def chosen(first :: bool) → fresh Array⟨Integer⟩ ≜ [1, 2]
           let ys = [1].dup
           ys << 2
           let zs = [1, 2, 3].dup
@@ -24635,7 +24639,7 @@ class TypeCheckerTest < Minitest::Test
           @held = held
         end
 
-        pure def held → Counter
+        def held → Counter
           ensures result = @held
           @held
         end
@@ -25597,7 +25601,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def read(&blk :: λ() → void) → void
+        def read(&blk :: λ() → void) → void
           yield
         end
       end
@@ -25743,7 +25747,7 @@ class TypeCheckerTest < Minitest::Test
           @seen = 0
         end
 
-        pure def peek(&blk :: λ() → void) → void
+        def peek(&blk :: λ() → void) → void
           yield
         end
 
@@ -26135,7 +26139,7 @@ class TypeCheckerTest < Minitest::Test
           @marks = new Array⟨Integer⟩()
         end
 
-        overridable pure def marked → Integer
+        overridable def marked → Integer
           ensures result = marks.size′
           @marks.size
         end
@@ -26191,7 +26195,7 @@ class TypeCheckerTest < Minitest::Test
           @other = 0
         end
 
-        overridable pure def read → Integer
+        overridable def read → Integer
           1
         end
 
@@ -26263,12 +26267,12 @@ class TypeCheckerTest < Minitest::Test
           @extra = 0
         end
 
-        override pure def read → Integer
+        override def read → Integer
           2
         end
 
-        # A `pure` method changes nothing, of what its object owns either
-        override pure def marked → Integer
+        # A method without `modifies` changes nothing, of what its object owns either
+        override def marked → Integer
           ensures result = marks.size
           super()
         end
@@ -26413,7 +26417,6 @@ class TypeCheckerTest < Minitest::Test
         "233:15: `step` is not compatible with `Base#step`: it modifies `@kept`, which the parent does not",
         "240:15: `idle` is not compatible with `Base#idle`: it modifies `@log`, which the parent does not",
         "246:15: `keep` is not compatible with `Base#keep`: it modifies `@mine`, which the parent does not",
-        "252:15: `read` is not compatible with `Base#read`: it is not `pure`, which the parent is",
         "257:15: `each_one` is not compatible with `Base#each_one`: its block is `escaping`, which the block of the parent is not",
         "264:15: `plain` is not compatible with `Base#plain`: it needs a block, which the parent does not take",
         "268:15: `maybe` is not compatible with `Base#maybe`: it needs a block, which the parent does not",
@@ -26429,7 +26432,7 @@ class TypeCheckerTest < Minitest::Test
   def test_contracts_of_methods_that_implement
     errors = check(<<~'PARFE')
       interface Sized
-        abstract pure def size → Integer
+        abstract def size → Integer
           ensures result ≥ 0
 
         abstract def grow(amount :: Integer) → Integer
@@ -26471,7 +26474,7 @@ class TypeCheckerTest < Minitest::Test
           @height = height
         end
 
-        pure def size → Integer
+        def size → Integer
           ensures result = @width + @height
           @width + @height
         end
@@ -26543,7 +26546,7 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Holder
-        pure def size → Integer
+        def size → Integer
           -1
         end
 
@@ -26572,7 +26575,7 @@ class TypeCheckerTest < Minitest::Test
         "78:2: `size` is not compatible with `Sized`: it does not ensure `result ≥ 0`, which the parent does",
         "78:2: `grow` is not compatible with `Sized`: it requires `amount > 1`, which the parent does not",
         "78:2: `grow` is not compatible with `Sized`: it does not ensure `result ≥ amount`, which the parent does",
-        "96:2: `size` is not compatible with `Sized`: it is not `pure`, which the parent is",
+        "96:2: `size` is not compatible with `Sized`: it modifies `@calls`, which the parent does not",
         "96:2: `grow` is not compatible with `Sized`: it does not ensure `result ≥ amount`, which the parent does",
         "129:2: `size` is not compatible with `Sized`: it does not ensure `result ≥ 0`, which the parent does",
         "129:2: `grow` is not compatible with `Sized`: it requires `amount > 2`, which the parent does not"
@@ -26629,7 +26632,7 @@ class TypeCheckerTest < Minitest::Test
       end
 
       module Printed
-        pure def to_s → frozen String
+        def to_s → frozen String
           "printed"
         end
       end
@@ -26699,7 +26702,7 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Never
-        override pure def ==(other :: unknown) → bool
+        override def ==(other :: unknown) → bool
           ensures result = false
           false
         end
@@ -26721,7 +26724,6 @@ class TypeCheckerTest < Minitest::Test
       [
         "59:2: `take` of `Loose` is not compatible with `Base#take`: it does not ensure `result ≥ 0`, which the parent does",
         "59:2: `fixed` of `Loose` overrides `Base#fixed`, which cannot be overridden",
-        "60:2: `to_s` of `Shown` is not compatible with `Object#to_s`: it is not `pure`, which the parent is",
         "65:2: `take` of `Named` is not compatible with `Base#take`: it does not ensure `result ≥ 0`, which the parent does",
         "75:2: `take` of `Loose` is not compatible with `Before#take`: it does not ensure `result ≥ 0`, which the parent does",
         "75:2: `fixed` of `Loose` overrides `Base#fixed`, which cannot be overridden",
@@ -26736,8 +26738,8 @@ class TypeCheckerTest < Minitest::Test
   def test_attributes_and_methods_of_one_name
     assert_errors(
       [
-        "2:14: `count` is already defined by a `def` at test.parfe:7:11",
-        "21:16: `size` is already defined by a `def` at test.parfe:18:11",
+        "2:14: `count` is already defined by a `def` at test.parfe:7:6",
+        "21:16: `size` is already defined by a `def` at test.parfe:18:6",
         "21:16: `size=` is already defined by a `def` at test.parfe:22:6"
       ],
       <<~PARFE
@@ -26747,7 +26749,7 @@ class TypeCheckerTest < Minitest::Test
           def initialize → void
             @count = 5
           end
-          pure def count → Integer
+          def count → Integer
             ensures result = 1
             1
           end
@@ -26758,7 +26760,7 @@ class TypeCheckerTest < Minitest::Test
           def initialize → void
             @size = 5
           end
-          pure def size → Integer
+          def size → Integer
             1
           end
           attr_accessor :size
@@ -26773,7 +26775,7 @@ class TypeCheckerTest < Minitest::Test
   def test_attributes_that_override
     errors = check(<<~'PARFE')
       class Base
-        overridable pure def size → Integer
+        overridable def size → Integer
           ensures result ≥ 0
           0
         end
@@ -26792,10 +26794,10 @@ class TypeCheckerTest < Minitest::Test
           value
         end
 
-        abstract pure def width → Integer
+        abstract def width → Integer
           ensures result ≥ 0
 
-        abstract pure def name → frozen String
+        abstract def name → frozen String
 
         overridable def sum(*values :: Integer) → Integer
           0
@@ -26876,7 +26878,7 @@ class TypeCheckerTest < Minitest::Test
           count
         end
 
-        overridable pure def self.zero → Integer
+        overridable def self.zero → Integer
           ensures result = 0
           0
         end
@@ -26908,7 +26910,7 @@ class TypeCheckerTest < Minitest::Test
           count >= 0 ? count + 1 : 1
         end
 
-        override pure def self.zero → Integer
+        override def self.zero → Integer
           ensures result = 0
           0
         end
@@ -26970,7 +26972,7 @@ class TypeCheckerTest < Minitest::Test
           0
         end
 
-        override pure def self.zero → frozen String
+        override def self.zero → frozen String
           ""
         end
 
@@ -27042,7 +27044,6 @@ class TypeCheckerTest < Minitest::Test
     assert_equal(
       [
         "56:20: `self.make` is not compatible with `Base.make`: it requires `count > 5`, which the parent does not",
-        "62:20: `self.zero` is not compatible with `Base.zero`: it is not `pure`, which the parent is",
         "67:20: `self.fill` is not compatible with `Base.fill`: it modifies `ys`, which the parent does not",
         "73:11: `Base.plain` cannot be overridden",
         "79:20: `self.make` is not compatible with `Base.make`: it does not ensure `result ≥ 0`, which the parent does",
@@ -27050,7 +27051,7 @@ class TypeCheckerTest < Minitest::Test
         "87:20: `self.fill` is not compatible with `Base.fill`: the parameters are different",
         "90:20: `self.fresh` overrides no method: remove `override`",
         "97:20: `self.make` is not compatible with `Sub.make`: it does not ensure `result ≥ 1`, which the parent does",
-        "102:25: `self.zero` is not compatible with `Sub.zero`: it returns `frozen String`, not `Integer`",
+        "102:20: `self.zero` is not compatible with `Sub.zero`: it returns `frozen String`, not `Integer`",
         "107:11: `Base.plain` cannot be overridden",
         "120:20: `self.open` is not compatible with `Lib.open`: it does not ensure `result ≥ 0`, which the parent does",
         "125:11: `Lib.close` cannot be overridden",
@@ -27082,7 +27083,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A method of the objects, which `super` of a method of the class does not call
-        pure def size → Integer
+        def size → Integer
           ensures result = 5
           5
         end
@@ -27155,7 +27156,7 @@ class TypeCheckerTest < Minitest::Test
           @level = 7
         end
 
-        overridable pure def self.level → Integer
+        overridable def self.level → Integer
           ensures result ≥ 5
           5
         end
@@ -27163,7 +27164,7 @@ class TypeCheckerTest < Minitest::Test
 
       class Tight < Kept
         # The class is not one of its objects, of which the refinements, the invariants, and the constraints are
-        override pure def self.level → Integer
+        override def self.level → Integer
           0
         end
       end
@@ -27176,7 +27177,7 @@ class TypeCheckerTest < Minitest::Test
         "71:4: `fill` changes `xs`, which is not in the `modifies` of `fill`",
         "76:20: `self.made` is a method of the class, which is not `abstract`",
         "80:20: `self.fill` is a method of the class, which is not `abstract`",
-        "101:25: `self.level` is not compatible with `Kept.level`: it does not ensure `result ≥ 5`, which the parent does"
+        "101:20: `self.level` is not compatible with `Kept.level`: it does not ensure `result ≥ 5`, which the parent does"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -27202,7 +27203,7 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Right
-        override pure def self.name → frozen String
+        override def self.name → frozen String
           "right"
         end
 
@@ -27213,13 +27214,13 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Below < Right
-        override pure def self.name → frozen String
+        override def self.name → frozen String
           "below"
         end
       end
 
       module Named
-        override pure def self.name → frozen String?
+        override def self.name → frozen String?
           nil
         end
 
@@ -27239,7 +27240,6 @@ class TypeCheckerTest < Minitest::Test
       [
         "2:11: `self.name` overrides `Module#name`: write `override`",
         "6:20: `self.to_s` is not compatible with `Module#to_s`: it returns `Symbol`, not `view String`",
-        "10:20: `self.inspect` is not compatible with `Object#inspect`: it is not `pure`, which the parent is",
         "37:11: `self.<` overrides `Module#<`: write `override`"
       ],
       errors
@@ -27706,7 +27706,7 @@ class TypeCheckerTest < Minitest::Test
 
         abstract def poke → void
 
-        abstract pure def area → Integer
+        abstract def area → Integer
       end
 
       class Square
@@ -27720,7 +27720,7 @@ class TypeCheckerTest < Minitest::Test
           @marks = new Array⟨Integer⟩()
         end
 
-        pure def marked → Integer
+        def marked → Integer
           ensures result = @marks.size
           @marks.size
         end
@@ -27737,7 +27737,7 @@ class TypeCheckerTest < Minitest::Test
           @marks << 1
         end
 
-        pure def area → Integer
+        def area → Integer
           @side
         end
       end
@@ -27762,7 +27762,7 @@ class TypeCheckerTest < Minitest::Test
           @radius = 0
         end
 
-        pure def area → Integer
+        def area → Integer
           @radius
         end
       end
@@ -27802,7 +27802,7 @@ class TypeCheckerTest < Minitest::Test
           @log = new Log()
         end
 
-        pure def logged → Integer
+        def logged → Integer
           ensures result = @log.size
           @log.size
         end
@@ -27855,7 +27855,7 @@ class TypeCheckerTest < Minitest::Test
           nil
         end
 
-        pure def area → Integer
+        def area → Integer
           0
         end
       end
@@ -28231,17 +28231,17 @@ class TypeCheckerTest < Minitest::Test
             @marks = new Hash()
           end
 
-          pure def marked?(path :: view Array⟨Symbol⟩) → bool ≜ path->elements ∈ marked
+          def marked?(path :: view Array⟨Symbol⟩) → bool ≜ path->elements ∈ marked
             !@marks[path].nil?
           end
 
-          pure def select(paths :: view Array⟨frozen Array⟨Symbol⟩⟩) → fresh Array⟨frozen Array⟨Symbol⟩⟩
+          def select(paths :: view Array⟨frozen Array⟨Symbol⟩⟩) → fresh Array⟨frozen Array⟨Symbol⟩⟩
             ensures ∀ path ∈ result->elements. path ∈ paths->elements ∧ path->elements ∈ marked
             ensures ∀ path ∈ paths->elements. path->elements ∈ marked ⇒ path ∈ result->elements
             paths.select { |path| marked?(path) }
           end
 
-          pure def all(paths :: view Array⟨frozen Array⟨Symbol⟩⟩) → fresh Array⟨frozen Array⟨Symbol⟩⟩
+          def all(paths :: view Array⟨frozen Array⟨Symbol⟩⟩) → fresh Array⟨frozen Array⟨Symbol⟩⟩
             ensures ∀ path ∈ result->elements. path ∈ paths->elements
             ensures ∀ path ∈ paths->elements. path ∈ result->elements
             paths.select { |path| marked?(path) }
@@ -28320,6 +28320,120 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # The methods of the program that a call runs begin with the invariants, also where the call changes nothing: those
+  # that a method of `extern` or the syntax calls, one that takes the place of a method of `extern`, and what a lambda
+  # calls
+  def test_invariants_before_calls_that_run_methods_of_self
+    errors = check(<<~'PARFE')
+      class Gauge
+        var @low :: Integer
+        var @high :: Integer
+        invariant @low ≤ @high
+
+        def initialize → void
+          @low = 0
+          @high = 1
+        end
+
+        def low → Integer
+          @low
+        end
+
+        override def to_s → frozen String
+          check! @low <= @high
+          "gauge"
+        end
+
+        def joined → String
+          modifies @low, @high
+          @low = 5
+          let text = [self].join(",")
+          @high = 6
+          text
+        end
+
+        def written → String
+          modifies @low, @high
+          @low = 5
+          let text = "#{self}"
+          @high = 6
+          text
+        end
+
+        def called(f :: λ() → Integer) → Integer
+          modifies @low, @high
+          @low = 5
+          let n = f.call
+          @high = 6
+          n
+        end
+
+        # A string and a number run no method of the program
+        def printed → void
+          modifies @low, @high
+          raises IOError, SystemCallError
+          @low = 5
+          @high = 6
+          puts "gauge", 1
+        end
+
+        def printed_between → void
+          modifies @low, @high
+          @low = 5
+          let text = [1, 2].join(",")
+          @high = 6
+        end
+
+        # Nothing changes, so the invariants hold all through the method
+        def reads(f :: λ() → Integer) → String
+          let n = f.call
+          [self].join(",")
+        end
+      end
+
+      class Row < Array⟨Integer⟩
+        let @gauge :: Gauge
+
+        def initialize(gauge :: Gauge) → void
+          super()
+          @gauge = gauge
+        end
+
+        override def inspect → fresh String
+          "#{@gauge.low}"
+        end
+      end
+
+      class Table
+        let @rows :: own Row
+        var @count :: Integer
+        invariant @count ≥ 0
+
+        def initialize(rows :: unique Row) → void
+          @rows = rows
+          @count = 0
+        end
+
+        def shown(rows :: Array⟨Integer⟩) → String
+          modifies @count
+          @count = -1
+          let text = rows.inspect
+          @count = 1
+          text
+        end
+      end
+    PARFE
+    assert_equal(
+      [
+        "23:22: the invariant `@low ≤ @high` does not hold before calling `join`, when @low = 5, @high = 0",
+        "31:16: the invariant `@low ≤ @high` does not hold before calling `to_s`, when @low = 5, @high = 0",
+        "39:14: the invariant `@low ≤ @high` does not hold before calling `call`, when @low = 5, @high = 0",
+        "93:20: the invariant `@count ≥ 0` does not hold before calling `inspect`, when @count = -1"
+      ],
+      errors
+    )
+  end
+
   # The invariants of the class hold before a call of a method of `extern` that can run a method of the program, and not
   # before another, so a method changes two objects that an invariant reads one after the other
   def test_invariants_between_calls_of_methods_of_extern
@@ -28328,9 +28442,8 @@ class TypeCheckerTest < Minitest::Test
         "30:4: the invariant `@keys.size = @count` does not hold when `forget` returns, when @keys.size = 1, @count = 0",
         "36:16: the invariant `@keys.size = @count` does not hold before calling `size`, when @keys.size = 0, @count = -1",
         "81:10: the invariant `@count = @keys.size` does not hold before calling `delete`, when @count = -1, @keys.size = 0",
-        "89:4: the invariant `@count = @keys.size` does not hold before calling `puts`, when @count = -1, @keys.size = 0",
-        "89:4: the invariant `@count = @keys.size` does not hold when `show` raises `IOError`, when @count = -1, @keys.size = 1",
-        "89:4: the invariant `@count = @keys.size` does not hold when `show` raises `SystemCallError`, when @count = -1, @keys.size = 0",
+        "89:4: the invariant `@count = @keys.size` does not hold when `show` raises `IOError`, when @count = -1, @keys.size = 0",
+        "89:4: the invariant `@count = @keys.size` does not hold when `show` raises `SystemCallError`, when @count = -1, @keys.size = 1",
         "97:15: the invariant `@count = @keys.size` does not hold before the block, which calls `count`, when @count = -1, @keys.size = 0"
       ],
       <<~PARFE
@@ -28347,7 +28460,7 @@ class TypeCheckerTest < Minitest::Test
             @count = 0
           end
 
-          pure def size → Integer
+          def size → Integer
             ensures result = @keys.size
             @count
           end
@@ -28383,7 +28496,7 @@ class TypeCheckerTest < Minitest::Test
             @holder = holder
           end
 
-          override pure def ==(other :: unknown) → bool
+          override def ==(other :: unknown) → bool
             @holder.count == 0
           end
         end
@@ -28399,7 +28512,7 @@ class TypeCheckerTest < Minitest::Test
             @count = 0
           end
 
-          pure def count → Integer
+          def count → Integer
             ensures result = @keys.size
             @count
           end
@@ -28468,12 +28581,12 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
-  # The methods of the program that a method of `extern` calls, as its `calls` says, are `pure`: the proofs do not read
+  # The methods of the program that a method of `extern` calls, as its `calls` says, have no `modifies`: the proofs do not read
   # what they change after the call
-  def test_methods_that_methods_of_extern_call_are_pure
+  def test_methods_that_methods_of_extern_call_change_nothing
     assert_errors(
       [
-        "31:15: the call runs `Text#to_str`, which is not `pure`: what it changes is not known after the call"
+        "31:15: the call runs `Text#to_str`, which has `modifies`: what it changes is not known after the call"
       ],
       <<~PARFE
         class Text
@@ -28484,7 +28597,7 @@ class TypeCheckerTest < Minitest::Test
             @reads = 0
           end
 
-          pure def reads → Integer ≜ @reads
+          def reads → Integer ≜ @reads
             @reads
           end
 
@@ -28497,20 +28610,20 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Label
-          pure def to_str → String
+          def to_str → String
             "label".dup
           end
         end
 
         module Texts
-          pure def self.joined(text :: Text) → bool
+          def self.joined(text :: Text) → bool
             ensures result
             let before = text.reads
             let line = [text].join(",")
             text.reads == before
           end
 
-          pure def self.labels(label :: Label) → String
+          def self.labels(label :: Label) → String
             [label, label].join(",")
           end
         end
@@ -28530,7 +28643,7 @@ class TypeCheckerTest < Minitest::Test
           @lines = new Array⟨Integer⟩()
         end
 
-        pure def size → Integer ≜ @lines.size
+        def size → Integer ≜ @lines.size
           @lines.size
         end
 
@@ -28597,7 +28710,7 @@ class TypeCheckerTest < Minitest::Test
             @lines = new Array⟨Integer⟩()
           end
 
-          pure def size → Integer ≜ @lines.size
+          def size → Integer ≜ @lines.size
             @lines.size
           end
 
@@ -28632,7 +28745,7 @@ class TypeCheckerTest < Minitest::Test
           decreases keys.size
 
         module Ends
-          pure def self.parts(flag :: bool, x :: Symbol) → void
+          def self.parts(flag :: bool, x :: Symbol) → void
             assert flag = true ⇒ [x] + (if flag = true then [] else [x]) = [x]
             assert flag = true ⇒ x ∉ {:a, :b} - (if flag = true then {:a, :b} else ∅)
             assert flag = true ⇒ (if flag = true then {:a => 1} else {})[:a] = 1
@@ -28702,7 +28815,7 @@ class TypeCheckerTest < Minitest::Test
             @level = level + 1
           end
 
-          pure def self.sizes(xs :: Array⟨Integer⟩) → Integer
+          def self.sizes(xs :: Array⟨Integer⟩) → Integer
             ensures result = (xs′).size
             ensures ∀ x ∈ xs->elements. x′ = x
             xs.size

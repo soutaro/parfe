@@ -3,7 +3,7 @@
 module Parfe
   # What a person reads to review a project, which `parfe review` prints: the specifications; what their proofs trust,
   # the methods of `extern` that the bodies of the methods call, with their contracts, the `trusted` methods, whose
-  # `pure` is not checked, the `redefine` methods, which the methods that their classes inherit call unchecked, and the
+  # changes are not checked, the `redefine` methods, which the methods that their classes inherit call unchecked, and the
   # methods and the loops with `decreases trusted`, and the calls of the lambdas and of the `escaping` blocks, whose end is
   # not proved; the public methods of the specifications
   # that say nothing of what they return or change; and the code without a specification, at the top of the files.
@@ -110,7 +110,7 @@ module Parfe
     # The report of the files. `called` are the methods of `extern` that the bodies of the methods call, and `loops` the
     # loops with `decreases trusted` and `functions` the calls of the lambdas and of the `escaping` blocks, as the type
     # checker gives them.
-    pure def self.report(
+    def self.report(
       specifications :: frozen Array⟨AST::ProgramNode⟩,
       implementations :: frozen Array⟨AST::ProgramNode⟩,
       called :: frozen Array⟨Called⟩,
@@ -127,6 +127,6 @@ module Parfe
       ensures result.unspecified->elements = with_code(implementations->elements)
 
     # The lines of the report, with the paths of the files as the project shows them
-    pure def self.lines(project :: Project, report :: Report) → fresh Array⟨view String⟩
+    def self.lines(project :: Project, report :: Report) → fresh Array⟨view String⟩
   end
 end

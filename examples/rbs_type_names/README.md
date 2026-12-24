@@ -36,7 +36,7 @@ How it differs from RBS:
 - What a name names, its `kind`, is a field, where RBS reads it from the first letter of the name, so a `TypeName` can have a kind that its name does not.
 - A context is a `Context`, of the innermost module, or nil for one that RBS does not declare, and the context around it.
 - `normalize_namespace` passes a copy of `visited` with the alias, where RBS adds it and takes it away in `ensure`.
-- The names are a `Set`, where RBS has an `Array` with the names in the order that it looks them up, some more than once. A method adds them to a copy of the set that it takes, as a `pure` method changes only the objects that it creates, and returns the copy in a `Resolution`, where RBS adds them to the array that it takes, and returns the name.
+- The names are a `Set`, where RBS has an `Array` with the names in the order that it looks them up, some more than once. A method adds them to a copy of the set that it takes, as a method without `modifies` changes only the objects that it creates, and returns the copy in a `Resolution`, where RBS adds them to the array that it takes, and returns the name.
 - An absolute name of one word is looked up at the root by `resolve_head_namespace` without a context, where RBS writes the same two lookups in `resolve_namespace0`.
 - `aliases.key?(name)` is `@aliases[name] != nil`: the contract of `Hash#key?` says that it is true of the keys of `entries`, and a key of a `Hash` can have nil.
 - RBS returns `false` of a cycle, and nil here. The cache and the error of a context that is not normalized are left out. The module of a context is in the names, as RBS looks it up to raise that error, though what a name resolves to here does not depend on it.

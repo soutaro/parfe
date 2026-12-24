@@ -3,6 +3,6 @@
 module Parfe
   # An error in a program, at a location in its source
   data Diagnostic(message :: frozen String, location :: Location)
-    override pure def to_s → fresh String
+    override def to_s → fresh String
   end
 end

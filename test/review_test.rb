@@ -22,7 +22,7 @@ class ReviewTest < Minitest::Test
   SPECIFICATION = <<~PARFE
     module Shop
       class Cart
-        trusted pure def count → Integer
+        trusted def count → Integer
 
         def add(item :: Integer) → void
           decreases trusted
@@ -36,7 +36,7 @@ class ReviewTest < Minitest::Test
       end
 
       data Item(price :: Integer)
-        trusted pure def label → String
+        trusted def label → String
       end
     end
 

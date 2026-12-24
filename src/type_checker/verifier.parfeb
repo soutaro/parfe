@@ -21,7 +21,7 @@ module Parfe
       inner = nil :: Accessor?
     )
 
-      pure def read(locals :: Locals, object :: SMT::term) → SMT::term
+      def read(locals :: Locals, object :: SMT::term) → SMT::term
         decreases self
         let version = fixed
         let state = version ? SMT.apply(version, [object]) : locals.read(family, object)
@@ -264,43 +264,43 @@ module Parfe
       # which one error says, where the first of them is
       attr_reader :unavailable
 
-      private pure def error(message :: frozen String, location :: Location) → void
+      private def error(message :: frozen String, location :: Location) → void
         @diagnostics << new Diagnostic(message: message, location: location)
       end
 
       # --- Values
 
-      pure def nil_value → SMT::Name
+      def nil_value → SMT::Name
         SMT.named("v.nil")
       end
 
-      pure def true_value → SMT::Name
+      def true_value → SMT::Name
         SMT.named("v.true")
       end
 
-      pure def false_value → SMT::Name
+      def false_value → SMT::Name
         SMT.named("v.false")
       end
 
-      pure def symbol_value(symbol :: Symbol) → SMT::Name
+      def symbol_value(symbol :: Symbol) → SMT::Name
         SMT.named("v.:#{symbol}")
       end
 
-      pure def integer_value(number :: Integer) → SMT::Apply
+      def integer_value(number :: Integer) → SMT::Apply
         SMT.integer(SMT.number(number))
       end
 
       # Neither `nil` nor `false`
-      pure def truthy(value :: SMT::term) → SMT::term
+      def truthy(value :: SMT::term) → SMT::term
         SMT.conjunction([SMT.negation(SMT.equality(value, nil_value)), SMT.negation(SMT.equality(value, false_value))])
       end
 
-      pure def instance_of(path :: view Array⟨Symbol⟩, value :: SMT::term) → SMT::Apply
+      def instance_of(path :: view Array⟨Symbol⟩, value :: SMT::term) → SMT::Apply
         SMT.apply("is #{path.join("::")}", [value])
       end
 
       # A new value of the type
-      pure def fresh(label :: view String, subject :: Types::ty) → SMT::Name
+      def fresh(label :: view String, subject :: Types::ty) → SMT::Name
         SMT.named(@values.fresh(label, subject))
       end
 
@@ -429,7 +429,7 @@ module Parfe
 
       # Whether a value of the ownership is frozen: `frozen`, and `freezing` of a place that freezes what it takes, as
       # the base of the refinement of a field of `frozen T` is there
-      private pure def frozen_ownership?(ownership :: Types::ownership) → bool
+      private def frozen_ownership?(ownership :: Types::ownership) → bool
         ownership == :frozen || ownership == :freezing
       end
 
@@ -443,12 +443,12 @@ module Parfe
         formula(refinement.formula, scope, new Shared::Table⟨frozen String, SMT::term⟩())
       end
 
-      private pure def members(subject :: Types::ty) → fresh Array⟨Types::ty⟩
+      private def members(subject :: Types::ty) → fresh Array⟨Types::ty⟩
         @definitions.members(subject)
       end
 
       # The members of the type without their refinements
-      private pure def plain_members(subject :: Types::ty) → fresh Array⟨Types::ty⟩
+      private def plain_members(subject :: Types::ty) → fresh Array⟨Types::ty⟩
         @definitions.members(subject, true)
       end
 
@@ -471,7 +471,7 @@ module Parfe
 
       # The type that a formula reads a parameter as, whose type is `declared`, of a value of the type `given`: a frozen
       # object given to a `view` is read as a frozen one, whose state is the same in every state
-      private pure def read_type(given :: Types::ty, declared :: Types::ty) → Types::ty
+      private def read_type(given :: Types::ty, declared :: Types::ty) → Types::ty
         let objects = members(given).select { |member| member.is_a?(Types::ClassInstance) }
         unless !objects.empty? && objects.all? { |member| member.is_a?(Types::ClassInstance) && frozen_ownership?(member.ownership) }
           return declared
@@ -493,7 +493,7 @@ module Parfe
 
       # What the error of a value that is not given says after the types, where the type of the value is the one that
       # it is given as, and the invariants of a `data` are not proved of it
-      private pure def unproved_note(bound :: Bound, expected :: Types::ty) → frozen String
+      private def unproved_note(bound :: Bound, expected :: Types::ty) → frozen String
         @subtyping.subtype?(bound.type, expected) ? ", whose invariants are not proved of the fields written" : ""
       end
 
@@ -522,7 +522,7 @@ module Parfe
 
       # The field of an instance variable of the class
       # The field of an instance variable of the objects of the class, which the class or a superclass declares
-      pure def instance_family(path :: view Array⟨Symbol⟩, name :: Symbol) → frozen String | nil
+      def instance_family(path :: view Array⟨Symbol⟩, name :: Symbol) → frozen String | nil
         var owner = path :: view Array⟨Symbol⟩ | nil
         var definition = @definitions.class_definition(path)
         var variable = definition ? definition.instance_variables[name] : nil
@@ -562,38 +562,39 @@ module Parfe
         @values.mutable_families
       end
 
-      # Whether the class is one of `extern` whose objects have states, which their methods that are not `pure` change
-      pure def observed?(path :: view Array⟨Symbol⟩) → bool
+      # Whether the class is one of `extern` whose objects have states, which their methods with `modifies` change
+      def observed?(path :: view Array⟨Symbol⟩) → bool
         @observed.include?(path)
       end
 
       # Whether the state of an object of the class does not change once it is frozen. What the model of another class of
       # `extern` says can change then, as what is written to a frozen `IO`.
-      pure def freezable?(path :: view Array⟨Symbol⟩) → bool
+      def freezable?(path :: view Array⟨Symbol⟩) → bool
         FREEZABLE.include?(path)
       end
 
       # The field of the states of the objects of the class
-      pure def state_family(path :: view Array⟨Symbol⟩) → frozen String
+      def state_family(path :: view Array⟨Symbol⟩) → frozen String
         let family = "#{path.join("::")}#"
         @values.declare_family(new Family(name: family, type: new Types::Unknown(), mutable: true))
         family
       end
 
       # The class whose states the field has
-      pure def state_class(family :: view String) → view Array⟨Symbol⟩ | nil
+      def state_class(family :: view String) → view Array⟨Symbol⟩ | nil
         @observed.find { |path| family == "#{path.join("::")}#" }
       end
 
-      # A method of an observed class that reads its state: `pure`, without parameters and a block, and of an integer or
+      # A method of an observed class that reads its state: without `modifies`, parameters, and a block, and of an integer or
       # a boolean
-      pure def observer?(method :: MethodDefinition) → bool
+      def observer?(method :: MethodDefinition) → bool
         let node = method.node
+        let endless = node && node.contract.any? { |clause| clause.is_a?(AST::DivergesNode) }
         let method_type = method.overloads.fetch(0)
         let parameters = method_type.parameters
         let return_type = method_type.return_type
         let value = return_type.is_a?(Types::Bool) || (return_type.is_a?(Types::ClassInstance) && return_type.name == [:Integer])
-        node ? node.pure && method.overloads.size == 1 && method_type.block.nil? && value && parameters.requireds.empty? && parameters.optionals.empty? && parameters.rest.nil? && parameters.required_keywords.empty? && parameters.optional_keywords.empty? && parameters.keyword_rest.nil? : false
+        node && !endless ? method.unchanging? && method.overloads.size == 1 && method_type.block.nil? && value && parameters.requireds.empty? && parameters.optionals.empty? && parameters.rest.nil? && parameters.required_keywords.empty? && parameters.optional_keywords.empty? && parameters.keyword_rest.nil? : false
       end
 
       # The field that a reader or a field of `data` of the type reads, or the observer of the state of an object, as
@@ -1058,7 +1059,7 @@ module Parfe
       end
 
       # The number of the value, which must be an integer
-      private pure def integer_number(bound :: Bound, node :: AST::Spec::node) → SMT::term?
+      private def integer_number(bound :: Bound, node :: AST::Spec::node) → SMT::term?
         let integer = new Types::ClassInstance(name: [:Integer], arguments: [])
         if @subtyping.subtype?(bound.type, integer)
           return SMT.number_of(bound.term)
@@ -1074,7 +1075,7 @@ module Parfe
       end
 
       # Whether the node is arithmetic, whose value is an integer
-      private pure def arithmetic?(node :: AST::Spec::Binary | AST::Spec::Unary) → bool
+      private def arithmetic?(node :: AST::Spec::Binary | AST::Spec::Unary) → bool
         case node
         when AST::Spec::Unary
           node.operator == :-
@@ -1086,7 +1087,7 @@ module Parfe
       end
 
       # The types of the values that both narrow, each of which is of one or of the other
-      private pure def either_type(left :: frozen Hash⟨frozen String, Types::ty⟩, right :: frozen Hash⟨frozen String, Types::ty⟩) → fresh Hash⟨frozen String, Types::ty⟩
+      private def either_type(left :: frozen Hash⟨frozen String, Types::ty⟩, right :: frozen Hash⟨frozen String, Types::ty⟩) → fresh Hash⟨frozen String, Types::ty⟩
         let either = new Hash⟨frozen String, Types::ty⟩()
         left.each do |name, subject|
           let other = right[name]
@@ -1327,7 +1328,7 @@ module Parfe
       end
 
       # `@x`, the instance variable of `self` in the state
-      private pure def field_value(name :: Symbol, location :: Location, scope :: SpecScope) → Bound?
+      private def field_value(name :: Symbol, location :: Location, scope :: SpecScope) → Bound?
         let receiver = scope.receiver
         let receiver_type = receiver ? receiver.type : nil
         let family = receiver_type.is_a?(Types::ClassInstance) ? instance_family(receiver_type.name, name) : nil
@@ -1452,7 +1453,7 @@ module Parfe
       end
 
       # The value that is of the class of the object, of those of the classes
-      private pure def chosen(classes :: frozen Array⟨Types::ClassInstance⟩, values :: frozen Array⟨Bound⟩, object :: SMT::term) → Bound
+      private def chosen(classes :: frozen Array⟨Types::ClassInstance⟩, values :: frozen Array⟨Bound⟩, object :: SMT::term) → Bound
         var term = values.fetch(-1).term
         var index = classes.size - 2
         while index >= 0
@@ -1510,12 +1511,12 @@ module Parfe
       # --- Blocks
       #
       # `blk(x)` in a postcondition of a method of `extern` is what the block of the call gives for `x`: the formula that
-      # the expression of the block is, with `x` for its parameter, in the state of the call. A `pure` method changes
+      # the expression of the block is, with `x` for its parameter, in the state of the call. A method without `modifies` changes
       # nothing, so the block gives it each time the method calls it with `x`. A call whose block is not such a formula
       # does not know the postcondition.
 
       # The block that the call in the formula is of, or nil
-      private pure def block_function(node :: AST::Spec::Call, scope :: SpecScope) → BlockFunction?
+      private def block_function(node :: AST::Spec::Call, scope :: SpecScope) → BlockFunction?
         let blocks = scope.blocks
         node.receiver.nil? && blocks ? blocks[node.name] : nil
       end
@@ -1586,7 +1587,7 @@ module Parfe
 
       # The names of the expression of the block, with the arguments for its parameters, or nil for a block that is not
       # read
-      private pure def block_scope(function :: BlockFunction, arguments :: view Array⟨Bound⟩) → SpecScope?
+      private def block_scope(function :: BlockFunction, arguments :: view Array⟨Bound⟩) → SpecScope?
         let names = function.parameters
         let outer = function.scope
         unless names && outer && names.size == arguments.size
@@ -1717,7 +1718,7 @@ module Parfe
       # of its state.
 
       # The type of the elements of a sequence, or nil for another type
-      pure def element_type(subject :: Types::ty) → Types::ty?
+      def element_type(subject :: Types::ty) → Types::ty?
         let found = members(subject)
         let member = found[0]
         if found.size == 1 && member.is_a?(Types::ClassInstance) && member.name == [:seq]
@@ -1726,13 +1727,13 @@ module Parfe
         nil
       end
 
-      pure def sequence_type(elements :: Types::ty) → Types::ClassInstance
+      def sequence_type(elements :: Types::ty) → Types::ClassInstance
         new Types::ClassInstance(name: [:seq], arguments: [elements])
       end
 
       # The type of `if` of terms of the types. Two sequences, sets, or maps are one of the elements of both, as
       # `if x = y then [] else [x]` is a sequence of the type of `x`, as they do not change.
-      private pure def branches_type(left :: Types::ty, right :: Types::ty) → Types::ty
+      private def branches_type(left :: Types::ty, right :: Types::ty) → Types::ty
         if left.is_a?(Types::ClassInstance) && right.is_a?(Types::ClassInstance) && left.name == right.name && COLLECTIONS.include?(left.name)
           let joined = left.arguments.each_with_index.map { |argument, index| Types.union([argument, right.arguments.fetch(index)]) }
           return new Types::ClassInstance(name: left.name, arguments: joined)
@@ -1741,7 +1742,7 @@ module Parfe
       end
 
       # The sequence of the values, in their order
-      pure def sequence_value(terms :: view Array⟨SMT::term⟩) → SMT::Apply
+      def sequence_value(terms :: view Array⟨SMT::term⟩) → SMT::Apply
         let units = terms.map { |term| SMT.apply("seq.unit", [term]) }
         let first = units[0]
         let elements =
@@ -1816,7 +1817,7 @@ module Parfe
 
       # Two sequences are equal where their sizes are equal and their elements are, at every index: of the two values
       # of each pair, where they are sequences
-      private pure def same_sequences(equalities :: view Array⟨[SMT::term, SMT::term]⟩) → fresh Array⟨SMT::term⟩
+      private def same_sequences(equalities :: view Array⟨[SMT::term, SMT::term]⟩) → fresh Array⟨SMT::term⟩
         equalities.dup.freeze.map do |left, right|
           let first = SMT.sequence_of(left)
           let second = SMT.sequence_of(right)
@@ -1885,7 +1886,7 @@ module Parfe
       # one, `h->entries`, which is of its state. Z3 reads a map as an array of the values, of nil where it has no key.
 
       # The types of the keys and of the values of a map, or nil for another type
-      pure def map_types(subject :: Types::ty) → [Types::ty, Types::ty]?
+      def map_types(subject :: Types::ty) → [Types::ty, Types::ty]?
         let found = members(subject)
         let member = found[0]
         if found.size == 1 && member.is_a?(Types::ClassInstance) && member.name == [:map]
@@ -1894,13 +1895,13 @@ module Parfe
         nil
       end
 
-      pure def map_type(keys :: Types::ty, values :: Types::ty) → Types::ClassInstance
+      def map_type(keys :: Types::ty, values :: Types::ty) → Types::ClassInstance
         new Types::ClassInstance(name: [:map], arguments: [keys, values])
       end
 
       # The map of the keys to the values, of the pairs of their terms, where a later one of a key takes the place of an
       # earlier one
-      pure def map_value(pairs :: view Array⟨[SMT::term, SMT::term]⟩) → SMT::Apply
+      def map_value(pairs :: view Array⟨[SMT::term, SMT::term]⟩) → SMT::Apply
         SMT.map(pairs.reduce(SMT.empty_map :: SMT::term) { |array, (key, item)| SMT.apply("store", [array, key, item]) })
       end
 
@@ -1927,7 +1928,7 @@ module Parfe
       end
 
       # The type without nil, which a map does not have as a value
-      private pure def non_nil(subject :: Types::ty) → Types::ty
+      private def non_nil(subject :: Types::ty) → Types::ty
         Types.union(members(subject).reject { |member| member.is_a?(Types::Nil) })
       end
 
@@ -2014,7 +2015,7 @@ module Parfe
       # a query writes for the values that it has, in `Quantifiers`.
 
       # The type of the members of a set, or nil for another type
-      pure def set_members(subject :: Types::ty) → Types::ty?
+      def set_members(subject :: Types::ty) → Types::ty?
         let found = members(subject)
         let member = found[0]
         if found.size == 1 && member.is_a?(Types::ClassInstance) && member.name == [:set]
@@ -2023,7 +2024,7 @@ module Parfe
         nil
       end
 
-      pure def set_type(elements :: Types::ty) → Types::ClassInstance
+      def set_type(elements :: Types::ty) → Types::ClassInstance
         new Types::ClassInstance(name: [:set], arguments: [elements])
       end
 
@@ -2129,24 +2130,24 @@ module Parfe
       # which is of its state.
 
       # Whether the type is of the texts
-      pure def text?(subject :: Types::ty) → bool
+      def text?(subject :: Types::ty) → bool
         let found = members(subject)
         let member = found[0]
         found.size == 1 && member.is_a?(Types::ClassInstance) && member.name == [:text]
       end
 
-      pure def text_type → Types::ClassInstance
+      def text_type → Types::ClassInstance
         new Types::ClassInstance(name: [:text], arguments: [])
       end
 
       # The text of the characters, or nil of one with a character that Z3 does not have, which has those to U+2FFFF
-      pure def text_value(characters :: view String) → SMT::Apply?
+      def text_value(characters :: view String) → SMT::Apply?
         let known = characters.valid_encoding? && characters.chars.all? { |character| character.ord <= 0x2FFFF }
         known ? SMT.text(SMT.characters(characters.dup.freeze)) : nil
       end
 
       # The digits of an integer as `to_s` writes them, with `-` before those of a negative one
-      pure def digits(integer :: SMT::term) → SMT::Apply
+      def digits(integer :: SMT::term) → SMT::Apply
         SMT.text(SMT.apply("int.text", [SMT.number_of(integer)]))
       end
 
@@ -2163,7 +2164,7 @@ module Parfe
       end
 
       # The text with the characters of the texts, in their order
-      pure def joined_text(texts :: view Array⟨SMT::term⟩) → SMT::term
+      def joined_text(texts :: view Array⟨SMT::term⟩) → SMT::term
         let first = texts[0]
         unless first
           return SMT.text(SMT.characters(""))
@@ -2442,7 +2443,7 @@ module Parfe
       # The type that a formula reads the variable of a binder as, whose values, the `kind` of its domain, are of the type
       # `given`: the type that is written, which the values are of, or theirs. What a proof knows of the values is of
       # `given`, whatever is written. A formula that is read for a call has its error where it is written.
-      private pure def binder_type(binder :: AST::Spec::Binder, given :: Types::ty, kind :: view String, scope :: SpecScope) → Types::ty
+      private def binder_type(binder :: AST::Spec::Binder, given :: Types::ty, kind :: view String, scope :: SpecScope) → Types::ty
         let written = binder.type
         unless written
           return given
@@ -2722,7 +2723,7 @@ module Parfe
       end
 
       # Whether `decreases` of a measure has as many terms as the other one
-      private pure def same_count?(clause :: AST::DecreasesNode?, other :: AST::DecreasesNode) → bool
+      private def same_count?(clause :: AST::DecreasesNode?, other :: AST::DecreasesNode) → bool
         clause ? clause.terms.size == other.terms.size : false
       end
 
@@ -2880,7 +2881,7 @@ module Parfe
 
       # That the terms of `decreases` of a call are smaller than those where it is made: one of them is smaller, after
       # those that are the same. It is nil where two of them are of different kinds.
-      pure def decreasing(called :: view Array⟨Ordered⟩, caller :: view Array⟨Ordered⟩) → SMT::term?
+      def decreasing(called :: view Array⟨Ordered⟩, caller :: view Array⟨Ordered⟩) → SMT::term?
         unless called.size == caller.size && called.each_with_index.all? { |ordered, index| ordered.kind == caller.fetch(index).kind }
           return nil
         end
@@ -2891,7 +2892,7 @@ module Parfe
         SMT.disjunction(alternatives)
       end
 
-      private pure def smaller_term(called :: Ordered, caller :: Ordered) → SMT::term
+      private def smaller_term(called :: Ordered, caller :: Ordered) → SMT::term
         case caller.kind
         when :integer
           SMT.conjunction([SMT.apply("<=", [SMT.number(0), caller.term]), SMT.apply("<", [called.term, caller.term])])
@@ -2903,12 +2904,12 @@ module Parfe
       end
 
       # Whether the values of the type are values of `data`, or nil
-      private pure def data_values?(subject :: Types::ty) → bool
+      private def data_values?(subject :: Types::ty) → bool
         let found = members(subject).reject { |member| member.is_a?(Types::Nil) }
         !found.empty? && found.all? { |member| member.is_a?(Types::ClassInstance) && data_path?(member.name) }
       end
 
-      private pure def data_path?(path :: view Array⟨Symbol⟩) → bool
+      private def data_path?(path :: view Array⟨Symbol⟩) → bool
         let definition = @definitions.class_definition(path)
         definition ? definition.kind == :data : false
       end
@@ -2967,7 +2968,7 @@ module Parfe
 
       # Whether the value, where it is an array, is a frozen array of values of `data`, by the type of its name or of its
       # field
-      private pure def ranked_array?(value :: SMT::term) → bool
+      private def ranked_array?(value :: SMT::term) → bool
         let subject =
           case value
           when SMT::Name
@@ -2982,7 +2983,7 @@ module Parfe
 
       # The path of the `data` whose field the application reads, where the field does not change and its values are
       # values of `data`, frozen arrays of them, or nil, or nil
-      private pure def data_field(application :: SMT::Apply) → fresh Array⟨Symbol⟩ | nil
+      private def data_field(application :: SMT::Apply) → fresh Array⟨Symbol⟩ | nil
         let family = @values.family(application.function)
         let path, _, _field = application.function.rpartition(".")
         let owner = path.split("::").map { |part| part.to_sym }
@@ -2994,7 +2995,7 @@ module Parfe
 
       # The array that the elements of a sequence are of, where they are those of a frozen `Array` in it, as the field
       # `(Node.children t)` of `(seq.of (|Array#elements| (|Array#frozen| (Node.children t))))`, or nil
-      private pure def frozen_elements(sequence :: SMT::term) → SMT::term?
+      private def frozen_elements(sequence :: SMT::term) → SMT::term?
         unless sequence.is_a?(SMT::Apply) && sequence.function == "seq.of"
           return nil
         end
@@ -3010,7 +3011,7 @@ module Parfe
       end
 
       # Whether the values of the type are values of `data`, frozen arrays of values of `data` or nil, or nil
-      private pure def ranked_values?(subject :: Types::ty) → bool
+      private def ranked_values?(subject :: Types::ty) → bool
         let found = members(subject).reject { |member| member.is_a?(Types::Nil) }
         !found.empty? && found.all? do |member|
           member.is_a?(Types::ClassInstance) &&
@@ -3126,7 +3127,7 @@ module Parfe
         group.select { |member| least_function?(member) }.map { |member| names.fetch(member.name) }
       end
 
-      private pure def least_function?(definition :: MeasureDefinition) → bool
+      private def least_function?(definition :: MeasureDefinition) → bool
         let rules = definition.node.rules
         let first = rules ? rules.first : nil
         first ? !first.value.nil? : false
@@ -3277,7 +3278,7 @@ module Parfe
 
       # The first name of the node that is not a variable of the rule, `variables`, of a quantifier or `let` in it, or a
       # measure, or nil
-      private pure def rule_free(node :: AST::Spec::node, variables :: view Hash⟨Symbol, Bound⟩, bound :: view Hash⟨Symbol, bool⟩, scopes :: frozen Array⟨Environment::Scope⟩) → AST::Spec::Variable?
+      private def rule_free(node :: AST::Spec::node, variables :: view Hash⟨Symbol, Bound⟩, bound :: view Hash⟨Symbol, bool⟩, scopes :: frozen Array⟨Environment::Scope⟩) → AST::Spec::Variable?
         decreases node
         case node
         when AST::Spec::Variable
@@ -3388,7 +3389,7 @@ module Parfe
         names.keys.all? { |name| variables.key?(name) }
       end
 
-      private pure def rule_call(receiver :: AST::Spec::node, name :: Symbol, arguments :: frozen Array⟨AST::Spec::node⟩, location :: Location) → AST::Spec::Call
+      private def rule_call(receiver :: AST::Spec::node, name :: Symbol, arguments :: frozen Array⟨AST::Spec::node⟩, location :: Location) → AST::Spec::Call
         new AST::Spec::Call(receiver: receiver, name: name, name_location: location, arguments: arguments, location: location)
       end
 
@@ -3468,7 +3469,7 @@ module Parfe
       # Reports a call of a least predicate of the group, `names`, where it does not hold only: under `¬`, on the left
       # of `⇒`, in `⇔`, in a condition of `if`, and in a term. `place` is `:positive`, `:negative`, or `:term`, which
       # says where the node is.
-      private pure def check_polarity(node :: AST::Spec::node?, definition :: MeasureDefinition, names :: view Hash⟨frozen Array⟨Symbol⟩, bool⟩, bound :: view Hash⟨Symbol, bool⟩, place :: polarity) → void
+      private def check_polarity(node :: AST::Spec::node?, definition :: MeasureDefinition, names :: view Hash⟨frozen Array⟨Symbol⟩, bool⟩, bound :: view Hash⟨Symbol, bool⟩, place :: polarity) → void
         decreases node
         case node
         when AST::Spec::Unary
@@ -3558,7 +3559,7 @@ module Parfe
         end
       end
 
-      private pure def flip(place :: polarity) → polarity
+      private def flip(place :: polarity) → polarity
         case place
         when :positive then :negative
         when :negative then :positive
@@ -3616,11 +3617,11 @@ module Parfe
 
       # The preconditions of a lemma, the formulas that `∧` joins on the left of the `⇒` of its statement, and its
       # postconditions, those on the right, or of the statement without `⇒`
-      private pure def preconditions(statement :: AST::Spec::node) → frozen Array⟨AST::Spec::node⟩
+      private def preconditions(statement :: AST::Spec::node) → frozen Array⟨AST::Spec::node⟩
         MeasureCalls.conjuncts(statement.is_a?(AST::Spec::Binary) && statement.operator == :"⇒" ? statement.left : nil)
       end
 
-      private pure def postconditions(statement :: AST::Spec::node) → frozen Array⟨AST::Spec::node⟩
+      private def postconditions(statement :: AST::Spec::node) → frozen Array⟨AST::Spec::node⟩
         MeasureCalls.conjuncts(statement.is_a?(AST::Spec::Binary) && statement.operator == :"⇒" ? statement.right : statement)
       end
 
@@ -3749,7 +3750,7 @@ module Parfe
 
       # The least predicate of `decreases means(n, t)` of a lemma, whose derivations the lemma is proved by induction
       # on, or nil of the integers of `decreases`
-      private pure def derivation_predicate(decreasing :: AST::DecreasesNode, definition :: LemmaDefinition) → MeasureDefinition?
+      private def derivation_predicate(decreasing :: AST::DecreasesNode, definition :: LemmaDefinition) → MeasureDefinition?
         let terms = decreasing.terms
         let call = terms[0]
         unless terms.size == 1 && call.is_a?(AST::Spec::Call) && call.receiver.nil?
@@ -3812,18 +3813,18 @@ module Parfe
 
       # That the least predicate has a derivation of the height of the arguments, or that the least function has a value
       # of one
-      private pure def derivation_fact(functions :: view Hash⟨frozen Array⟨Symbol⟩, frozen String⟩, least_predicate :: MeasureDefinition, height :: SMT::term, arguments :: view Array⟨SMT::term⟩) → SMT::term
+      private def derivation_fact(functions :: view Hash⟨frozen Array⟨Symbol⟩, frozen String⟩, least_predicate :: MeasureDefinition, height :: SMT::term, arguments :: view Array⟨SMT::term⟩) → SMT::term
         let call = SMT.apply(functions.fetch(least_predicate.name), [height] + arguments)
         least_function?(least_predicate) ? SMT.negation(SMT.equality(call, nil_value)) : call
       end
 
-      private pure def prefix_name(path :: view Array⟨Symbol⟩) → fresh Array⟨Symbol⟩
+      private def prefix_name(path :: view Array⟨Symbol⟩) → fresh Array⟨Symbol⟩
         path.take(path.size > 0 ? path.size - 1 : 0) + [:"#{path.last}#"]
       end
 
       # The term with the calls of the predicates of the group, which are their placeholders, made calls of their
       # derivations of the height
-      private pure def prefix_calls(subject :: SMT::term, group :: frozen Array⟨MeasureDefinition⟩, height :: SMT::term) → SMT::term
+      private def prefix_calls(subject :: SMT::term, group :: frozen Array⟨MeasureDefinition⟩, height :: SMT::term) → SMT::term
         decreases subject
         case subject
         when SMT::Apply
@@ -3964,12 +3965,12 @@ module Parfe
 
       # The conclusion of a case at `location`, whose conditions say more of the types of the values: of which class one
       # is, and that one is not nil
-      private pure def in_case(conclusion :: Conclusion, conditions :: view Array⟨SMT::term⟩, location :: Location) → Conclusion
+      private def in_case(conclusion :: Conclusion, conditions :: view Array⟨SMT::term⟩, location :: Location) → Conclusion
         let types = conditions.flat_map { |condition| SMT.conjuncts(condition) }.select { |condition| condition_of_type?(condition) }
         conclusion.with(types: conclusion.types + types, location: location)
       end
 
-      private pure def condition_of_type?(condition :: SMT::term) → bool
+      private def condition_of_type?(condition :: SMT::term) → bool
         unless condition.is_a?(SMT::Apply)
           return false
         end
@@ -4050,7 +4051,7 @@ module Parfe
       end
 
       # `sequence + [element]`, or `[element] + sequence`, of the patterns, or nil where one of them has an error
-      private pure def pattern_sum(sequence :: AST::Spec::node?, element :: AST::Spec::node?, before :: bool, location :: Location) → AST::Spec::node?
+      private def pattern_sum(sequence :: AST::Spec::node?, element :: AST::Spec::node?, before :: bool, location :: Location) → AST::Spec::node?
         unless sequence && element
           return nil
         end
@@ -4137,7 +4138,7 @@ module Parfe
       end
 
       # The terms of `decreases` of the lemma, as they are written
-      private pure def decreases_text(definition :: LemmaDefinition) → fresh String
+      private def decreases_text(definition :: LemmaDefinition) → fresh String
         let decreasing = definition.node.decreases
         decreasing ? decreasing.terms.map { |term| term.location.text }.join(", ") : "".dup
       end
@@ -4223,12 +4224,12 @@ module Parfe
 
       # --- Methods with formulas
       #
-      # `pure def balance → Integer ≜ signed_sum(entries)` returns what its formula is, and a call of it in a formula,
+      # `def balance → Integer ≜ signed_sum(entries)` returns what its formula is, and a call of it in a formula,
       # `account.balance`, is the formula with the object for `self` and the arguments for the parameters, in the
       # state of the call. Such a method is not overridden, and does not call itself.
 
       # The method of the objects of the type that has a formula, with the class that declares it as the type has it
-      pure def defined_method(subject :: Types::ty, name :: Symbol, depth = DEPTH :: Integer) → Defined?
+      def defined_method(subject :: Types::ty, name :: Symbol, depth = DEPTH :: Integer) → Defined?
         decreases depth
         if depth <= 0
           return nil
@@ -4258,7 +4259,7 @@ module Parfe
 
       # `result = t` of a method whose formula is `t`, and `result ⇔ φ` of one of `bool`: what its contract says of
       # its result. It is nil for a method without a formula.
-      pure def result_formula(node :: AST::DefNode, return_type :: Types::ty) → AST::Spec::Binary | AST::Spec::Comparison | nil
+      def result_formula(node :: AST::DefNode, return_type :: Types::ty) → AST::Spec::Binary | AST::Spec::Comparison | nil
         let term = node.formula
         unless term && !return_type.is_a?(Types::Void)
           return nil
@@ -4276,7 +4277,7 @@ module Parfe
       end
 
       # The type of the elements of an `Array`, whose method with a formula says the sequence of them, or nil
-      private pure def array_elements(subject :: Types::ty) → Types::ty?
+      private def array_elements(subject :: Types::ty) → Types::ty?
         let found = members(subject)
         let member = found[0]
         if found.size == 1 && member.is_a?(Types::ClassInstance) && member.name == [:Array]
@@ -4287,7 +4288,7 @@ module Parfe
 
       # The type that the formula of a method is of: the type that the method returns, and for an `Array` the sequence of
       # its elements
-      private pure def formula_type(return_type :: Types::ty) → Types::ty
+      private def formula_type(return_type :: Types::ty) → Types::ty
         let elements = array_elements(return_type)
         elements ? sequence_type(elements) : return_type
       end
@@ -4407,7 +4408,7 @@ module Parfe
       end
 
       # What the formula of a method that returns an `Array` is, for the error of one that is not
-      private pure def sequence_hint(return_type :: Types::ty) → view String
+      private def sequence_hint(return_type :: Types::ty) → view String
         let elements = array_elements(return_type)
         elements ? ": the formula of a method that returns an `Array` is the sequence of its elements, `#{sequence_type(elements)}`" : ""
       end
@@ -4419,7 +4420,7 @@ module Parfe
       # and that each value of `Entry` in it is the function of its fields: two values with the same fields are equal.
 
       # The fields of the `data`, in the order of its declaration
-      private pure def data_fields(path :: view Array⟨Symbol⟩) → frozen Array⟨DataField⟩
+      private def data_fields(path :: view Array⟨Symbol⟩) → frozen Array⟨DataField⟩
         let definition = @definitions.class_definition(path)
         unless definition
           return [] :: frozen Array⟨DataField⟩
@@ -4495,7 +4496,7 @@ module Parfe
       end
 
       # The class or the module of `is C`
-      private pure def class_path(node :: AST::Types::Name, scope :: SpecScope) → fresh Array⟨Symbol⟩?
+      private def class_path(node :: AST::Types::Name, scope :: SpecScope) → fresh Array⟨Symbol⟩?
         unless node.arguments.empty?
           error("`is` takes a class without type arguments", node.location)
           return nil
@@ -4509,12 +4510,12 @@ module Parfe
         path
       end
 
-      private pure def unsupported(node :: AST::Spec::node) → nil
+      private def unsupported(node :: AST::Spec::node) → nil
         error("`#{node.location.text}` is not supported in contracts yet", node.location)
         nil
       end
 
-      private pure def unsupported_value(node :: AST::Spec::node) → nil
+      private def unsupported_value(node :: AST::Spec::node) → nil
         error("`#{node.location.text}` is not supported in contracts yet", node.location)
         nil
       end
@@ -4536,7 +4537,7 @@ module Parfe
 
       # What a formula reads where a method began of an object that is not known to have been there then, or to be
       # created by the method: the texts of `labels` with the terms of the fields that they read so, the shortest first
-      pure def unknown_reads(labels :: Shared::Table⟨frozen String, SMT::term⟩) → fresh Array⟨[frozen String, SMT::Apply]⟩
+      def unknown_reads(labels :: Shared::Table⟨frozen String, SMT::term⟩) → fresh Array⟨[frozen String, SMT::Apply]⟩
         let found = new Array⟨[frozen String, SMT::Apply]⟩()
         labels.to_h.each do |label, term|
           let read = unknown_read(term)
@@ -4547,7 +4548,7 @@ module Parfe
         found.sort_by { |label, _| label.size }
       end
 
-      private pure def unknown_read(term :: SMT::term) → SMT::Apply?
+      private def unknown_read(term :: SMT::term) → SMT::Apply?
         decreases term
         unless term.is_a?(SMT::Apply)
           return nil
@@ -4585,7 +4586,7 @@ module Parfe
       end
 
       # `@x = nil, y = :paid, n = -1, memo.text = "rent"`: the values that are constants, integers, or texts
-      private pure def counterexample(answer :: SMT::Answer, labels :: Shared::Table⟨frozen String, SMT::term⟩) → fresh String
+      private def counterexample(answer :: SMT::Answer, labels :: Shared::Table⟨frozen String, SMT::term⟩) → fresh String
         # The values of the constants are by their names
         let constants = answer.values.keys.select { |name| constant?(name) }
         let shown = new Array⟨String⟩()
@@ -4607,7 +4608,7 @@ module Parfe
       end
 
       # The characters that Z3 writes as `"a""b\u{e9}"`, as Ruby writes them, or nil of what is not written so
-      private pure def written_text(characters :: view String) → fresh String?
+      private def written_text(characters :: view String) → fresh String?
         unless characters.size >= 2 && characters.start_with?("\"") && characters.end_with?("\"")
           return nil
         end
@@ -4618,16 +4619,16 @@ module Parfe
         read.inspect
       end
 
-      private pure def constant?(name :: view String) → bool
+      private def constant?(name :: view String) → bool
         name == "v.nil" || name == "v.true" || name == "v.false" || name.start_with?("v.:")
       end
 
       # `nil`, `true`, `false`, or the symbol as Ruby writes it
-      private pure def constant_text(constant :: view String) → view String
+      private def constant_text(constant :: view String) → view String
         constant.start_with?("v.:") ? constant.delete_prefix("v.:").to_sym.inspect : constant.delete_prefix("v.")
       end
 
-      private pure def constant_type(constant :: view String) → Types::ty
+      private def constant_type(constant :: view String) → Types::ty
         case constant
         when "v.nil" then new Types::Nil()
         when "v.true" then new Types::Literal(value: true)
@@ -4876,7 +4877,7 @@ module Parfe
         facts
       end
 
-      private pure def invariant_data?(member :: Types::ty) → bool
+      private def invariant_data?(member :: Types::ty) → bool
         unless member.is_a?(Types::ClassInstance)
           return false
         end
@@ -4885,13 +4886,13 @@ module Parfe
       end
 
       # The field is of a value of a `data` that a formula writes with its fields, as `Box(x).value`
-      private pure def written_field?(application :: SMT::term) → bool
+      private def written_field?(application :: SMT::term) → bool
         let object = application.is_a?(SMT::Apply) ? application.arguments[0] : nil
         object.is_a?(SMT::Apply) && object.function.start_with?("data.")
       end
 
       # What the value of such a field is written with, as `x` of `Box(x).value`
-      private pure def written_with(application :: SMT::term, family :: view String) → SMT::term?
+      private def written_with(application :: SMT::term, family :: view String) → SMT::term?
         let object = application.is_a?(SMT::Apply) ? application.arguments[0] : nil
         unless object.is_a?(SMT::Apply) && object.function.start_with?("data.")
           return nil
@@ -5125,7 +5126,7 @@ module Parfe
       end
 
       # The answer with the values of the terms as the query asks them
-      private pure def with_values(answer :: SMT::Answer, prepared :: Prepared, queried :: frozen Array⟨SMT::term⟩, asked_texts :: view Array⟨frozen String⟩, constants :: view Array⟨frozen String⟩) → SMT::Answer
+      private def with_values(answer :: SMT::Answer, prepared :: Prepared, queried :: frozen Array⟨SMT::term⟩, asked_texts :: view Array⟨frozen String⟩, constants :: view Array⟨frozen String⟩) → SMT::Answer
         let wanted = prepared.wanted
         let shown = prepared.shown
         # The values are of the terms as they are written here, with the predicates of the classes, and of the
@@ -5238,7 +5239,7 @@ module Parfe
 
       # `(= s t)` of `(= (v.seq s) (v.seq t))`, and of the other values that have one content, or nil. The two say the
       # same, as `(seq.of (v.seq s))` is `s`, but Z3 compares the sequences of the first soon, and not those of the second.
-      private pure def contents_equality(sides :: view Array⟨SMT::term⟩) → SMT::term?
+      private def contents_equality(sides :: view Array⟨SMT::term⟩) → SMT::term?
         let left = sides[0]
         let right = sides[1]
         unless left.is_a?(SMT::Apply) && right.is_a?(SMT::Apply) && left.function == right.function && CONTENTS.include?(left.function)
@@ -5247,13 +5248,13 @@ module Parfe
         SMT.equality(left.arguments.fetch(0), right.arguments.fetch(0))
       end
 
-      private pure def within(number :: SMT::term, first :: Integer, last :: Integer) → SMT::term
+      private def within(number :: SMT::term, first :: Integer, last :: Integer) → SMT::term
         SMT.apply("and", [SMT.apply("<=", [SMT.number(first), number]), SMT.apply("<=", [number, SMT.number(last)])])
       end
 
       # The alternatives `terms`, which are written as `numbered`, with the classes of a value whose intervals follow one
       # another in one interval, as those of a union of the classes of a module, or nil where no two of them do
-      private pure def joined_classes(terms :: frozen Array⟨SMT::term⟩, numbered :: view Array⟨SMT::term⟩, intervals :: view Hash⟨frozen String, [Integer, Integer]⟩) → SMT::term?
+      private def joined_classes(terms :: frozen Array⟨SMT::term⟩, numbered :: view Array⟨SMT::term⟩, intervals :: view Hash⟨frozen String, [Integer, Integer]⟩) → SMT::term?
         let ranges = new Hash⟨SMT::term, frozen Array⟨[Integer, Integer]⟩⟩()
         let alternatives = new Array⟨SMT::term⟩()
         terms.each_with_index do |term, index|
@@ -5292,7 +5293,7 @@ module Parfe
       end
 
       # Whether the terms are the objects of the others
-      private pure def same_terms?(terms :: view Array⟨SMT::term⟩, others :: view Array⟨SMT::term⟩) → bool
+      private def same_terms?(terms :: view Array⟨SMT::term⟩, others :: view Array⟨SMT::term⟩) → bool
         terms.size == others.size && terms.each_with_index.all? { |term, index| term.equal?(others.fetch(index)) }
       end
 
@@ -5377,7 +5378,7 @@ module Parfe
       # A new object is not any value that was there before it: the value of a name made before the name of the object,
       # and what a field had for such a value before it. The names and the versions are numbered in the order the code
       # is checked, which is the order it runs in.
-      private pure def created_facts(variables :: view Array⟨frozen String⟩, applications :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+      private def created_facts(variables :: view Array⟨frozen String⟩, applications :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         let created = variables.select { |name| @values.created?(name) }
         if created.empty?
           return new Array⟨SMT::term⟩()
@@ -5449,7 +5450,7 @@ module Parfe
 
       # Whether a value of the type can be an object that the code creates. The others, `nil`, `true`, `false`, the
       # symbols, and the numbers, are known from the objects by their classes.
-      private pure def allocated?(subject :: Types::ty?) → bool
+      private def allocated?(subject :: Types::ty?) → bool
         if subject.nil?
           return true
         end
@@ -5470,7 +5471,7 @@ module Parfe
       # The number of the name or of the version that the value of the term is of, or of its object when it is larger:
       # the value was there before the names and the versions with larger numbers. It is nil when it is not known.
       # `making` is whether the facts are of `initialize`, which has the name of its `self`.
-      private pure def age(term :: SMT::term, making :: bool) → Integer?
+      private def age(term :: SMT::term, making :: bool) → Integer?
         decreases term
         case term
         when SMT::Name
@@ -5606,7 +5607,7 @@ module Parfe
       end
 
       # The path of the `data` of the function `data.Ledger::Entry`
-      private pure def data_path(function :: view String) → fresh Array⟨Symbol⟩
+      private def data_path(function :: view String) → fresh Array⟨Symbol⟩
         function.delete_prefix("data.").split("::").map { |part| part.to_sym }
       end
 
@@ -5680,7 +5681,7 @@ module Parfe
       end
 
       # The value of the type is the value of its `data` with its fields, when it is of one of `fields`, by their paths
-      private pure def whole_facts(term :: SMT::term, declared :: Types::ty, condition :: SMT::term?, fields :: view Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨DataField⟩⟩, state :: Locals) → fresh Array⟨SMT::term⟩
+      private def whole_facts(term :: SMT::term, declared :: Types::ty, condition :: SMT::term?, fields :: view Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨DataField⟩⟩, state :: Locals) → fresh Array⟨SMT::term⟩
         let all = members(declared)
         all.filter_map do |member|
           var base = member
@@ -5719,7 +5720,7 @@ module Parfe
 
       # The elements of a sequence are the elements it is of, and a value of `seq` is the sequence of its elements, so
       # that two sequences with the same elements are the same value
-      private pure def sequence_facts(sequences :: view Array⟨SMT::Apply⟩, variables :: view Array⟨frozen String⟩, applications :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+      private def sequence_facts(sequences :: view Array⟨SMT::Apply⟩, variables :: view Array⟨frozen String⟩, applications :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         let facts = new Array⟨SMT::term⟩()
         sequences.each do |sequence|
           let elements = sequence.arguments[0]
@@ -5737,7 +5738,7 @@ module Parfe
 
       # The values of a map are the array it is of, and a value of `Map` is the map of its values, so that two maps with
       # the same keys and values are the same value
-      private pure def map_facts(maps :: view Array⟨SMT::Apply⟩, variables :: view Array⟨frozen String⟩, applications :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+      private def map_facts(maps :: view Array⟨SMT::Apply⟩, variables :: view Array⟨frozen String⟩, applications :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         let facts = new Array⟨SMT::term⟩()
         maps.each do |map|
           let array = map.arguments[0]
@@ -5755,7 +5756,7 @@ module Parfe
 
       # The members of a set are the array it is of, and a value of `set` is the set of its members, so that two sets
       # with the same members are the same value
-      private pure def set_facts(sets :: view Array⟨SMT::Apply⟩, variables :: view Array⟨frozen String⟩, applications :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+      private def set_facts(sets :: view Array⟨SMT::Apply⟩, variables :: view Array⟨frozen String⟩, applications :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         let facts = new Array⟨SMT::term⟩()
         sets.each do |set|
           let array = set.arguments[0]
@@ -5775,7 +5776,7 @@ module Parfe
       # that two texts with the same characters are the same value. Z3 does not find that of two texts whose characters
       # it computes, as the digits of an integer that another fact gives: it is said of each two of the texts that are
       # written, the first `COMPARED_TEXTS` of them, which Z3 then decides by their characters.
-      private pure def text_facts(texts :: view Array⟨SMT::Apply⟩, variables :: view Array⟨frozen String⟩, applications :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+      private def text_facts(texts :: view Array⟨SMT::Apply⟩, variables :: view Array⟨frozen String⟩, applications :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         let facts = new Array⟨SMT::term⟩()
         texts.each do |text|
           let characters = text.arguments[0]
@@ -5799,7 +5800,7 @@ module Parfe
       end
 
       # The number of an integer is the number it is of, and a value of `Integer` is the integer of its number
-      private pure def integer_facts(integers :: view Array⟨SMT::Apply⟩, variables :: view Array⟨frozen String⟩, applications :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+      private def integer_facts(integers :: view Array⟨SMT::Apply⟩, variables :: view Array⟨frozen String⟩, applications :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         let facts = new Array⟨SMT::term⟩()
         integers.each do |integer|
           let number = integer.is_a?(SMT::Apply) ? integer.arguments[0] : nil
@@ -5843,7 +5844,7 @@ module Parfe
       end
 
       # Whether the assertion is `=old` of a version that nothing reads
-      private pure def unread?(assertion :: SMT::term, applied :: view Hash⟨frozen String, bool⟩) → bool
+      private def unread?(assertion :: SMT::term, applied :: view Hash⟨frozen String, bool⟩) → bool
         let first = assertion.is_a?(SMT::Apply) && assertion.function == "=old" ? assertion.arguments[0] : nil
         first.is_a?(SMT::Name) && !applied.key?(first.name)
       end
@@ -5901,7 +5902,7 @@ module Parfe
       end
 
       # The objects whose fields of the version are read in the query, as they are where it is expanded
-      private pure def applied_objects(objects :: view Hash⟨frozen String, Array⟨SMT::term⟩⟩, version_name :: view String) → frozen Array⟨SMT::term⟩
+      private def applied_objects(objects :: view Hash⟨frozen String, Array⟨SMT::term⟩⟩, version_name :: view String) → frozen Array⟨SMT::term⟩
         let version = @values.version(version_name)
         let found = version ? objects[version.family] : nil
         found ? found.dup.freeze : ([] :: frozen Array⟨SMT::term⟩)
@@ -5959,7 +5960,7 @@ module Parfe
 
       # Whether the object is the string of a literal that is written after the object that changes was there: the
       # string of a literal is a new one, or one that does not change, so it is not that object
-      private pure def written_after?(object :: SMT::term, changed :: SMT::term, making :: bool) → bool
+      private def written_after?(object :: SMT::term, changed :: SMT::term, making :: bool) → bool
         unless object.is_a?(SMT::Name) && @values.literal?(object.name)
           return false
         end
@@ -6222,7 +6223,7 @@ module Parfe
       end
 
       # Whether the value of the term was there before the version of the number was made
-      private pure def older?(term :: SMT::term, time :: Integer?, making :: bool) → bool
+      private def older?(term :: SMT::term, time :: Integer?, making :: bool) → bool
         let known = age(term, making)
         !time.nil? && !known.nil? && known < time
       end
@@ -6313,7 +6314,7 @@ module Parfe
         names
       end
 
-      private pure def class?(path :: view Array⟨Symbol⟩) → bool
+      private def class?(path :: view Array⟨Symbol⟩) → bool
         let definition = @definitions.class_definition(path)
         definition ? definition.kind == :class || definition.kind == :data : false
       end

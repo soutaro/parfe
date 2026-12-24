@@ -36,7 +36,7 @@ module RBS
       # What a name that is not a declared absolute one means: a class or a module through the aliases, and an interface
       # or a type alias in the module that its namespace means, or where it is found. The names that it looks up have
       # the name itself where it is absolute, which the callers look up before.
-      private pure def resolve0(type_name :: TypeName, context :: Context?) → Resolution
+      private def resolve0(type_name :: TypeName, context :: Context?) → Resolution
         requires ¬(type_name.absolute ∧ type_name ∈ declared)
         ensures  result.type_name = means(declared, aliases, type_name, context)
         ensures  means_within(declared, aliases, result.names->elements′, type_name, context, ∅)
@@ -85,7 +85,7 @@ module RBS
       # The module that the name means, through the aliases that are not visited: the namespace first, and the name in
       # the module that it means, or the first word of the name, in the context. An alias leads to what its old name
       # means in its context. The names that it looks up are added to `names`.
-      private pure def resolve_namespace0(
+      private def resolve_namespace0(
         type_name :: TypeName,
         context :: Context?,
         visited :: Set⟨TypeName⟩,
@@ -206,7 +206,7 @@ module RBS
 
       # What the old name of the alias means in the context of the alias, or nil where the alias is visited, which is a
       # cycle
-      private pure def normalize_namespace(
+      private def normalize_namespace(
         type_name :: TypeName,
         rhs :: TypeName,
         context :: Context?,
@@ -236,7 +236,7 @@ module RBS
 
       # The first module of the context, from the innermost, that declares the name of an interface or a type alias, or
       # the root. RBS looks up the modules of the context too, which it expects to be declared.
-      private pure def resolve_type_name(
+      private def resolve_type_name(
         name :: Symbol,
         kind :: name_kind,
         context :: Context?,
@@ -271,7 +271,7 @@ module RBS
       end
 
       # The first module of the context, from the innermost, that has the name or an alias of it, or the root
-      private pure def resolve_head_namespace(
+      private def resolve_head_namespace(
         head :: Symbol,
         kind :: name_kind,
         context :: Context?,

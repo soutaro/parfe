@@ -17,7 +17,7 @@ module Parfe
 
       # A symbol, of any name: `quote` writes it as a symbol of SMT-LIB
       data Name(name :: frozen String)
-        override pure def to_s → fresh String
+        override def to_s → fresh String
           SMT.text_of_term(self)
         end
       end
@@ -29,23 +29,23 @@ module Parfe
       data Apply(digest :: Integer, function :: frozen String, arguments :: frozen Array⟨term⟩)
         private new
 
-        pure def self.of(function :: frozen String, arguments :: frozen Array⟨term⟩) → Apply
+        def self.of(function :: frozen String, arguments :: frozen Array⟨term⟩) → Apply
           let digest = [function.hash, arguments.map { |argument| argument.hash }.hash].hash
           new Apply(digest: digest, function: function, arguments: arguments)
         end
 
-        override pure def hash → Integer
+        override def hash → Integer
           digest
         end
 
-        override pure def to_s → fresh String
+        override def to_s → fresh String
           SMT.text_of_term(self)
         end
       end
 
       # A number of the sort `Int`
       data Number(value :: Integer)
-        override pure def to_s → fresh String
+        override def to_s → fresh String
           SMT.text_of_term(self)
         end
       end
@@ -54,7 +54,7 @@ module Parfe
       # characters that are not printable ones of ASCII as `\u{…}` with their numbers, so that the literal is on one
       # line, of ASCII, and Z3 reads no escape that the text does not have
       data Characters(value :: frozen String)
-        override pure def to_s → fresh String
+        override def to_s → fresh String
           SMT.text_of_term(self)
         end
       end
@@ -73,7 +73,7 @@ module Parfe
         set = nil :: term?
       )
 
-        override pure def to_s → fresh String
+        override def to_s → fresh String
           SMT.text_of_term(self)
         end
       end
@@ -82,14 +82,14 @@ module Parfe
       # added up, which is of the sort `Int`. `variable` is the `Name` of the element in `body`, which is of the sort
       # `Value`. A query is written without it, with a function of the sequences for `body`, so Z3 does not read it.
       data Sum(variable :: Name, sequence :: term, body :: term)
-        override pure def to_s → fresh String
+        override def to_s → fresh String
           SMT.text_of_term(self)
         end
       end
 
       # The text of the term in SMT-LIB: the text of an application has the texts of its arguments. A quantifier and a
       # sum are written as `to_s` shows them, which a query does not have.
-      pure def self.text_of_term(subject :: term) → fresh String
+      def self.text_of_term(subject :: term) → fresh String
         decreases subject
         case subject
         when Name
@@ -143,7 +143,7 @@ module Parfe
       # The characters as a literal of SMT-LIB: `"` is written twice, and `\` and the characters that are not printable
       # ones of ASCII as `\u{…}` with their numbers, so that the literal is on one line, of ASCII, and Z3 reads no
       # escape that the text does not have
-      pure def self.characters_text(value :: view String) → fresh String
+      def self.characters_text(value :: view String) → fresh String
         let text = "\"".dup
         value.each_char do |character|
           let number = character.ord
@@ -229,14 +229,14 @@ module Parfe
 
       # The symbol of SMT-LIB of the name, which is in `| |` when it is not a simple symbol. Different names are
       # different symbols, and a symbol is on one line, as the answers of Z3 are read by the line.
-      pure def self.quote(name :: view String) → view String
+      def self.quote(name :: view String) → view String
         let escaped = escape(name)
         escaped.match?(/\A[A-Za-z~!@$%^&*_+=<>.?\/-][A-Za-z0-9~!@$%^&*_+=<>.?\/-]*\z/) ? escaped : "|#{escaped}|"
       end
 
       # The name with `%` and two hexadecimal digits for each byte that a symbol in `| |` cannot have: `|`, `\`, and
       # what is not a printable character of ASCII, as a line break. `%` is written so too, to tell it from them.
-      pure def self.escape(name :: view String) → view String
+      def self.escape(name :: view String) → view String
         if name.match?(/\A[ -$&-\[\]-{}~]*\z/)
           return name
         end
@@ -248,25 +248,25 @@ module Parfe
       end
 
       # `name` of a module is its name, which `named` does not take the place of
-      pure def self.named(name :: frozen String) → Name
+      def self.named(name :: frozen String) → Name
         new Name(name: name)
       end
 
-      pure def self.apply(function :: frozen String, arguments :: frozen Array⟨term⟩) → Apply
+      def self.apply(function :: frozen String, arguments :: frozen Array⟨term⟩) → Apply
         Apply.of(function, arguments)
       end
 
-      pure def self.number(value :: Integer) → Number
+      def self.number(value :: Integer) → Number
         new Number(value: value)
       end
 
       # The `Value` of the number
-      pure def self.integer(number :: term) → Apply
+      def self.integer(number :: term) → Apply
         apply("v.int", [number])
       end
 
       # The number of the `Value`, which is an integer
-      pure def self.number_of(value :: term) → term
+      def self.number_of(value :: term) → term
         if value.is_a?(Apply) && value.function == "v.int"
           return value.arguments.fetch(0)
         end
@@ -274,12 +274,12 @@ module Parfe
       end
 
       # The `Value` of the sequence, which is of the sort `(Seq Value)`
-      pure def self.sequence(elements :: term) → Apply
+      def self.sequence(elements :: term) → Apply
         apply("v.seq", [elements])
       end
 
       # The sequence of the `Value`, which is a sequence
-      pure def self.sequence_of(value :: term) → term
+      def self.sequence_of(value :: term) → term
         if value.is_a?(Apply) && value.function == "v.seq"
           return value.arguments.fetch(0)
         end
@@ -287,17 +287,17 @@ module Parfe
       end
 
       # The characters of a text that is written
-      pure def self.characters(value :: frozen String) → Characters
+      def self.characters(value :: frozen String) → Characters
         new Characters(value: value)
       end
 
       # The `Value` of the text, whose characters are of the sort `String`
-      pure def self.text(characters :: term) → Apply
+      def self.text(characters :: term) → Apply
         apply("v.text", [characters])
       end
 
       # The characters of the `Value`, which is a text
-      pure def self.text_of(value :: term) → term
+      def self.text_of(value :: term) → term
         if value.is_a?(Apply) && value.function == "v.text"
           return value.arguments.fetch(0)
         end
@@ -305,17 +305,17 @@ module Parfe
       end
 
       # The sequence without elements
-      pure def self.empty_sequence → Name
+      def self.empty_sequence → Name
         named("seq.none")
       end
 
       # The `Value` of the map, which is of the sort `(Array Value Value)`, of `v.nil` where it has no key
-      pure def self.map(array :: term) → Apply
+      def self.map(array :: term) → Apply
         apply("v.map", [array])
       end
 
       # The array of the `Value`, which is a map
-      pure def self.map_of(value :: term) → term
+      def self.map_of(value :: term) → term
         if value.is_a?(Apply) && value.function == "v.map"
           return value.arguments.fetch(0)
         end
@@ -323,17 +323,17 @@ module Parfe
       end
 
       # The map without keys
-      pure def self.empty_map → Name
+      def self.empty_map → Name
         named("map.none")
       end
 
       # The `Value` of the set, which is of the sort `(Array Value Bool)`, true of its members
-      pure def self.set(members :: term) → Apply
+      def self.set(members :: term) → Apply
         apply("v.set", [members])
       end
 
       # The members of the `Value`, which is a set
-      pure def self.set_of(value :: term) → term
+      def self.set_of(value :: term) → term
         if value.is_a?(Apply) && value.function == "v.set"
           return value.arguments.fetch(0)
         end
@@ -341,28 +341,28 @@ module Parfe
       end
 
       # The set without members
-      pure def self.empty_set → Name
+      def self.empty_set → Name
         named("set.none")
       end
 
-      pure def self.truth → Name
+      def self.truth → Name
         named("true")
       end
 
-      pure def self.falsity → Name
+      def self.falsity → Name
         named("false")
       end
 
-      pure def self.true?(subject :: term) → bool
+      def self.true?(subject :: term) → bool
         subject.is_a?(Name) && subject.name == "true"
       end
 
-      pure def self.false?(subject :: term) → bool
+      def self.false?(subject :: term) → bool
         subject.is_a?(Name) && subject.name == "false"
       end
 
       # `(and a b)`, without `true`
-      pure def self.conjunction(terms :: view Array⟨term⟩) → term
+      def self.conjunction(terms :: view Array⟨term⟩) → term
         let operands = terms.flat_map { |operand| operand.is_a?(Apply) && operand.function == "and" ? operand.arguments : [operand] }.reject { |operand| true?(operand) }
         if operands.any? { |operand| false?(operand) }
           return falsity
@@ -378,12 +378,12 @@ module Parfe
       end
 
       # The terms that `(and a b)` joins, or the term itself
-      pure def self.conjuncts(joined :: term) → fresh Array⟨term⟩
+      def self.conjuncts(joined :: term) → fresh Array⟨term⟩
         joined.is_a?(Apply) && joined.function == "and" ? joined.arguments.dup : [joined].dup
       end
 
       # `(or a b)`, without `false`
-      pure def self.disjunction(terms :: view Array⟨term⟩) → term
+      def self.disjunction(terms :: view Array⟨term⟩) → term
         let operands = terms.flat_map { |operand| operand.is_a?(Apply) && operand.function == "or" ? operand.arguments : [operand] }.reject { |operand| false?(operand) }
         if operands.any? { |operand| true?(operand) }
           return truth
@@ -398,7 +398,7 @@ module Parfe
         end
       end
 
-      pure def self.negation(subject :: term) → term
+      def self.negation(subject :: term) → term
         if true?(subject)
           return falsity
         end
@@ -411,15 +411,15 @@ module Parfe
         apply("not", [subject])
       end
 
-      pure def self.implication(premise :: term, conclusion :: term) → term
+      def self.implication(premise :: term, conclusion :: term) → term
         disjunction([negation(premise), conclusion])
       end
 
-      pure def self.equality(left :: term, right :: term) → term
+      def self.equality(left :: term, right :: term) → term
         left == right ? truth : apply("=", [left, right])
       end
 
-      pure def self.condition(test :: term, then_term :: term, else_term :: term) → Apply
+      def self.condition(test :: term, then_term :: term, else_term :: term) → Apply
         apply("ite", [test, then_term, else_term])
       end
 
@@ -482,7 +482,7 @@ module Parfe
 
       # Whether the term has a variable of a quantifier, of a sum, or of the term of a function, whose names begin with
       # `?`, as `Verifier` and `Recursions` name them
-      pure def self.bound?(subject :: term) → bool
+      def self.bound?(subject :: term) → bool
         decreases subject
         case subject
         when Name
@@ -502,7 +502,7 @@ module Parfe
       end
 
       # The functions in the term, as `functions` finds them, once or more
-      pure def self.function_list(subject :: term) → fresh Array⟨frozen String⟩
+      def self.function_list(subject :: term) → fresh Array⟨frozen String⟩
         decreases subject
         let found = new Array⟨frozen String⟩()
         case subject
@@ -531,7 +531,7 @@ module Parfe
       end
 
       # Whether the term has a quantifier
-      pure def self.quantified?(subject :: term) → bool
+      def self.quantified?(subject :: term) → bool
         decreases subject
         case subject
         when Quantifier
@@ -546,7 +546,7 @@ module Parfe
       end
 
       # Whether the term has a sum
-      pure def self.summed?(subject :: term) → bool
+      def self.summed?(subject :: term) → bool
         decreases subject
         case subject
         when Sum
@@ -580,7 +580,7 @@ module Parfe
 
       # The term with `value` for the variable, and the elements that are written so, which `substitute` adds to the
       # pairs that it is given
-      pure def self.substituted(subject :: term, variable :: view String, value :: term) → Substituted
+      def self.substituted(subject :: term, variable :: view String, value :: term) → Substituted
         decreases subject
         case subject
         when Name
@@ -690,7 +690,7 @@ module Parfe
 
         # Whether the commands, the declarations and the assertions, are satisfiable, with the values of the terms,
         # written in SMT-LIB, when they are
-        pure def check(commands :: view Array⟨view String⟩, terms :: view Array⟨view String⟩) → Answer
+        def check(commands :: view Array⟨view String⟩, terms :: view Array⟨view String⟩) → Answer
           let problem = "#{commands.join("\n")}\n"
           # The limit is of `(check-sat)` only: Z3 has it for each command, and for those after `(reset)` too
           var lines = @pipe.ask("(push 1)\n#{problem}(set-option :rlimit #{@limit})\n(check-sat)\n(set-option :rlimit 0)\n(echo \"end\")\n", "end")
@@ -729,7 +729,7 @@ module Parfe
         end
 
         # Whether Z3 finds soon that the commands are not satisfiable
-        pure def refutes?(commands :: view Array⟨view String⟩) → bool
+        def refutes?(commands :: view Array⟨view String⟩) → bool
           let lines = @pipe.ask("(push 1)\n#{commands.join("\n")}\n(set-option :rlimit #{SHORT_LIMIT})\n(check-sat)\n(set-option :rlimit 0)\n(echo \"end\")\n", "end")
           unless lines
             return false
@@ -740,22 +740,22 @@ module Parfe
 
         # Has Z3 forget the queries that it has answered, so that it answers the next ones as when it has just started,
         # whatever those before them were
-        pure def forget → void
+        def forget → void
           @pipe.tell("(reset)\n#{OPTIONS}")
         end
 
-        pure def close → void
+        def close → void
           @pipe.tell("(exit)\n")
           @pipe.close
         end
 
         # Z3 does not run, or does not answer any more
-        private pure def failed → Answer
+        private def failed → Answer
           new Answer(status: :failed, values: {}, message: @pipe.failure)
         end
 
         # The answer to `(check-sat)` is one line. Z3 writes the errors of the commands before it.
-        private pure def status_of(lines :: view Array⟨String⟩) → :rejected | :sat | :unknown | :unsat
+        private def status_of(lines :: view Array⟨String⟩) → :rejected | :sat | :unknown | :unsat
           unless lines.size == 1
             return :rejected
           end

@@ -5,6 +5,6 @@ module Parfe
   class SyntaxError < ::StandardError
     def initialize(message :: view String, location :: Location) → void
 
-    pure def location → Location
+    def location → Location
   end
 end
