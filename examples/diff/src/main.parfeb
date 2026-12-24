@@ -1,22 +1,29 @@
 import Diff::{Keep, Delete, Insert}
 
 # Prints the difference of two texts, a line that is taken away with `-` and one that is added with `+`, and the text
-# that the edits make of the first
-let old_text = <<~TEXT
+# that the edits make of the first: those of two files that the program is given, or these
+OLD_TEXT = <<~TEXT :: frozen String
   socks
   shoes
   trousers
   belt
 TEXT
-let new_text = <<~TEXT
+NEW_TEXT = <<~TEXT :: frozen String
   socks
   trousers
   belt
   shoes
   jacket
 TEXT
-let old_lines = (old_text.lines.map { |line| line.chomp.to_sym }) :: frozen Array⟨Symbol⟩
-let new_lines = (new_text.lines.map { |line| line.chomp.to_sym }) :: frozen Array⟨Symbol⟩
+let given = ARGV.size == 2
+let old_text = given ? File.read(ARGV.fetch(0)) : OLD_TEXT
+let new_text = given ? File.read(ARGV.fetch(1)) : NEW_TEXT
+# A file can have bytes that are not of its encoding, and the proofs assume that a string has none
+unless old_text.valid_encoding? && new_text.valid_encoding?
+  raise "a text has bytes that are not of its encoding"
+end
+let old_lines = (old_text.lines.map { |line| line.chomp.freeze }) :: frozen Array⟨frozen String⟩
+let new_lines = (new_text.lines.map { |line| line.chomp.freeze }) :: frozen Array⟨frozen String⟩
 let edits = Diff.diff(old_lines, new_lines).freeze
 edits.each do |edit|
   let sign = case edit

@@ -378,34 +378,34 @@ class ExamplesTest < Minitest::Test
       name: "diff stops at the end of a",
       from: "while i < a.size || j < b.size",
       to: "while i < a.size",
-      error: "the postcondition `patched(result.elements, a.elements) = b.elements` of `diff` does not hold"
+      error: "the postcondition `patched(result.elements, words(a.elements)) = words(b.elements)` of `shortest` does not hold"
     ),
     Change.new(
       name: "diff does not keep the first line",
       from: "if i < a.size && j < b.size && same?(a, i, b, j)",
       to: "if i < a.size && j < b.size && i > 0 && same?(a, i, b, j)",
-      error: "the precondition `i < a.size ∧ j < b.size ⇒ a.elements[i] ≠ b.elements[j]` of `delete?` does not hold"
+      error: "the precondition `i < a.size ∧ j < b.size ⇒ words(a.elements)[i] ≠ words(b.elements)[j]` of `delete?` does not hold"
     ),
     Change.new(
       name: "delete? always deletes",
       from: "    x <= i + 1\n",
       to: "    true\n",
-      error: "the postcondition `result ⇒ i < a.size ∧ distance(a.elements, b.elements, i + 1, j) = left - 1` of `delete?` does not hold"
+      error: "the postcondition `result ⇒ i < a.size ∧ distance(words(a.elements), words(b.elements), i + 1, j) = left - 1` of `delete?` does not hold"
     ),
     Change.new(
       name: "delete? takes the insertion where both are of the fewest",
       from: <<~BODY.gsub(/^/, "    "),
-        assert distance(a.elements, b.elements, i + 1, i + 1 - k) ≤ left - 1 ⇔ x ≤ i + 1
-          by enough(a.elements, b.elements, left - 1, k, x, i + 1)
+        assert distance(words(a.elements), words(b.elements), i + 1, i + 1 - k) ≤ left - 1 ⇔ x ≤ i + 1
+          by enough(words(a.elements), words(b.elements), left - 1, k, x, i + 1)
         x <= i + 1
       BODY
       to: <<~BODY.gsub(/^/, "    "),
         let other = k - 2
         let y = fronts.fetch(left - 1).fetch(other + b.size)
-        assert first_at(a.elements, b.elements, left - 1, other, y)
-          by first_of(fronts.elements, a.elements, b.elements, fronts.size, left - 1, other)
-        assert distance(a.elements, b.elements, i, i - other) ≤ left - 1 ⇔ y ≤ i
-          by enough(a.elements, b.elements, left - 1, other, y, i)
+        assert first_at(words(a.elements), words(b.elements), left - 1, other, y)
+          by first_of(fronts.elements, words(a.elements), words(b.elements), fronts.size, left - 1, other)
+        assert distance(words(a.elements), words(b.elements), i, i - other) ≤ left - 1 ⇔ y ≤ i
+          by enough(words(a.elements), words(b.elements), left - 1, other, y, i)
         y > i
       BODY
       error: nil
@@ -414,7 +414,7 @@ class ExamplesTest < Minitest::Test
       name: "search stops a front later",
       from: "while !enough?(a, b, last, fronts.size)",
       to: "while fronts.empty? || !enough?(a, b, last, fronts.size)",
-      error: "the loop invariant `fronts.size ≤ distance(a.elements, b.elements, 0, 0)` does not hold at the end of the loop"
+      error: "the loop invariant `fronts.size ≤ distance(words(a.elements), words(b.elements), 0, 0)` does not hold at the end of the loop"
     ),
     Change.new(
       name: "advance_at reads a diagonal that has no first",
@@ -432,32 +432,44 @@ class ExamplesTest < Minitest::Test
       name: "back goes over lines that are not the same",
       from: "while i > 0 && i - k > 0 && same?(a, i - 1, b, i - k - 1)",
       to: "while i > 0 && i - k > 0",
-      error: "the loop invariant `distance(a.elements, b.elements, i, i - k) = distance( a.elements, b.elements, x, x - k )` does not hold " \
+      error: "the loop invariant `distance(words(a.elements), words(b.elements), i, i - k) = distance( words(a.elements), words(b.elements), x, x - k )` does not hold " \
         "at the end of the loop"
     ),
     Change.new(
       name: "back stops before the first line",
       from: "while i > 0 && i - k > 0 && same?",
       to: "while i > 1 && i - k > 0 && same?",
-      error: "the postcondition `0 < result ∧ 0 < result - k ⇒ a.elements[result - 1] ≠ b.elements[result - k - 1]` of `back` does not hold"
+      error: "the postcondition `0 < result ∧ 0 < result - k ⇒ words(a.elements)[result - 1] ≠ words(b.elements)[result - k - 1]` of `back` does not hold"
+    ),
+    Change.new(
+      name: "diff does not compare the encodings",
+      from: "    raise new MixedEncodings(\"lines of more than one encoding\") if mixed?(a, b)\n",
+      to: "",
+      error: "the precondition `prepared(a.elements, b.elements)` of `shortest` does not hold"
+    ),
+    Change.new(
+      name: "patch does not compare the encodings of the lines but the first",
+      from: "if a.fetch(i).encoding != encoding",
+      to: "if a.fetch(i).encoding != encoding && i == 0",
+      error: "the postcondition `result ⇔ i < a.size ∧ words(a.elements)[i] = edits.elements[j].line.text` of `next?` does not hold"
     ),
     Change.new(
       name: "patch does not compare the lines",
-      from: "(i == a.size || a.fetch(i) != line)",
-      to: "i == a.size",
-      error: "the precondition `edits[j] is Insert ∨ i < a.size ∧ a[i] = edits[j].line` of `applied` does not hold"
+      from: "    a.fetch(i) == line\n  end\nend\n",
+      to: "    true\n  end\nend\n",
+      error: "the postcondition `result ⇔ i < a.size ∧ words(a.elements)[i] = edits.elements[j].line.text` of `next?` does not hold"
     ),
     Change.new(
       name: "patch keeps the lines that are deleted",
       from: "lines << line unless edit.is_a?(Delete)",
       to: "lines << line",
-      error: "the loop invariant `patched(edits.elements.first(j), a.elements.first(i)) = lines.elements` does not hold at the end of the loop"
+      error: "the loop invariant `patched(edits.elements.first(j), words(a.elements).first(i)) = words(lines.elements)` does not hold at the end of the loop"
     ),
     Change.new(
       name: "patch returns where no edit is of the last lines",
       from: "      raise new Conflict(\"no edit is of line \#{i + 1}\")\n",
       to: "      return lines\n",
-      error: "`patch` returns when `patched(edits.elements, a.elements) = nil`, and it raises `Conflict` then"
+      error: "the postcondition `words(result.elements) = patched(edits.elements, words(a.elements))` of `applied_to` does not hold"
     )
   ]
 
@@ -487,8 +499,9 @@ class ExamplesTest < Minitest::Test
   end
 
   # Checks the example with the change of the file, and returns what the type checker says first of it, without the
-  # place and the values that it shows, or nil of a change that has no errors
-  def first_error_of_changed_example(name, file, change)
+  # place and the values that it shows, or nil of a change that has no errors. With a cache, the changes of one example
+  # prove once what they do not change.
+  def first_error_of_changed_example(name, file, change, cache: nil)
     project = ::Parfe::Project.load(::File.join(ROOT, "examples", name, "parfe.yml"))
     ::Dir.mktmpdir do |dir|
       directories = [project.spec, project.body]
@@ -501,7 +514,9 @@ class ExamplesTest < Minitest::Test
       changed = project.with(root: dir, spec: spec, body: body)
       loaded = ::Parfe::Builder.new(changed).load
       assert_equal [], loaded.diagnostics.map { |diagnostic| diagnostic.to_s }
-      diagnostics = ::Parfe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: JOBS)
+      diagnostics = ::Parfe::TypeChecker.check(
+        loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: JOBS, cache: cache
+      )
       first = diagnostics.first
       first && first.to_s.delete_prefix("#{file}:").sub(/\A\d+:\d+: /, "").sub(/, when .*\z/m, "")
     end
@@ -600,7 +615,12 @@ class ExamplesTest < Minitest::Test
   # The specification of the difference rejects the bodies that write edits that make other lines, or that change more lines
   # than the fewest, and accepts those that write other edits of the fewest
   def test_diff_rejects_the_changes_of_the_bodies
-    errors = DIFF_CHANGES.to_h { |change| [change.name, first_error_of_changed_example("diff", "src/diff.parfeb", change)] }
+    errors = ::Dir.mktmpdir do |dir|
+      cache = ::Parfe::TypeChecker::Cache.new(dir)
+      DIFF_CHANGES.to_h do |change|
+        [change.name, first_error_of_changed_example("diff", "src/diff.parfeb", change, cache: cache)]
+      end
+    end
     assert_equal(DIFF_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
 

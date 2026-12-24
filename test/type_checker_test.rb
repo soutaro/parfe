@@ -6036,6 +6036,47 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # Where the two are of one encoding, `==` is whether their texts are the same: the contracts read the encoding by the
+  # model `coding`, which `encoding` returns and a copy keeps, and a change of the string does not
+  def test_texts_of_strings_of_one_encoding
+    assert_errors(
+      [
+        "19:4: the postcondition `result ⇔ left.text = right.text` of `unknown?` does not hold, when result = false, " \
+          "left.text = \"A\", right.text = \"A\"",
+        "25:4: the postcondition `left.coding′ = left.coding` of `add` does not hold"
+      ],
+      <<~PARFE
+        class Line
+          def self.same?(left :: String, right :: String) → bool
+            requires left.coding = right.coding
+            ensures  result ⇔ left.text = right.text
+            left == right
+          end
+
+          def self.compared?(left :: String, right :: String) → bool
+            ensures result ⇒ left.text = right.text
+            ensures ¬result ⇒ left.coding ≠ right.coding ∨ left.text ≠ right.text
+            let encoding = right.encoding
+            return false if left.encoding != encoding
+            let copy = left.dup
+            copy == right
+          end
+
+          def self.unknown?(left :: String, right :: String) → bool
+            ensures result ⇔ left.text = right.text
+            left == right
+          end
+
+          def self.add(left :: String, right :: String) → void
+            modifies left
+            ensures  left.coding′ = left.coding
+            left << right
+          end
+        end
+      PARFE
+    )
+  end
+
   # An `extern` that declares a class or a module that another `extern` declares, as those of the prelude, adds its
   # methods to it, with their contracts, which the proofs trust
   def test_extern_adds_methods
