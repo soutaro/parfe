@@ -5350,6 +5350,27 @@ class TypeCheckerTest < Minitest::Test
           let id = line.__id__
           chomped && id > 0 ? copy.size : line.chomp.size
         end
+
+        # A string that is not empty has a line, and its lines have its characters
+        def self.one_line(text :: String) → Integer
+          requires text.size > 0
+          ensures result = text.size ∨ result > 1
+          let lines = text.lines.freeze
+          if lines.size == 1
+            let first = lines.fetch(0)
+            assert lines.elements = [first]
+            first.size
+          else
+            lines.size
+          end
+        end
+
+        # No bytes of a negative length
+        def self.bytes(text :: String, length :: Integer) → Integer
+          ensures length < 0 ⇒ result = 0
+          let slice = text.byteslice(0, length)
+          slice ? slice.bytesize : 0
+        end
       end
     PARFE
   end
