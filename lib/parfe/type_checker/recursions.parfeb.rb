@@ -434,6 +434,15 @@ module Parfe
         end
       end
 
+      # The `count` characters from the offset, or those that the text has, as `str.substr` gives them: none where the
+      # offset is not within the text or the count is not positive
+      private def part(value, offset, count); value.freeze
+        if offset < 0 || count <= 0
+          return "".freeze
+        end
+        ((value[offset, count] || "".freeze).dup).freeze
+      end
+
       # The digits of the number, as `str.from_int` writes them: none of a negative number
       private def digits(number)
         number >= 0 ? number.to_s : "".freeze.dup
@@ -561,6 +570,19 @@ module Parfe
           inner = arguments.fetch(0)
           if inner.is_a?(::Parfe::TypeChecker::SMT::Characters)
             return ::Parfe::TypeChecker::SMT.number(inner.value.size)
+          end
+        when "str.at".freeze
+          inner = arguments.fetch(0)
+          index = arguments.fetch(1)
+          if inner.is_a?(::Parfe::TypeChecker::SMT::Characters) && index.is_a?(::Parfe::TypeChecker::SMT::Number)
+            return ::Parfe::TypeChecker::SMT.characters(part(inner.value, index.value, 1))
+          end
+        when "str.substr".freeze
+          inner = arguments.fetch(0)
+          offset = arguments.fetch(1)
+          count = arguments.fetch(2)
+          if inner.is_a?(::Parfe::TypeChecker::SMT::Characters) && offset.is_a?(::Parfe::TypeChecker::SMT::Number) && count.is_a?(::Parfe::TypeChecker::SMT::Number)
+            return ::Parfe::TypeChecker::SMT.characters(part(inner.value, offset.value, count.value))
           end
         when "str.from_int".freeze, "int.text".freeze
           inner = arguments.fetch(0)

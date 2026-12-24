@@ -434,6 +434,15 @@ module Parfe
         end
       end
 
+      # The `count` characters from the offset, or those that the text has, as `str.substr` gives them: none where the
+      # offset is not within the text or the count is not positive
+      private pure def part(value :: frozen String, offset :: Integer, count :: Integer) → frozen String
+        if offset < 0 || count <= 0
+          return ""
+        end
+        (value[offset, count] || "").dup
+      end
+
       # The digits of the number, as `str.from_int` writes them: none of a negative number
       private pure def digits(number :: Integer) → fresh String
         number >= 0 ? number.to_s : "".dup
@@ -561,6 +570,19 @@ module Parfe
           let inner = arguments.fetch(0)
           if inner.is_a?(SMT::Characters)
             return SMT.number(inner.value.size)
+          end
+        when "str.at"
+          let inner = arguments.fetch(0)
+          let index = arguments.fetch(1)
+          if inner.is_a?(SMT::Characters) && index.is_a?(SMT::Number)
+            return SMT.characters(part(inner.value, index.value, 1))
+          end
+        when "str.substr"
+          let inner = arguments.fetch(0)
+          let offset = arguments.fetch(1)
+          let count = arguments.fetch(2)
+          if inner.is_a?(SMT::Characters) && offset.is_a?(SMT::Number) && count.is_a?(SMT::Number)
+            return SMT.characters(part(inner.value, offset.value, count.value))
           end
         when "str.from_int", "int.text"
           let inner = arguments.fetch(0)

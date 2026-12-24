@@ -18995,7 +18995,7 @@ class TypeCheckerTest < Minitest::Test
         "6:12: `memo` is `String`, which is not a text: write `memo.text`",
         "7:32: `n` is `Integer`, which is not a text: write `n.to_s`",
         "8:30: `n + 1` is `Integer`, which is not a text: write `(n + 1).to_s`",
-        "9:21: `upcase` is not of a text, which has `size`",
+        "9:21: `upcase` is not of a text, which has `size`, `[i]`, `first(n)`, and `last(n)`",
         "10:21: `size` of a text takes no arguments",
         "11:11: `memo.text` is `text`, which is not an integer",
         "11:23: `\"b\"` is `text`, which is not an integer",
@@ -19026,6 +19026,113 @@ class TypeCheckerTest < Minitest::Test
             check! "a" = "a"
             check! n.to_s = n.to_s
             check! memo.size = 3
+          end
+        end
+      PARFE
+    )
+  end
+
+  # The parts of a text are texts: a character, `""` where the index is not within the size, and the first and the last
+  # characters
+  def test_parts_of_texts
+    assert_errors(
+      [
+        "47:4: cannot prove `\"abc\"[1] = \"a\"`, when \"abc\"[1] = \"b\"",
+        "48:4: cannot prove `t.first(1) = t[0] + \"!\"`, when t = \"\", t.first(1) = \"\", t[0] = \"\"",
+        "49:4: cannot prove `t[0].size = 1`, when t = \"\", t[0] = \"\", t[0].size = 0",
+        "50:4: cannot prove `t.last(2).size = 2`, when t = \"\", t.last(2) = \"\", t.last(2).size = 0",
+        "55:13: `first` of a text takes the number of the characters, as `t.first(2)`",
+        "56:13: `last` of a text takes the number of the characters, as `t.last(2)`",
+        "57:13: `\"a\"` is `text`, which is not an integer",
+        "58:19: `\"a\"` is `text`, which is not an integer"
+      ],
+      <<~'PARFE'
+        measure reversed(t :: text) → text ≜
+          if t.size = 0 then "" else t[t.size - 1] + reversed(t.first(t.size - 1))
+          decreases t.size
+
+        measure count(t :: text, c :: text) → Integer ≜
+          if t.size = 0 then 0 else (if t[0] = c then 1 else 0) + count(t.last(t.size - 1), c)
+          decreases t.size
+
+        # The characters before one that is added
+        lemma added(t :: text, c :: text)
+          requires c.size = 1
+          ensures  (t + c).first(t.size) = t ∧ (t + c)[t.size] = c ∧ (t + c).last(1) = c
+        end
+
+        lemma reversed_added(t :: text, c :: text)
+          requires c.size = 1
+          ensures  reversed(t + c) = c + reversed(t)
+          assert (t + c).first(t.size) = t ∧ (t + c)[t.size] = c by added(t, c)
+          show reversed(t + c) = c + reversed(t)
+        end
+
+        class Probe
+          pure def parts(t :: text) → void
+            assert "abc"[0] = "a" ∧ "abc"[2] = "c"
+            # There is no character out of the text
+            assert "abc"[3] = "" ∧ "abc"[-1] = ""
+            assert "aé√".first(2) = "aé" ∧ "aé√".last(2) = "é√"
+            # All of a shorter text
+            assert "ab".first(5) = "ab" ∧ "ab".last(5) = "ab"
+            assert "ab".first(0) = "" ∧ "ab".last(0) = ""
+            assert t.first(t.size) = t ∧ t.last(t.size) = t
+            assert t.size ≥ 3 ⇒ t = t.first(2) + t.last(t.size - 2)
+            assert t.size ≥ 3 ⇒ t.first(2)[1] = t[1]
+            # The parts of the texts that are written are computed
+            assert reversed("abc") = "cba"
+            assert count("banana", "a") = 3
+          end
+
+          pure def characters(source :: view String) → void
+            let found = source.chars
+            assert found.size = source.text.size
+            assert found.size > 1 ⇒ found.elements[1].text = source.text[1]
+            assert found.size > 1 ⇒ source.text.first(2) = found.elements[0].text + found.elements[1].text
+          end
+
+          pure def wrong(t :: text) → void
+            assert "abc"[1] = "a"
+            assert t.first(1) = t[0] + "!"
+            assert t[0].size = 1
+            assert t.last(2).size = 2
+          end
+
+          pure def errors(t :: text) → void
+            # What is not a number of characters
+            assert t.first = "a"
+            assert t.last(1, 2) = "a"
+            assert t["a"] = "a"
+            assert t.first("a") = "a"
+          end
+        end
+      PARFE
+    )
+  end
+
+  # A string of the size of another is in it where it is the other, whatever `==` of the two is
+  def test_texts_of_strings_in_strings
+    assert_errors(
+      ["17:4: the postcondition `result ⇔ c.text = \"ab\"` of `wrong` does not hold, when result = true, c.text = \"\""],
+      <<~'PARFE'
+        class Probe
+          pure def comma?(c :: view String) → bool
+            requires c.text.size = 1
+            ensures  result ⇔ c.text = ","
+            c.include?(",")
+          end
+
+          def cleared(out :: String) → void
+            modifies out
+            ensures  out.text′ = "" ∧ out.size′ = 0
+            out << "a"
+            out.clear
+          end
+
+          pure def wrong(c :: view String) → bool
+            ensures result ⇔ c.text = "ab"
+            c.include?("ab")
           end
         end
       PARFE

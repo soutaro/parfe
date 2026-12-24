@@ -1333,7 +1333,7 @@ module Parfe
           return map_call(node, object, entries, scope, labels)
         end
         if text?(object.type)
-          return text_call(node, object)
+          return text_call(node, object, scope, labels)
         end
         if node.name == :to_s && node.arguments.empty? && @subtyping.subtype?(object.type, ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Integer].freeze, arguments: [].freeze))
           @ghost_reads += 1
@@ -2036,8 +2036,9 @@ module Parfe
 
       # --- Texts
       #
-      # A text of the specifications, `text`, is a value that does not change: `"a"`, `s + t`, `s.size`, and `n.to_s`,
-      # the digits of an integer. The text of a `String` is one, `memo.text`, which is of its state.
+      # A text of the specifications, `text`, is a value that does not change: `"a"`, `s + t`, `s.size`, `s[i]`,
+      # `s.first(n)`, `s.last(n)`, and `n.to_s`, the digits of an integer. The text of a `String` is one, `memo.text`,
+      # which is of its state.
 
       # Whether the type is of the texts
       def text?(subject)
@@ -2085,21 +2086,46 @@ module Parfe
         ::Parfe::TypeChecker::SMT.text(::Parfe::TypeChecker::SMT.apply("str.++".freeze, texts.map { |text| ::Parfe::TypeChecker::SMT.text_of(text) }))
       end
 
-      # `s.size`
-      private def text_call(node, object)
+      # `t.size`, and the parts of a text, which are texts: `t[i]`, the character at `i`, or `""` where `i` is not
+      # within the size, and the first and the last characters, `t.first(n)` and `t.last(n)` of an `n` that is not
+      # negative
+      private def text_call(node, object, scope, labels)
 
         @ghost_reads += 1
-        unless node.name == :size || node.name == :length
-          error("`#{node.name}` is not of a text, which has `size`", node.name_location)
-          return nil
+        characters = ::Parfe::TypeChecker::SMT.text_of(object.term)
+        size = ::Parfe::TypeChecker::SMT.apply("str.len".freeze, [characters].freeze)
+        case node.name
+        when :size, :length
+          unless node.arguments.empty?
+            error("`#{node.name}` of a text takes no arguments", node.name_location)
+            return nil
+          end
+          ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.integer(size), type: ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Integer].freeze, arguments: [].freeze))
+        when :[]
+          index = node.arguments[0]
+          position = index ? number(index, scope, labels) : nil
+          unless position
+            return nil
+          end
+          ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.text(::Parfe::TypeChecker::SMT.apply("str.at".freeze, [characters, position].freeze)), type: text_type)
+        when :first, :last
+          argument = node.arguments.size == 1 ? node.arguments[0] : nil
+          unless argument
+            error("`#{node.name}` of a text takes the number of the characters, as `t.#{node.name}(2)`", node.name_location)
+            return nil
+          end
+          count = number(argument, scope, labels)
+          unless count
+            return nil
+          end
+          # The characters from where `count` of them are left, or from the first when the text has fewer
+          rest = ::Parfe::TypeChecker::SMT.apply("-".freeze, [size, count].freeze)
+          start = node.name == :first ? ::Parfe::TypeChecker::SMT.number(0) : ::Parfe::TypeChecker::SMT.condition(::Parfe::TypeChecker::SMT.apply(">=".freeze, [rest, ::Parfe::TypeChecker::SMT.number(0)].freeze), rest, ::Parfe::TypeChecker::SMT.number(0))
+          ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.text(::Parfe::TypeChecker::SMT.apply("str.substr".freeze, [characters, start, count].freeze)), type: text_type)
+        else
+          error("`#{node.name}` is not of a text, which has `size`, `[i]`, `first(n)`, and `last(n)`", node.name_location)
+          nil
         end
-        unless node.arguments.empty?
-          error("`#{node.name}` of a text takes no arguments", node.name_location)
-          return nil
-        end
-        ::Parfe::TypeChecker::Bound.new(
-          term: ::Parfe::TypeChecker::SMT.integer(::Parfe::TypeChecker::SMT.apply("str.len".freeze, [::Parfe::TypeChecker::SMT.text_of(object.term)].freeze)), type: ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Integer].freeze, arguments: [].freeze)
-        )
       end
 
       # How the text of a value that is not one is written: `memo.text` of a `String`, and `n.to_s` of an integer
