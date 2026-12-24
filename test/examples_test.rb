@@ -564,7 +564,7 @@ class ExamplesTest < Minitest::Test
       name: "fetch makes the value of a key that is there",
       from: "return found",
       to: "return yield",
-      error: "the postcondition `key ∈ values ⇒ result = values[key]` of `fetch` does not hold"
+      error: "`keys′ = keys ∧ values′ = values` does not hold when the block of `fetch` leaves it"
     ),
     Change.new(name: "fetch does not keep the value", from: "      write(key, value)\n", to: "", error: FETCHED),
     Change.new(
@@ -573,14 +573,20 @@ class ExamplesTest < Minitest::Test
       to: "@keys.size <= count + 1",
       error: "the postcondition `keys′ = keys.last(count)` of `shrink` does not hold"
     ),
-    Change.new(name: "shrink gives the block nothing", from: "      yield key, value\n", to: "", error: nil),
-    Change.new(name: "shrink gives the block another value", from: "yield key, value", to: "yield key, \"\"", error: nil),
+    Change.new(
+      name: "fetch takes a key out before it makes the value",
+      from: "      let value = yield\n      write(key, value)\n",
+      to: "      evict if @keys.size == @capacity\n      let value = yield\n      write(key, value)\n",
+      error: "`keys′ = keys ∧ values′ = values` does not hold when the block of `fetch` leaves it"
+    ),
     Change.new(
       name: "shrink gives the block a key that is still there",
       from: "      evict\n      yield key, value\n",
       to: "      yield key, value\n      evict\n",
-      error: nil
-    )
+      error: "`count ≤ (keys′).size < keys.size` does not hold when the block of `shrink` leaves it"
+    ),
+    Change.new(name: "shrink gives the block nothing", from: "      yield key, value\n", to: "", error: nil),
+    Change.new(name: "shrink gives the block another value", from: "yield key, value", to: "yield key, \"\"", error: nil)
   ]
 
   # Checks the example, builds it in a temporary directory, and returns what it prints

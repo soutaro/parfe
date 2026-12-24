@@ -203,7 +203,7 @@ module Parfe
 
       private def check_clause(clause)
         case clause
-        when ::Parfe::AST::RequiresNode, ::Parfe::AST::EnsuresNode
+        when ::Parfe::AST::RequiresNode, ::Parfe::AST::EnsuresNode, ::Parfe::AST::LeavesNode
           check_formula(clause.formula)
         when ::Parfe::AST::RaisesNode
           formula = clause.formula
@@ -375,6 +375,8 @@ module Parfe
           error("`calls` is written of the methods of `extern`, whose bodies are not read".freeze, clause.location)
         when ::Parfe::AST::TakesNode
           error("`#{clause.block} takes` of `#{@name}` is written in the specification, which its callers read", clause.location)
+        when ::Parfe::AST::LeavesNode
+          error("`#{clause.block} leaves` of `#{@name}` is written in the specification, which its callers read", clause.location)
         end
       end
 

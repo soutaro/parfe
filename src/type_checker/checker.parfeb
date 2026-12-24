@@ -154,8 +154,15 @@ module Parfe
 
     # A call whose block the code is in, with the context of the call. The code that leaves the block leaves the method
     # of the call, which runs its own `ensure` clauses then: `families` are the fields that it can change, and `keeps`
-    # is whether it needs the invariants of the class, as `During` says.
-    data Running(context :: Context, families :: frozen Array⟨frozen String⟩, keeps :: bool)
+    # is whether it needs the invariants of the class, as `During` says. `leaving` is what the method says of the state
+    # where its block leaves it, and `keeping` the objects that the block keeps there then.
+    data Running(
+      context :: Context,
+      families :: frozen Array⟨frozen String⟩,
+      keeps :: bool,
+      leaving = nil :: Leaving?,
+      keeping = [] :: frozen Array⟨Keeping⟩
+    )
     end
 
     # A method found for a call, with the type arguments of its class
@@ -193,14 +200,32 @@ module Parfe
     # calls the block, and `keeps` is whether the invariants of the class hold before the call, so that they hold
     # where the block begins and where a round of it ends, where the method goes on. `receiver` is the receiver of the
     # call, and `kept` the objects that the block does not change, as the method, `callee`, says. `given` are the
-    # values that the block is given, `Given`s by the indexes of its parameters, where they are known.
+    # values that the block is given, `Given`s by the indexes of its parameters, where they are known. `single` is whether
+    # the call runs one method, and not one of those of a union, whose `blocks` are those of all of them, and `leaving`
+    # what the method says of its block that leaves it.
     data During(
       families :: frozen Array⟨frozen String⟩,
       keeps :: bool,
       receiver = nil :: Keeping?,
       kept = [] :: frozen Array⟨Keeping⟩,
       callee = nil :: frozen String | nil,
-      given = {} :: frozen Hash⟨Integer, Given⟩
+      given = {} :: frozen Hash⟨Integer, Given⟩,
+      single = false :: bool,
+      blocks = [] :: frozen Array⟨Block⟩,
+      leaving = nil :: Leaving?
+    )
+    end
+
+    # A call of a method with `blk leaves ensures φ`: the names of its contract, with the state where the method begins,
+    # `entry`, and the objects that the block keeps, `kept`. `known` is whether the call runs the method, and not one
+    # that overrides it, so that φ holds where the block leaves it.
+    data Leaving(
+      method :: MethodDefinition,
+      receiver :: Bound,
+      parameters :: frozen Hash⟨Symbol, Bound⟩,
+      entry :: Locals,
+      kept :: frozen Array⟨Keeping⟩,
+      known :: bool
     )
     end
 
@@ -495,6 +520,8 @@ module Parfe
             end
           when AST::TakesNode
             clause.targets.each { |target| @verifier.check_callback_target(target, entry) }
+          when AST::LeavesNode
+            @verifier.check_declared_formula(clause.formula, entry.with(post: pre))
           end
         end
       end
@@ -3295,7 +3322,7 @@ module Parfe
           check_loop_invariants(invariants, body_typed.locals, "at the end of the loop", context)
           check_loop_decreases(body_typed.locals, loop_context, "at the end of the loop")
           check_round(body_typed.locals, loop_context, "at the end of the loop", body ? body.location : condition_node.location)
-          check_keeping(body_typed.locals, loop_context, "at the end of the loop", location)
+          check_keeping(body_typed.locals, loop_context.keeping, "at the end of the loop", location)
         end
         # A loop is nil, or the value of a `break`, which leaves it in any round with the state where it is, where the
         # invariants of the loop need not hold
@@ -3319,6 +3346,11 @@ module Parfe
         let left = after_cleanup(typed.locals, context.round_cleanup, "`break`", node.location)
         if left
           check_round(left, context, "at `break`", node.location)
+          # The round of the innermost block, and not of a loop in it, leaves the method that calls the block
+          let running = context.nexts ? context.cleanup[-1 - context.round_cleanup.size] : nil
+          if running.is_a?(Running)
+            check_keeping(left, running.keeping, "at `break`", node.location)
+          end
         end
         if breaks
           # A `break` whose `ensure` clauses do not end does not leave
@@ -3358,7 +3390,7 @@ module Parfe
         end
         if left
           check_round(left, context, "at `next`", node.location)
-          check_keeping(left, context, "at `next`", node.location)
+          check_keeping(left, context.keeping, "at `next`", node.location)
         end
         to_bottom(typed)
       end
@@ -3484,8 +3516,9 @@ module Parfe
 
       # The state after what the code leaves through, the innermost first. An `ensure` clause runs from the state where
       # the code leaves, with the variables from before its `begin`. The block of a call is left with the invariants of
-      # the class where the call needs them, as a round of it ends, and the method of the call, which is left too, can
-      # change what it changes: it runs its own `ensure` clauses. The state is nil when a clause does not reach its end,
+      # the class where the call needs them, as a round of it ends, and with the objects that the block keeps, where the
+      # method says what holds where its block leaves it. The method of the call, which is left too, can change what it
+      # changes: it runs its own `ensure` clauses, and `method_left` gives the state after it. The state is nil when a clause does not reach its end,
       # as one that raises or returns, so the code does not leave as it would. `how` says how the code leaves at the
       # location, for the errors of the clauses, which are reported where their `begin` ends. The exceptions that a
       # clause raises are those of its `begin`, as the ones that it raises after the end of the body.
@@ -3506,8 +3539,35 @@ module Parfe
               if frame && cleanup.keeps
                 check_invariants(frame, current, "where the block is left", location)
               end
-              current = current.havoc_families(cleanup.families)
+              check_keeping(current, cleanup.keeping, "where the block is left", location)
+              current = method_left(current, cleanup.families, cleanup.leaving)
+              if frame && cleanup.keeps
+                # The methods of `self` that the call runs keep the invariants where the block leaves them too
+                current = assume_invariants(frame, current)
+              end
             end
+          end
+        end
+        current
+      end
+
+      # The state where a call is left by its block, from the state where the block leaves: the method can have changed
+      # `families`, and what it says of its block that leaves it, `blk leaves ensures φ`, holds
+      private def method_left(locals :: Locals, families :: frozen Array⟨frozen String⟩, leaving :: Leaving?) → Locals
+        var current = locals.havoc_families(families)
+        let node = leaving ? leaving.method.node : nil
+        let type_context = leaving ? leaving.method.type_context : nil
+        unless leaving && leaving.known && node && type_context
+          return current
+        end
+        let scope = new SpecScope(
+          variables: leaving.parameters, receiver: leaving.receiver, state: leaving.entry, post: current, result: nil,
+          type_context: type_context, narrowed: {}
+        )
+        node.contract.each do |clause|
+          let term = clause.is_a?(AST::LeavesNode) ? translate(clause.formula, scope, new Shared::Table⟨frozen String, SMT::term⟩(), false) : nil
+          if term
+            current = current.assume(term)
           end
         end
         current
@@ -3571,6 +3631,20 @@ module Parfe
           end
         end
         joined ? release(joined, read, :view) : nil
+      end
+
+      # The exceptions recorded from the index leave the block of a call, and the method of the call, which can have
+      # changed what it changes
+      private def leave_call(raised :: Shared::Log⟨Raised⟩, index :: Integer, during :: During?) → void
+        unless during && during.receiver
+          forget_states(raised, index)
+          return
+        end
+        (index...raised.size).each do |position|
+          let exception = raised.fetch(position)
+          let state = exception.locals
+          raised.replace(position, exception.with(locals: state ? method_left(state, during.families, during.leaving) : nil))
+        end
       end
 
       # The exceptions recorded from the index leave through code that changes the state where they were raised
@@ -4782,10 +4856,16 @@ module Parfe
         end
 
         let method_block = method_type.block
-        # The objects that the block keeps, as the method says
-        if method_block && !method_block.kept.empty? && !method_block.escaping
-          let targets = keeping_targets(name, method_block.kept, during, positional, keywords, parameters, values, splat, current, typing)
+        # The objects that the block keeps, as the method says, or one of those that the call can run
+        let blocks = (method_block ? [method_block] : ([] :: frozen Array⟨Block⟩)) + (during ? during.blocks : ([] :: frozen Array⟨Block⟩))
+        let kept_objects = blocks.flat_map { |one| one.kept }.uniq.freeze
+        if method_block && !kept_objects.empty? && !method_block.escaping
+          let targets = keeping_targets(name, kept_objects, during, positional, keywords, parameters, values, splat, current, typing)
           during = during ? during.with(kept: targets) : new During(families: [], keeps: false, kept: targets)
+        end
+        # What the method says of the state where its block leaves it, as `blk leaves ensures φ`
+        if during && declaration && method_block && blocks.any? { |one| one.leaves }
+          during = during.with(leaving: leaving_call(declaration, during, receiver_type, arguments, values, current))
         end
         # A block in a round of another block keeps what that one keeps
         if during && !context.keeping.empty? && method_block && !method_block.escaping
@@ -4852,8 +4932,9 @@ module Parfe
             check_captured(expression, current, context)
             if during
               check_kept_given(during.kept, during.callee || name.to_s, expression.name, current, context, expression.location)
+              check_leaving_given(during, during.callee || name.to_s, expression.name, context, expression.location)
             end
-            current = after_block(current, expression.location, context)
+            current = after_block(current, expression.location, context, during)
             changes = true
           else
             current = check_argument(expression, nil, Types.optional(block_type(prepared_block(method_block.function, typing), inferred, taken)), free, inferred, current, context).locals
@@ -5330,22 +5411,29 @@ module Parfe
             )
           else
             # The code that leaves the block leaves the method that runs it
-            let running = during && (needed || !during.families.empty?) ? [new Running(context: context, families: during.families, keeps: needed)] : ([] :: frozen Array⟨Running⟩)
+            let leaving = during ? during.leaving : nil
+            let left_keeping = leaving ? keeping_round(node, fields, families, inner, context, leaving.kept) : ([] :: frozen Array⟨Keeping⟩)
+            let running =
+              if during && (needed || leaving || !during.families.empty?)
+                [new Running(context: context, families: during.families, keeps: needed, leaving: leaving, keeping: left_keeping)]
+              else
+                [] :: frozen Array⟨Running⟩
+              end
             context.with(
               breaks: breaks, nexts: nexts, next_type: closed ? return_type : nil, cleanup: context.cleanup + running, round_cleanup: [],
-              loop_invariants: nil, loop_decreasing: nil, keeping: keeping_round(node, fields, families, inner, context, during),
+              loop_invariants: nil, loop_decreasing: nil, keeping: keeping_round(node, fields, families, inner, context, during ? during.kept : []),
               held: context.held + locals.variables.keys, takes: takes, keeps: keeps
             )
           end
         let raised_count = context.raised.size
         let body = body_statements(node.body, inner, block_context, closed ? return_type : nil)
         unless escapes
-          # An exception leaves the block through the method that calls it, which can have changed what it changes
-          forget_states(context.raised, raised_count)
+          # An exception leaves the block through the method that calls it
+          leave_call(context.raised, raised_count, during)
         end
         unless body.type.is_a?(Types::Bottom)
           check_round(body.locals, block_context, "at the end of the block", node.location)
-          check_keeping(body.locals, block_context, "at the end of the block", node.location)
+          check_keeping(body.locals, block_context.keeping, "at the end of the block", node.location)
         end
         if open
           infer(return_type, widen(Types.union([body.type] + nexts.to_a)), free, inferred)
@@ -6263,6 +6351,10 @@ module Parfe
             reasons << "its block keeps `#{object.name}`, which the block of the parent does not"
           end
         end
+        # They show that the block keeps it where it leaves only where the parent says what holds there
+        if child.leaves && !parent.leaves
+          reasons << "it says what holds where its block leaves it, which the parent does not"
+        end
         reasons.dup
       end
 
@@ -6490,21 +6582,68 @@ module Parfe
       # methods that the block calls keep them, and a block that assigns the fields of `self` is given to a call of a
       # method of the program or of `new`, where each round of the block ends with them, however it ends. The block can
       # leave the method too, by an exception, `break`, or `return` of the caller: the `ensure` clauses run then, from
-      # the state after the block, and the method is left with the invariants after them.
-      private def after_block(locals :: Locals, location :: Location, context :: Context) → Locals
+      # the state after the block, and the method is left with the invariants after them, and with what it says of that
+      # state, `blk leaves ensures φ`. `during` is what the method of a call that is given the block does while it runs.
+      private def after_block(locals :: Locals, location :: Location, context :: Context, during = nil :: During?) → Locals
         let held = held_state(locals, context)
         let forgotten = held.reduce(locals.call_block(@verifier.changing_families)) do |current, (family, object, value)|
           current.assume(SMT.equality(current.read(family, object), value))
         end
         let frame = context.frame
         let after = frame ? assume_invariants(frame, forgotten) : forgotten
-        if context.cleanup.any? { |cleanup| cleanup.is_a?(Cleanup) }
-          let left = after_cleanup(after, context.cleanup, "the block of the method leaves it", location)
+        let clauses = frame ? leaves_clauses(frame.node) : ([] :: frozen Array⟨AST::LeavesNode⟩)
+        if !clauses.empty? || context.cleanup.any? { |cleanup| cleanup.is_a?(Cleanup) || !cleanup.leaving.nil? }
+          let left = after_cleanup(block_left(locals, !clauses.empty?, during, context), context.cleanup, "the block of the method leaves it", location)
           if left && frame
             check_invariants(frame, left, "when the block of `#{frame.method.name}` leaves it", location)
+            let scope = exit_scope(frame, left, nil)
+            let known = leaving(frame, left)
+            clauses.each do |clause|
+              prove_left(frame, known, clause.formula, scope, "`#{text_of(clause.formula)}` does not hold when the block of `#{frame.method.name}` leaves it", location)
+            end
           end
         end
         after
+      end
+
+      # The state where the block of the method leaves it. The callers show that the block keeps what the method says
+      # there too where the method has `blk leaves`, `keeping`, and only where its rounds end elsewhere. A method that
+      # the block is given to, as `during` says, has changed what it changes before it calls the block.
+      private def block_left(locals :: Locals, keeping :: bool, during :: During?, context :: Context) → Locals
+        let changed = during ? during.families : ([] :: frozen Array⟨frozen String⟩)
+        let held = keeping ? held_state(locals, context).reject { |family, _object, _value| changed.include?(family) } : new Array⟨[frozen String, SMT::term, SMT::term]⟩()
+        let forgotten = held.reduce(locals.call_block(@verifier.changing_families)) do |current, (family, object, value)|
+          current.assume(SMT.equality(current.read(family, object), value))
+        end
+        let left = method_left(forgotten, [], during ? during.leaving : nil)
+        let frame = context.frame
+        frame ? assume_invariants(frame, left) : left
+      end
+
+      private pure def leaves_clauses(node :: AST::DefNode) → frozen Array⟨AST::LeavesNode⟩
+        node.contract.filter_map { |clause| clause.is_a?(AST::LeavesNode) ? clause : nil }
+      end
+
+      # A call of a method with `blk leaves`, whose names are those of its contract
+      private def leaving_call(method :: MethodDefinition, during :: During, receiver_type :: Types::ty, arguments :: view Array⟨AST::node⟩, values :: view Hash⟨Integer | Symbol, SMT::term⟩, locals :: Locals) → Leaving?
+        let receiver = during.receiver
+        unless receiver
+          return nil
+        end
+        new Leaving(
+          method: method, receiver: new Bound(term: receiver.bound.term, type: receiver_type), parameters: parameter_bounds(method, arguments, locals, values),
+          entry: locals, kept: during.kept, known: during.single && exact?(method)
+        )
+      end
+
+      # A method that gives its block to one with `blk leaves` says `blk leaves` too, so that its callers show that the
+      # block keeps what that one says where the block leaves
+      private pure def check_leaving_given(during :: During, callee :: view String, given :: Symbol, context :: Context, location :: Location) → void
+        let leaving = during.leaving
+        let frame = context.frame
+        if leaving && !leaving.kept.empty? && frame && leaves_clauses(frame.node).empty?
+          error("`#{given}` is given to `#{callee}`, which says what holds where its block leaves it, so `#{frame.method.name}` says it too: `#{given} leaves ensures φ`", location)
+        end
       end
 
       # `blk takes` of a method of the program, as `blk takes nodes`, says what the method gives its block, of the
@@ -6786,6 +6925,8 @@ module Parfe
             if condition
               translate(condition, entry_scope, new Shared::Table⟨frozen String, SMT::term⟩(), true)
             end
+          when AST::LeavesNode
+            translate(clause.formula, exit_scope(frame, locals, nil), new Shared::Table⟨frozen String, SMT::term⟩(), true)
           end
         end
         frame.initializer ? assume_subclass_invariants(frame, current, true) : assume_invariants(frame, current)
@@ -7596,7 +7737,8 @@ module Parfe
         end
         current = call_exits(method, bound, parameters, pre, current, location, context, returns)
         unless returns
-          return typed.with(locals: current)
+          let known_leaving = known && !extern_method?(method) && exact?(method)
+          return typed.with(locals: known_leaving ? broken_state(method, bound, parameters, pre, current, typed.type) : current)
         end
         let read = arguments.empty? ? @verifier.accessor(object_type, method.name) : nil
         if read
@@ -7637,6 +7779,35 @@ module Parfe
           end
         end
         typed.with(locals: current, value: returned)
+      end
+
+      # The state after a call that a `break` in its block can leave, of a method that says what holds there, as
+      # `blk leaves ensures φ`: the method has returned, with its postconditions, or its block has left it, with φ
+      private def broken_state(method :: MethodDefinition, receiver :: Bound, parameters :: frozen Hash⟨Symbol, Bound⟩, pre :: Locals, current :: Locals, result_type :: Types::ty) → Locals
+        let node = method.node
+        let type_context = method.type_context
+        unless node && type_context && !leaves_clauses(node).empty?
+          return current
+        end
+        let returned = new Bound(term: @verifier.fresh(method.name.to_s, result_type), type: @subtyping.bounded(result_type))
+        let left_scope = new SpecScope(variables: parameters, receiver: receiver, state: pre, post: current, result: nil, type_context: type_context, narrowed: {})
+        let left = new Array⟨SMT::term⟩()
+        let after = new Array⟨SMT::term⟩()
+        node.contract.each do |clause|
+          case clause
+          when AST::EnsuresNode
+            let term = translate(clause.formula, left_scope.with(result: returned), new Shared::Table⟨frozen String, SMT::term⟩(), false)
+            if term
+              after << term
+            end
+          when AST::LeavesNode
+            let term = translate(clause.formula, left_scope, new Shared::Table⟨frozen String, SMT::term⟩(), false)
+            if term
+              left << term
+            end
+          end
+        end
+        current.assume(SMT.disjunction([SMT.conjunction(left), SMT.conjunction(after)]))
       end
 
       # The result of a method that returns `fresh T` is an object that the method created, which was not there before
@@ -8602,8 +8773,8 @@ module Parfe
 
       # The objects that the block keeps, with their states where a round begins, where it changes a field or calls a
       # method that can. The block of the method, which the block can call, keeps what the method says only.
-      private pure def keeping_round(node :: AST::BlockNode, fields :: view Array⟨Symbol⟩, families :: view Array⟨frozen String⟩, locals :: Locals, context :: Context, during :: During?) → fresh Array⟨Keeping⟩
-        unless during && !during.kept.empty? && (!fields.empty? || !families.empty?)
+      private pure def keeping_round(node :: AST::BlockNode, fields :: view Array⟨Symbol⟩, families :: view Array⟨frozen String⟩, locals :: Locals, context :: Context, kept :: view Array⟨Keeping⟩) → fresh Array⟨Keeping⟩
+        unless !kept.empty? && (!fields.empty? || !families.empty?)
           return new Array⟨Keeping⟩()
         end
         var hint = "" :: frozen String
@@ -8612,7 +8783,7 @@ module Parfe
         if frame && parameter && calls_block?(node.body, locals)
           hint = ": it calls the block of `#{frame.method.name}`, which keeps what `#{frame.method.name}` says, as `#{parameter.name} keeps self`".freeze
         end
-        during.kept.map do |keeping|
+        kept.map do |keeping|
           let pairs = kept_state(keeping.bound, locals).map { |family, object| ([family, object, locals.read(family, object)] :: [frozen String, SMT::term, SMT::term]) }
           keeping.with(pairs: pairs, hint: hint)
         end
@@ -8658,9 +8829,9 @@ module Parfe
       end
 
       # That a round of the block has not changed the objects that the method of its call says it keeps, where the
-      # round ends and at `next`
-      private def check_keeping(locals :: Locals, context :: Context, place :: view String, location :: Location) → void
-        context.keeping.each do |keeping|
+      # round ends, at `next`, and, where the method says `blk leaves`, where the block leaves it
+      private def check_keeping(locals :: Locals, kept :: frozen Array⟨Keeping⟩, place :: view String, location :: Location) → void
+        kept.each do |keeping|
           if keeping.pairs.empty?
             next
           end
@@ -9275,7 +9446,9 @@ module Parfe
         let label = receiver ? "`#{text_of(receiver)}`" : "`self`"
         let _first_type, first_method = found.fetch(0)
         new During(
-          families: families.uniq, keeps: keeps, receiver: new Keeping(bound: bound, label: label), callee: method_label(first_method)
+          families: families.uniq, keeps: keeps, receiver: new Keeping(bound: bound, label: label), callee: method_label(first_method),
+          single: found.all? { |_, method| method.owner == first_method.owner && method.singleton == first_method.singleton },
+          blocks: found.filter_map { |_, method| method.overloads.fetch(0).block }
         )
       end
 
