@@ -5721,7 +5721,7 @@ class TypeCheckerTest < Minitest::Test
   def test_models_and_methods
     assert_errors(
       [
-        "55:13: `first->total` is not a model of a parameter: write `first->total`",
+        "55:13: `first.total` is not a model of a parameter: write `first->total`",
         "51:20: `count` is not a model of `Tally`: write `tally.count`",
         "52:19: `keys` is a model of `Tally`: write `tally->keys`",
         "52:32: `keys` is a model of `Tally`: write `tally->keys`",
@@ -5780,10 +5780,10 @@ class TypeCheckerTest < Minitest::Test
 
           def wrong(tally :: Tally, each :: First | Second, first :: First) → Integer
             ensures  tally->count = result
-            ensures  tally->keys = tally->keys
+            ensures  tally.keys = tally.keys
             ensures  tally->missing = 1
-            ensures  each->total = result
-            modifies first->total
+            ensures  each.total = result
+            modifies first.total
             0
           end
         end
@@ -5801,12 +5801,12 @@ class TypeCheckerTest < Minitest::Test
       class Uses
         pure def more(tally :: Tally) → fresh Array⟨Symbol⟩
           ensures result->elements = tally->keys + [:a]
-          tally->keys
+          tally.keys
         end
 
         pure def all(tally :: Tally) → fresh Array⟨Symbol⟩
           ensures result->elements = tally->keys
-          tally->keys
+          tally.keys
         end
       end
     PARFE
