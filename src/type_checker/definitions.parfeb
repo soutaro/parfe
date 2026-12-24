@@ -94,6 +94,7 @@ module Parfe
       name :: Symbol,
       type = nil :: Types::ty?,
       variable = nil :: Symbol?,
+      member = nil :: Symbol?,
       location :: Location
     )
     end
@@ -882,20 +883,23 @@ module Parfe
           when AST::ModelValueNode
             let definition = @classes.fetch(name)
             let existing = definition.models[statement.name]
-            # The specification says what each model changes: two models of one instance variable would change together,
-            # where a method says `modifies` of one
-            let other = definition.models.values.find { |known| known.name != statement.name && known.variable == statement.variable }
+            # The specification says what each model changes: two models of one value would change together, where a
+            # method says `modifies` of one. `@values` and `@values->keys` are the entries and the keys of a `Hash`.
+            let other = definition.models.values.find do |known|
+              known.name != statement.name && known.variable == statement.variable && known.member == statement.member
+            end
             if other
-              error("`#{statement.variable}` is the model `#{other.name}`, and is not another model", statement.variable_location)
+              let part = statement.member ? "#{statement.variable}->#{statement.member}" : statement.variable.to_s
+              error("`#{part}` is the model `#{other.name}`, and is not another model", statement.variable_location)
             end
             if existing && existing.variable
               error("the model `#{statement.name}` already has its instance variable", statement.name_location)
             else
               let declared_model =
                 if existing
-                  existing.with(variable: statement.variable)
+                  existing.with(variable: statement.variable, member: statement.member)
                 else
-                  new Model(name: statement.name, variable: statement.variable, location: statement.name_location)
+                  new Model(name: statement.name, variable: statement.variable, member: statement.member, location: statement.name_location)
                 end
               @classes[name] = definition.with_model(declared_model)
             end
@@ -1175,6 +1179,7 @@ module Parfe
             let variable = name ? definition.instance_variables[name] : nil
             let declaration = @environment.declaration(definition.name)
             let external = declaration ? declaration.extern : false
+            let member = declared_model.member
             # A name alone reads a method of `self` with a formula, and a model. A class of `extern` has the methods that
             # Ruby gives it, and none with a formula.
             if definition.methods.key?(declared_model.name) && !external
@@ -1188,11 +1193,51 @@ module Parfe
               end
             elsif variable.nil?
               error("`#{name}` of the model `#{declared_model.name}` is not declared in the class", declared_model.location)
+            elsif member
+              let member_type = extern_model(variable.type, member)
+              if member_type.nil?
+                error("`#{member}` is not a model of `#{variable.type}`, of a class of `extern`", declared_model.location)
+              elsif member_type != declared
+                error("the model `#{declared_model.name}` is `#{declared}`, and `#{name}->#{member}` is `#{member_type}`", declared_model.location)
+              elsif definition.models.values.any? { |other| other.name != declared_model.name && other.variable == name && whole_part(variable.type, other) == member }
+                error("`#{name}->#{member}` is another model of the class, which is written without `->#{member}`", declared_model.location)
+              end
             elsif shared(variable.type) != shared(declared) && !elements_of?(declared, variable.type) && !entries_of?(declared, variable.type)
               error("the model `#{declared_model.name}` is `#{declared}`, and `#{name}` is `#{variable.type}`", declared_model.location)
             end
           end
         end
+      end
+
+      # The type of the model of the object, of a class of `extern`, or nil where its class has no model of the name
+      private pure def extern_model(object :: Types::ty, name :: Symbol) → Types::ty?
+        unless object.is_a?(Types::ClassInstance)
+          return nil
+        end
+        let definition = @classes[object.name]
+        let declaration = @environment.declaration(object.name)
+        let declared = definition ? definition.models[name] : nil
+        let model_type = declared ? declared.type : nil
+        unless definition && declaration && declaration.extern && model_type
+          return nil
+        end
+        let mapping = new Hash⟨Symbol, Types::ty⟩()
+        definition.type_parameters.each_with_index do |parameter, index|
+          mapping[parameter.name] = object.arguments[index] || new Types::Unknown()
+        end
+        Types.substitute(model_type, mapping)
+      end
+
+      # The model of the object in the instance variable that the model without `->` is, as the entries of a `Hash`
+      private pure def whole_part(object :: Types::ty, declared_model :: Model) → Symbol?
+        let declared = declared_model.type
+        if declared.nil? || declared_model.member
+          return nil
+        end
+        if elements_of?(declared, object)
+          return :elements
+        end
+        entries_of?(declared, object) ? (declared.is_a?(Types::ClassInstance) && declared.name == [:map] ? :entries : :elements) : nil
       end
 
       # Whether the sequence is of the elements of the `Array`: `seq⟨T⟩` of `Array⟨T⟩`

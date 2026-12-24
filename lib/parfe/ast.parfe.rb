@@ -710,8 +710,10 @@ module Parfe
 
     end
 
-    # `model state = @state` in a class body: the instance variable whose value the model is
-    ::Parfe::AST::ModelValueNode = ::Data.define(:name, :name_location, :variable, :variable_location, :location); class ::Parfe::AST::ModelValueNode
+    # `model state = @state` in a class body: the instance variable whose value the model is, or `model keys =
+    # @values->keys`, whose `member` is the model of the object in the instance variable, of a class of `extern`
+    ::Parfe::AST::ModelValueNode = ::Data.define(:name, :name_location, :variable, :variable_location, :member, :location); class ::Parfe::AST::ModelValueNode; def initialize(name:, name_location:, variable:, variable_location:, member: nil, location:) = super(name: name, name_location: name_location, variable: variable, variable_location: variable_location, member: member, location: location)
+
 
 
 

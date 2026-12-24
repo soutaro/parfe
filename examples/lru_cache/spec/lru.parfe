@@ -12,17 +12,8 @@ module LRU
         keys[keys.size - 1] ∉ members(keys.first(keys.size - 1))
     decreases keys.size
 
-  # The keys of `keys` without `key`, in their order
-  measure without(keys :: seq⟨Symbol⟩, key :: Symbol) → seq⟨Symbol⟩ ≜
-    if keys = []
-      then []
-      else without(keys.first(keys.size - 1), key) + (if keys[keys.size - 1] = key
-        then []
-        else [keys[keys.size - 1]])
-    decreases keys.size
-
   # The keys after a use of `key`: it is the last, and the others keep their order
-  measure used(keys :: seq⟨Symbol⟩, key :: Symbol) → seq⟨Symbol⟩ ≜ without(keys, key) + [key]
+  measure used(keys :: seq⟨Symbol⟩, key :: Symbol) → seq⟨Symbol⟩ ≜ keys - {key} + [key]
 
   # All the keys of the uses, in the order of the last use of each
   measure order(uses :: seq⟨Symbol⟩) → seq⟨Symbol⟩ ≜

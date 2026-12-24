@@ -90,7 +90,8 @@ module Parfe
 
     # `model state :: T` with `model state = @state`: a name that the contracts read for the value of the instance
     # variable. `type` is nil without the declaration, and `variable` without the instance variable.
-    ::Parfe::TypeChecker::Model = ::Data.define(:name, :type, :variable, :location); class ::Parfe::TypeChecker::Model; def initialize(name:, type: nil, variable: nil, location:) = super(name: name, type: type, variable: variable, location: location)
+    ::Parfe::TypeChecker::Model = ::Data.define(:name, :type, :variable, :member, :location); class ::Parfe::TypeChecker::Model; def initialize(name:, type: nil, variable: nil, member: nil, location:) = super(name: name, type: type, variable: variable, member: member, location: location)
+
 
 
 
@@ -882,20 +883,23 @@ module Parfe
           when ::Parfe::AST::ModelValueNode
             definition = @classes.fetch(name)
             existing = definition.models[statement.name]
-            # The specification says what each model changes: two models of one instance variable would change together,
-            # where a method says `modifies` of one
-            other = definition.models.values.find { |known| known.name != statement.name && known.variable == statement.variable }
+            # The specification says what each model changes: two models of one value would change together, where a
+            # method says `modifies` of one. `@values` and `@values->keys` are the entries and the keys of a `Hash`.
+            other = definition.models.values.find do |known|
+              known.name != statement.name && known.variable == statement.variable && known.member == statement.member
+            end
             if other
-              error("`#{statement.variable}` is the model `#{other.name}`, and is not another model", statement.variable_location)
+              part = statement.member ? "#{statement.variable}->#{statement.member}" : statement.variable.to_s
+              error("`#{part}` is the model `#{other.name}`, and is not another model", statement.variable_location)
             end
             if existing && existing.variable
               error("the model `#{statement.name}` already has its instance variable", statement.name_location)
             else
               declared_model =
                 if existing
-                  existing.with(variable: statement.variable)
+                  existing.with(variable: statement.variable, member: statement.member)
                 else
-                  ::Parfe::TypeChecker::Model.new(name: statement.name, variable: statement.variable, location: statement.name_location)
+                  ::Parfe::TypeChecker::Model.new(name: statement.name, variable: statement.variable, member: statement.member, location: statement.name_location)
                 end
               @classes[name] = definition.with_model(declared_model)
             end
@@ -1175,6 +1179,7 @@ module Parfe
             variable = name ? definition.instance_variables[name] : nil
             declaration = @environment.declaration(definition.name)
             external = declaration ? declaration.extern : false
+            member = declared_model.member
             # A name alone reads a method of `self` with a formula, and a model. A class of `extern` has the methods that
             # Ruby gives it, and none with a formula.
             if definition.methods.key?(declared_model.name) && !external
@@ -1188,11 +1193,51 @@ module Parfe
               end
             elsif variable.nil?
               error("`#{name}` of the model `#{declared_model.name}` is not declared in the class", declared_model.location)
+            elsif member
+              member_type = extern_model(variable.type, member)
+              if member_type.nil?
+                error("`#{member}` is not a model of `#{variable.type}`, of a class of `extern`", declared_model.location)
+              elsif member_type != declared
+                error("the model `#{declared_model.name}` is `#{declared}`, and `#{name}->#{member}` is `#{member_type}`", declared_model.location)
+              elsif definition.models.values.any? { |other| other.name != declared_model.name && other.variable == name && whole_part(variable.type, other) == member }
+                error("`#{name}->#{member}` is another model of the class, which is written without `->#{member}`", declared_model.location)
+              end
             elsif shared(variable.type) != shared(declared) && !elements_of?(declared, variable.type) && !entries_of?(declared, variable.type)
               error("the model `#{declared_model.name}` is `#{declared}`, and `#{name}` is `#{variable.type}`", declared_model.location)
             end
           end
         end
+      end
+
+      # The type of the model of the object, of a class of `extern`, or nil where its class has no model of the name
+      private def extern_model(object, name)
+        unless object.is_a?(::Parfe::TypeChecker::Types::ClassInstance)
+          return nil
+        end
+        definition = @classes[object.name]
+        declaration = @environment.declaration(object.name)
+        declared = definition ? definition.models[name] : nil
+        model_type = declared ? declared.type : nil
+        unless definition && declaration && declaration.extern && model_type
+          return nil
+        end
+        mapping = ::Hash.new()
+        definition.type_parameters.each_with_index do |parameter, index|
+          mapping[parameter.name] = object.arguments[index] || ::Parfe::TypeChecker::Types::Unknown.new()
+        end
+        ::Parfe::TypeChecker::Types.substitute(model_type, mapping)
+      end
+
+      # The model of the object in the instance variable that the model without `->` is, as the entries of a `Hash`
+      private def whole_part(object, declared_model)
+        declared = declared_model.type
+        if declared.nil? || declared_model.member
+          return nil
+        end
+        if elements_of?(declared, object)
+          return :elements
+        end
+        entries_of?(declared, object) ? (declared.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && declared.name == [:map].freeze ? :entries : :elements) : nil
       end
 
       # Whether the sequence is of the elements of the `Array`: `seq⟨T⟩` of `Array⟨T⟩`

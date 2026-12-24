@@ -1878,12 +1878,14 @@ module Parfe
       ) -> self
     end
 
-    # `model state = @state` in a class body: the instance variable whose value the model is
+    # `model state = @state` in a class body: the instance variable whose value the model is, or `model keys =
+    # @values->keys`, whose `member` is the model of the object in the instance variable, of a class of `extern`
     class ModelValueNode < Data
       attr_reader name: Symbol
       attr_reader name_location: Location
       attr_reader variable: Symbol
       attr_reader variable_location: Location
+      attr_reader member: Symbol?
       attr_reader location: Location
 
       def self.new: (
@@ -1891,6 +1893,7 @@ module Parfe
         name_location: Location,
         variable: Symbol,
         variable_location: Location,
+        ?member: Symbol?,
         location: Location
       ) -> ModelValueNode
 
@@ -1899,6 +1902,7 @@ module Parfe
         ?name_location: Location,
         ?variable: Symbol,
         ?variable_location: Location,
+        ?member: Symbol?,
         ?location: Location
       ) -> self
     end

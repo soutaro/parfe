@@ -5,105 +5,51 @@ module LRU
     (distinct(rest + [last]) ⇔ distinct(rest) ∧ last ∉ members(rest))
   end
 
-  lemma members_at: ∀ keys :: seq⟨Symbol⟩, i :: Integer. 0 ≤ i < keys.size ⇒ keys[i] ∈ members(keys)
-    decreases keys.size
-    case keys
-    when []
-      show false
-    when rest + [last]
-      if i = rest.size
-        show keys[i] = last ∧ members(keys) = members(rest) ∪ {last} ∧ keys[i] ∈ members(keys)
-      else
-        assert rest[i] ∈ members(rest) by members_at(rest, i)
-        show keys[i] = rest[i] ∧ members(keys) = members(rest) ∪ {last} ∧ keys[i] ∈ members(keys)
-      end
-    end
-  end
-
-  lemma absent: ∀ keys :: seq⟨Symbol⟩, key :: Symbol. (∀ k ∈ keys. k ≠ key) ⇒ key ∉ members(keys)
-    decreases keys.size
-    case keys
-    when []
-      show key ∉ members(keys)
-    when rest + [last]
-      assert keys[rest.size] = last ∧ (∀ k ∈ rest. k ≠ key)
-      assert key ∉ members(rest) by absent(rest, key)
-      show members(keys) = members(rest) ∪ {last} ∧ key ∉ members(keys)
-    end
-  end
-
   lemma without_absent: ∀ keys :: seq⟨Symbol⟩, key :: Symbol.
-    key ∉ members(keys) ⇒ without(keys, key) = keys
+    key ∉ members(keys) ⇒ keys - {key} = keys
     decreases keys.size
     case keys
     when []
-      show without(keys, key) = keys
+      show keys - {key} = keys
     when rest + [last]
-      assert without(rest, key) = rest by without_absent(rest, key)
-      show without(keys, key) = without(rest, key) + [last] = keys
+      assert rest - {key} = rest by without_absent(rest, key)
+      show keys - {key} = rest - {key} + [last] = keys
     end
   end
 
   lemma members_without: ∀ keys :: seq⟨Symbol⟩, key :: Symbol.
-    members(without(keys, key)) = members(keys) - {key}
+    members(keys - {key}) = members(keys) - {key}
     decreases keys.size
     case keys
     when []
-      show members(without(keys, key)) = members(keys) - {key}
+      show members(keys - {key}) = members(keys) - {key}
     when rest + [last]
-      assert members(without(rest, key)) = members(rest) - {key} by members_without(rest, key)
+      assert members(rest - {key}) = members(rest) - {key} by members_without(rest, key)
       if last = key
-        show members(without(keys, key)) = members(without(rest, key)) = members(keys) - {key}
+        show members(keys - {key}) = members(rest - {key}) = members(keys) - {key}
       else
-        assert members(without(rest, key) + [last]) = members(without(rest, key)) ∪ {last}
-          by snoc(without(rest, key), last)
-        show members(without(keys, key)) =
-          members(without(rest, key)) ∪ {last} =
-          members(keys) - {key}
+        assert members(rest - {key} + [last]) = members(rest - {key}) ∪ {last}
+          by snoc(rest - {key}, last)
+        show members(keys - {key}) = members(rest - {key}) ∪ {last} = members(keys) - {key}
       end
     end
   end
 
   lemma distinct_without: ∀ keys :: seq⟨Symbol⟩, key :: Symbol.
-    distinct(keys) ⇒ distinct(without(keys, key))
+    distinct(keys) ⇒ distinct(keys - {key})
     decreases keys.size
     case keys
     when []
-      show distinct(without(keys, key))
+      show distinct(keys - {key})
     when rest + [last]
-      assert distinct(without(rest, key)) by distinct_without(rest, key)
+      assert distinct(rest - {key}) by distinct_without(rest, key)
       if last = key
-        show without(keys, key) = without(rest, key) ∧ distinct(without(rest, key))
+        show keys - {key} = rest - {key} ∧ distinct(rest - {key})
       else
-        assert members(without(rest, key)) = members(rest) - {key} by members_without(rest, key)
-        assert distinct(without(rest, key) + [last]) by snoc(without(rest, key), last)
-        show without(keys, key) = without(rest, key) + [last] ∧
-          distinct(without(rest, key) + [last])
+        assert members(rest - {key}) = members(rest) - {key} by members_without(rest, key)
+        assert distinct(rest - {key} + [last]) by snoc(rest - {key}, last)
+        show keys - {key} = rest - {key} + [last] ∧ distinct(rest - {key} + [last])
       end
-    end
-  end
-
-  # Where `key` is at `i` only, the keys without it are those before it and those after it
-  lemma without_at: ∀ before :: seq⟨Symbol⟩, key :: Symbol, after :: seq⟨Symbol⟩.
-    distinct(before + [key] + after) ⇒ without(before + [key] + after, key) = before + after
-    decreases after.size
-    case after
-    when []
-      assert distinct(before + [key]) ⇔ distinct(before) ∧ key ∉ members(before)
-        by snoc(before, key)
-      assert without(before, key) = before by without_absent(before, key)
-      show without(before + [key] + after, key) = without(before, key) = before + after
-    when rest + [last]
-      assert before + [key] + after = before + [key] + rest + [last]
-      assert distinct(before + [key] + rest) ∧ last ∉ members(before + [key] + rest)
-        by snoc(before + [key] + rest, last)
-      assert without(before + [key] + rest, key) = before + rest by without_at(before, key, rest)
-      assert (before + [key] + rest)[before.size] = key
-      assert (before + [key] + rest)[before.size] ∈ members(before + [key] + rest)
-        by members_at(before + [key] + rest, before.size)
-      show without(before + [key] + after, key) =
-        without(before + [key] + rest, key) + [last] =
-        before + after
     end
   end
 
@@ -133,10 +79,6 @@ module LRU
     end
   end
 
-  lemma without_snoc: ∀ rest :: seq⟨Symbol⟩, last, key :: Symbol.
-    without(rest + [last], key) = without(rest, key) + (if last = key then [] else [last])
-  end
-
   # The last `n + 1` elements of `s + [x]`
   lemma last_snoc: ∀ s :: seq⟨Symbol⟩, x :: Symbol, n :: Integer.
     0 ≤ n ≤ s.size ⇒ (s + [x]).last(n + 1) = s.last(n) + [x]
@@ -146,39 +88,17 @@ module LRU
     0 ≤ n ≤ t.size ⇒ (s + t).last(n) = t.last(n)
   end
 
-  lemma without_append: ∀ s, t :: seq⟨Symbol⟩, key :: Symbol.
-    without(s + t, key) = without(s, key) + without(t, key)
-    decreases t.size
-    case t
-    when []
-      show s + t = s ∧ without(t, key) = []
-    when rest + [last]
-      assert s + t = s + rest + [last]
-      assert without(s + rest, key) = without(s, key) + without(rest, key)
-        by without_append(s, rest, key)
-      assert without(s + rest + [last], key) = without(s + rest, key) + (if last = key
-        then []
-        else [last])
-        by without_snoc(s + rest, last, key)
-      assert without(rest + [last], key) = without(rest, key) + (if last = key then [] else [last])
-        by without_snoc(rest, last, key)
-      show without(s + t, key) =
-        without(s + rest, key) + (if last = key then [] else [last]) =
-        without(s, key) + without(t, key)
-    end
-  end
-
   lemma without_size: ∀ keys :: seq⟨Symbol⟩, key :: Symbol.
     distinct(keys) ⇒
-      without(keys, key).size = (if key ∈ members(keys) then keys.size - 1 else keys.size)
+      (keys - {key}).size = (if key ∈ members(keys) then keys.size - 1 else keys.size)
     decreases keys.size
     case keys
     when []
-      show without(keys, key) = [] ∧ key ∉ members(keys)
+      show (keys - {key}).size = (if key ∈ members(keys) then keys.size - 1 else keys.size)
     when rest + [last]
-      assert without(rest, key).size = (if key ∈ members(rest) then rest.size - 1 else rest.size)
+      assert (rest - {key}).size = (if key ∈ members(rest) then rest.size - 1 else rest.size)
         by without_size(rest, key)
-      show without(keys, key).size = (if key ∈ members(keys) then keys.size - 1 else keys.size)
+      show (keys - {key}).size = (if key ∈ members(keys) then keys.size - 1 else keys.size)
     end
   end
 
@@ -203,24 +123,21 @@ module LRU
     let kept = all.last(capacity)
     assert all = old + kept
     assert distinct(kept) by distinct_end(old, kept)
-    assert without(all, key) = without(old, key) + without(kept, key)
-      by without_append(old, kept, key)
-    assert without(kept, key).size = (if key ∈ members(kept) then kept.size - 1 else kept.size)
+    assert all - {key} = old - {key} + (kept - {key})
+    assert (kept - {key}).size = (if key ∈ members(kept) then kept.size - 1 else kept.size)
       by without_size(kept, key)
     if all.size ≤ capacity
       show kept = all
     else
-      assert kept.size = capacity ∧ without(kept, key).size ≥ capacity - 1
-      assert (without(old, key) + without(kept, key)).last(capacity - 1) = without(kept, key).last(
-        capacity - 1
-      )
-        by last_append(without(old, key), without(kept, key), capacity - 1)
-      assert used(kept, key).last(capacity) = without(kept, key).last(capacity - 1) + [key]
-        by last_snoc(without(kept, key), key, capacity - 1)
-      assert used(all, key).last(capacity) = without(all, key).last(capacity - 1) + [key]
-        by last_snoc(without(all, key), key, capacity - 1)
+      assert kept.size = capacity ∧ (kept - {key}).size ≥ capacity - 1
+      assert (old - {key} + (kept - {key})).last(capacity - 1) = (kept - {key}).last(capacity - 1)
+        by last_append(old - {key}, kept - {key}, capacity - 1)
+      assert used(kept, key).last(capacity) = (kept - {key}).last(capacity - 1) + [key]
+        by last_snoc(kept - {key}, key, capacity - 1)
+      assert used(all, key).last(capacity) = (all - {key}).last(capacity - 1) + [key]
+        by last_snoc(all - {key}, key, capacity - 1)
       show used(kept, key).last(capacity) =
-        without(kept, key).last(capacity - 1) + [key] =
+        (kept - {key}).last(capacity - 1) + [key] =
         used(all, key).last(capacity)
     end
   end
@@ -232,11 +149,11 @@ module LRU
       show distinct(order(uses))
     when rest + [last]
       assert distinct(order(rest)) by distinct_order(rest)
-      assert distinct(without(order(rest), last)) by distinct_without(order(rest), last)
-      assert members(without(order(rest), last)) = members(order(rest)) - {last}
+      assert distinct(order(rest) - {last}) by distinct_without(order(rest), last)
+      assert members(order(rest) - {last}) = members(order(rest)) - {last}
         by members_without(order(rest), last)
-      assert distinct(without(order(rest), last) + [last]) by snoc(without(order(rest), last), last)
-      show order(uses) = without(order(rest), last) + [last] ∧ distinct(order(uses))
+      assert distinct(order(rest) - {last} + [last]) by snoc(order(rest) - {last}, last)
+      show order(uses) = order(rest) - {last} + [last] ∧ distinct(order(uses))
     end
   end
 
@@ -260,49 +177,49 @@ module LRU
 
   class Cache
     let @capacity :: Integer
-    let @keys :: own Array⟨Symbol⟩
     let @values :: own Hash⟨Symbol, frozen String⟩
 
     model capacity = @capacity
-    model keys = @keys
+    model keys = @values->keys
     model values = @values
 
     def initialize(capacity)
       @capacity = capacity
-      @keys = new Array⟨Symbol⟩
       @values = new Hash⟨Symbol, frozen String⟩
     end
 
     def size
-      @keys.size
+      @values.size
     end
 
     def to_a
-      @keys.dup
+      @values.keys
     end
 
     def read(key)
       let value = @values[key]
-      use(key) if value
+      if value
+        assert (keys - {key}).size = (if key ∈ members(keys) then keys.size - 1 else keys.size)
+          by without_size(keys, key)
+        put(key, value)
+      end
       value
     end
 
     def write(key, value)
-      if @values[key]
-        use(key)
-        assert keys.last(capacity) = keys
-      else
-        assert without(keys, key) = keys by without_absent(keys, key)
+      if @values[key].nil?
+        assert keys - {key} = keys by without_absent(keys, key)
         assert used(keys, key).last(capacity) = (if keys.size = capacity
           then keys.last(capacity - 1)
           else keys) + [key]
-        evict if @keys.size == @capacity
-        assert members(keys + [key]) = members(keys) ∪ {key} ∧ distinct(keys + [key])
-          by snoc(keys, key)
-        @keys << key
+        evict if @values.size == @capacity
+        assert keys - {key} = keys by without_absent(keys, key)
+      else
+        assert (keys - {key}).size = (if key ∈ members(keys) then keys.size - 1 else keys.size)
+          by without_size(keys, key)
       end
-      assert members(keys) = values.keys ∪ {key}
-      @values[key] = value
+      put(key, value)
+      assert keys.last(capacity) = keys
     end
 
     def fetch(key, &blk)
@@ -318,41 +235,31 @@ module LRU
 
     def shrink(count, &blk)
       decreases keys.size
-      return if @keys.size <= count
-      let key = @keys.fetch(0)
-      let value = @values.fetch(key)
+      return if @values.size <= count
       assert keys = [keys[0]] + keys.last(keys.size - 1)
       assert keys.last(keys.size - 1).last(count) = keys.last(count)
         by last_append([keys[0]], keys.last(keys.size - 1), count)
-      evict
+      let key, value = evict
       yield key, value
       shrink(count, &blk)
     end
 
-    # Puts the key after the others
-    private def use(key :: Symbol) → void
-      requires key ∈ values
-      modifies keys
-      ensures  keys′ = used(keys, key) ∧ (keys′).size = keys.size
-      ensures  values′ = values
-      let index = @keys.index { |other| other == key }
-      if index.nil?
-        assert key ∉ members(keys) by absent(keys, key)
-        return
-      end
-      assert keys = keys.first(index) + [key] + keys.last(keys.size - index - 1)
-      assert without(keys, key) = keys.first(index) + keys.last(keys.size - index - 1)
-        by without_at(keys.first(index), key, keys.last(keys.size - index - 1))
-      assert distinct(without(keys, key)) by distinct_without(keys, key)
-      assert members(without(keys, key)) = members(keys) - {key} by members_without(keys, key)
-      assert members(used(keys, key)) = members(keys) ∧ distinct(used(keys, key))
-        by snoc(without(keys, key), key)
-      @keys.delete_at(index)
-      @keys << key
+    # Gives the key the value, after the others
+    private def put(key :: Symbol, value :: frozen String) → void
+      requires (keys - {key}).size < capacity
+      modifies keys, values
+      ensures  keys′ = used(keys, key)
+      ensures  values′ = values + {key => value}
+      assert distinct(keys - {key}) by distinct_without(keys, key)
+      assert members(keys - {key}) = members(keys) - {key} by members_without(keys, key)
+      assert members(used(keys, key)) = members(keys) ∪ {key} ∧ distinct(used(keys, key))
+        by snoc(keys - {key}, key)
+      @values.delete(key)
+      @values[key] = value
     end
 
     # Takes the key out that was used least recently
-    private def evict → void
+    private def evict → [Symbol, frozen String]
       requires keys.size > 0
       modifies keys, values
       ensures  keys′ = keys.last(keys.size - 1)
@@ -362,8 +269,9 @@ module LRU
         distinct(keys.last(keys.size - 1)) ∧
         keys[0] ∉ members(keys.last(keys.size - 1))
         by cons(keys[0], keys.last(keys.size - 1))
-      let key = @keys.shift
-      @values.delete(key) if key
+      let pair = @values.shift
+      raise "the cache is empty" unless pair
+      pair
     end
   end
 end

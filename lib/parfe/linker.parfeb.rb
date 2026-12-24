@@ -396,15 +396,16 @@ module Parfe
         end
         whole = specified.any? { |target| target.is_a?(::Parfe::AST::Spec::Self) }
         named = specified.filter_map { |target| target.is_a?(::Parfe::AST::Spec::Variable) ? target.name : nil }
-        models = ::Hash.new()
+        # The models of each instance variable, as `keys` and `values` of one `Hash`
+        models = ::Array.new()
         hidden = ::Array.new()
         members.each do |statement|
           if statement.is_a?(::Parfe::AST::ModelValueNode)
-            models[statement.variable] = statement.name
+            models << statement
           end
         end
         members.each do |statement|
-          if statement.is_a?(::Parfe::AST::InstanceVariableDeclarationNode) && statement.kind == :var && !models.key?(statement.name)
+          if statement.is_a?(::Parfe::AST::InstanceVariableDeclarationNode) && statement.kind == :var && models.none? { |model_node| model_node.variable == statement.name }
             hidden << statement.name
           end
         end
@@ -415,11 +416,11 @@ module Parfe
               if target.receiver
                 false
               else
-                model_name = models[target.name]
-                hidden.include?(target.name) || whole || (model_name ? named.include?(model_name) : false)
+                hidden.include?(target.name) || whole ||
+                  models.any? { |model_node| model_node.variable == target.name && named.include?(model_node.name) }
               end
             when ::Parfe::AST::Spec::Variable
-              named.include?(target.name) || (whole && models.values.include?(target.name))
+              named.include?(target.name) || (whole && models.any? { |model_node| model_node.name == target.name })
             when ::Parfe::AST::Spec::Self
               whole
             else

@@ -508,8 +508,8 @@ class ExamplesTest < Minitest::Test
     )
   ]
 
-  USE = "        use(key)\n        assert keys.last(capacity) = keys\n"
-  USED = "the postcondition `keys′ = used(keys, key) ∧ (keys′).size = keys.size` of `use` does not hold"
+  # The end of the branch of `write` of a key that is there
+  THERE = "          by without_size(keys, key)\n      end\n"
   WRITTEN = "the postcondition `keys′ = used(keys, key).last(capacity)` of `write` does not hold"
   FETCHED = "the postcondition `keys′ = used(keys, key).last(capacity)` of `fetch` does not hold"
 
@@ -524,42 +524,46 @@ class ExamplesTest < Minitest::Test
     ),
     Change.new(
       name: "read does not use the key",
-      from: "      use(key) if value\n",
-      to: "",
+      from: "          by without_size(keys, key)\n        put(key, value)\n",
+      to: "          by without_size(keys, key)\n",
       error: "the postcondition `keys′ = (if key ∈ values then used(keys, key) else keys)` of `read` does not hold"
     ),
-    Change.new(name: "write does not use a key that is there", from: USE, to: "", error: WRITTEN),
+    Change.new(
+      name: "write does not use a key that is there",
+      from: THERE,
+      to: THERE.sub("      end\n", "        @values[key] = value\n        return\n      end\n"),
+      error: WRITTEN
+    ),
     Change.new(
       name: "write leaves the value of a key that is there",
-      from: USE,
-      to: "#{USE}        return\n",
+      from: THERE,
+      to: THERE.sub("      end\n", "        put(key, @values.fetch(key))\n        return\n      end\n"),
       error: "the postcondition `(values′)[key] = value ∧ (values′).keys = members(keys′)` of `write` does not hold"
     ),
     Change.new(
       name: "write takes a key out one write late",
-      from: "evict if @keys.size == @capacity",
-      to: "evict if @keys.size > @capacity",
-      error: WRITTEN
+      from: "evict if @values.size == @capacity",
+      to: "evict if @values.size > @capacity",
+      error: "the precondition `(keys - {key}).size < capacity` of `put` does not hold"
     ),
     Change.new(
       name: "write takes a key out of a cache that is not full",
-      from: "evict if @keys.size == @capacity",
+      from: "evict if @values.size == @capacity",
       to: "evict",
       error: "the precondition `keys.size > 0` of `evict` does not hold"
     ),
     Change.new(
-      name: "evict takes the key out that was used last",
-      from: "@keys.shift",
-      to: "@keys.pop",
-      error: "the postcondition `keys′ = keys.last(keys.size - 1)` of `evict` does not hold"
+      name: "put leaves the key at its place",
+      from: "      @values.delete(key)\n",
+      to: "",
+      error: "the postcondition `keys′ = used(keys, key)` of `put` does not hold"
     ),
     Change.new(
-      name: "evict keeps the value",
-      from: "      @values.delete(key) if key\n",
-      to: "",
-      error: "the postcondition `values′ = values - {keys[0]}` of `evict` does not hold"
+      name: "put takes the first key out",
+      from: "@values.delete(key)",
+      to: "@values.shift",
+      error: "the postcondition `keys′ = used(keys, key)` of `put` does not hold"
     ),
-    Change.new(name: "use takes the first key out", from: "@keys.delete_at(index)", to: "@keys.delete_at(0)", error: USED),
     Change.new(
       name: "fetch makes the value of a key that is there",
       from: "return found",
@@ -569,20 +573,20 @@ class ExamplesTest < Minitest::Test
     Change.new(name: "fetch does not keep the value", from: "      write(key, value)\n", to: "", error: FETCHED),
     Change.new(
       name: "shrink leaves one key more",
-      from: "@keys.size <= count",
-      to: "@keys.size <= count + 1",
+      from: "@values.size <= count",
+      to: "@values.size <= count + 1",
       error: "the postcondition `keys′ = keys.last(count)` of `shrink` does not hold"
     ),
     Change.new(
       name: "fetch takes a key out before it makes the value",
       from: "      let value = yield\n      write(key, value)\n",
-      to: "      evict if @keys.size == @capacity\n      let value = yield\n      write(key, value)\n",
+      to: "      evict if @values.size == @capacity\n      let value = yield\n      write(key, value)\n",
       error: "`keys′ = keys ∧ values′ = values` does not hold when the block of `fetch` leaves it"
     ),
     Change.new(
       name: "shrink gives the block a key that is still there",
-      from: "      evict\n      yield key, value\n",
-      to: "      yield key, value\n      evict\n",
+      from: "      let key, value = evict\n      yield key, value\n",
+      to: "      let key = @values.keys.fetch(0)\n      yield key, @values.fetch(key)\n      evict\n",
       error: "`count ≤ (keys′).size < keys.size` does not hold when the block of `shrink` leaves it"
     ),
     Change.new(name: "shrink gives the block nothing", from: "      yield key, value\n", to: "", error: nil),
