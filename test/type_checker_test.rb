@@ -6141,9 +6141,9 @@ class TypeCheckerTest < Minitest::Test
   def test_texts_of_strings_of_one_encoding
     assert_errors(
       [
-        "19:4: the postcondition `result ⇔ left.text = right.text` of `unknown?` does not hold, when result = false, " \
+        "25:4: the postcondition `result ⇔ left.text = right.text` of `unknown?` does not hold, when result = false, " \
           "left.text = \"A\", right.text = \"A\"",
-        "25:4: the postcondition `left.coding′ = left.coding` of `add` does not hold"
+        "31:4: the postcondition `left.coding′ = left.coding` of `add` does not hold"
       ],
       <<~PARFE
         class Line
@@ -6160,6 +6160,12 @@ class TypeCheckerTest < Minitest::Test
             return false if left.encoding != encoding
             let copy = left.dup
             copy == right
+          end
+
+          def self.different?(left :: String, right :: String) → bool
+            ensures ¬result ⇒ left.text = right.text
+            ensures left.coding = right.coding ⇒ (result ⇔ left.text ≠ right.text)
+            left != right
           end
 
           def self.unknown?(left :: String, right :: String) → bool
@@ -6924,6 +6930,172 @@ class TypeCheckerTest < Minitest::Test
           def self.strings(a :: view Array⟨String⟩, b :: view Array⟨String⟩) → bool
             ensures result ⇔ a.elements = b.elements
             a == b
+          end
+        end
+      PARFE
+    )
+  end
+
+  # What is on the right side of `==` can be any expression, as a call, whose value a proof knows as that of a variable
+  def test_equality_with_calls
+    head = <<~PARFE
+      data Key(name :: Symbol, n :: Integer)
+      end
+
+      class Tag
+      end
+
+      class Loose
+        override pure def ==(other :: unknown) → bool
+          true
+        end
+      end
+
+    PARFE
+    assert_errors([], head + <<~PARFE)
+      class Holder
+        let @tag :: Tag
+        let @names :: frozen Array⟨Symbol⟩
+
+        def initialize(tag :: Tag, names :: frozen Array⟨Symbol⟩) → void
+          @tag = tag
+          @names = names
+        end
+
+        pure def tag → Tag ≜ @tag
+          @tag
+        end
+
+        def symbols(xs :: frozen Array⟨Symbol⟩, ys :: frozen Array⟨Symbol⟩, i :: Integer) → bool
+          requires 0 ≤ i < xs.size ∧ i < ys.size
+          ensures  result ⇔ xs.elements[i] = ys.elements[i]
+          xs[i] == ys.fetch(i)
+        end
+
+        def differ(xs :: frozen Array⟨Symbol⟩, ys :: frozen Array⟨Symbol⟩, i :: Integer) → bool
+          requires 0 ≤ i < xs.size ∧ i < ys.size
+          ensures  result ⇔ xs.elements[i] ≠ ys.elements[i]
+          xs.fetch(i) != ys.fetch(i)
+        end
+
+        def integers(n :: Integer?, m :: Integer) → bool
+          ensures result ⇔ n = m * 2
+          n == m * 2
+        end
+
+        def objects(tag :: Tag, other :: Holder) → bool
+          ensures result ⇔ tag = other.tag
+          tag == other.tag
+        end
+
+        def created(tag :: Tag) → bool
+          ensures ¬result
+          tag == new Tag()
+        end
+
+        def values(key :: Key, name :: Symbol) → bool
+          ensures result ⇔ key = Key(name, 1)
+          key == new Key(name: name, n: 1)
+        end
+
+        def arrays(xs :: frozen Array⟨Symbol⟩, ys :: frozen Array⟨Symbol⟩) → bool
+          ensures result ⇔ xs.elements = ys.elements.first(1)
+          xs == ys.first(1)
+        end
+
+        def fields(xs :: frozen Array⟨Symbol⟩) → bool
+          ensures result ⇔ xs.elements = @names.elements ∨ xs.elements = [:a, :b]
+          xs == @names || xs == [:a, :b]
+        end
+
+        # The array is compared after the right side has changed it
+        def changed(xs :: Array⟨Integer⟩, ys :: frozen Array⟨Integer⟩) → bool
+          modifies xs
+          ensures  result ⇔ xs.elements + [1] = ys.elements
+          xs == begin
+            xs << 1
+            ys
+          end
+        end
+
+        def codings(a :: String, b :: String) → bool
+          ensures result ⇔ a.coding = b.coding ∧ a.text = b.text
+          a.encoding == b.encoding && a == b.dup
+        end
+      end
+    PARFE
+    errors = check(head + <<~PARFE)
+      class Reader
+        def self.floats(n :: Integer?, xs :: frozen Array⟨Integer | Float⟩) → bool
+          requires xs.size > 0
+          ensures  ¬result ⇒ n ≠ xs.elements[0]
+          ensures  result ⇒ n = xs.elements[0]
+          n == xs.fetch(0)
+        end
+
+        def self.integer(n :: Integer?, xs :: frozen Array⟨Loose⟩) → bool
+          requires xs.size > 0
+          ensures  result ⇒ n = xs.elements[0]
+          n == xs.fetch(0)
+        end
+
+        def self.loose(a :: Loose, xs :: frozen Array⟨Loose⟩) → bool
+          requires xs.size > 0
+          ensures  result ⇒ a = xs.elements[0]
+          a == xs.fetch(0)
+        end
+
+        def self.variable⟨T⟩(a :: T, xs :: frozen Array⟨T⟩) → bool
+          requires xs.size > 0
+          ensures  result ⇒ a = xs.elements[0]
+          a == xs.fetch(0)
+        end
+
+        def self.strings(a :: String?, xs :: frozen Array⟨String⟩) → bool
+          requires xs.size > 0
+          ensures  result ⇒ a = xs.elements[0]
+          a == xs.fetch(0)
+        end
+
+        def self.arrays(xs :: frozen Array⟨Integer | Float⟩, ys :: frozen Array⟨Integer⟩) → bool
+          ensures result ⇒ xs.elements = ys.elements
+          xs == ys.first(ys.size)
+        end
+      end
+    PARFE
+    assert_equal(
+      %w[floats floats integer loose variable strings arrays],
+      errors.map { |error| error[/of `(\w+)` does not hold/, 1] }
+    )
+  end
+
+  # `x&.nil?` of nil is nil, and not true
+  def test_safe_navigation_of_predicates
+    assert_errors(
+      [
+        "13:11: `n` is called on `Node | nil`, which can be nil",
+        "19:4: the postcondition `result ≠ nil` of `node?` does not hold, when result = nil"
+      ],
+      <<~PARFE
+        class Node
+          pure def n → Integer
+            1
+          end
+        end
+
+        class Reader
+          def self.read(node :: Node?) → Integer
+            if node&.nil?
+              0
+            else
+              # nil comes here
+              node.n
+            end
+          end
+
+          def self.node?(node :: Node?) → bool?
+            ensures result ≠ nil
+            node&.is_a?(Node)
           end
         end
       PARFE
