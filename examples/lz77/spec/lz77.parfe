@@ -47,13 +47,11 @@ module LZ77
     decreases s.size - i, 0, l
 
   # The tokens of `parse` decode to the bytes
-  lemma parsed(s :: seq⟨Integer⟩)
-    ensures decoded(parse(s, 0)) = s
+  lemma parsed: ∀ s :: seq⟨Integer⟩. decoded(parse(s, 0)) = s
 
   # No tokens that decode to the bytes are fewer than those of `parse`
-  lemma fewest(tokens :: seq⟨token⟩, s :: seq⟨Integer⟩)
-    requires decoded(tokens) = s
-    ensures  tokens.size ≥ parse(s, 0).size
+  lemma fewest: ∀ tokens :: seq⟨token⟩, s :: seq⟨Integer⟩.
+    decoded(tokens) = s ⇒ tokens.size ≥ parse(s, 0).size
 
   # The tokens of `parse` of the bytes
   def self.compress(bytes :: frozen Array⟨Integer⟩) → fresh Array⟨token⟩

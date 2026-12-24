@@ -61,8 +61,8 @@ Each row is one change of `diff.parfeb`, and "Rejected by" is the clause of the 
 | `delete?` always deletes | `ensures result ⇒ i < a.size ∧ distance(words(a->elements), words(b->elements), i + 1, j) = left - 1` of `delete?` |
 | `delete?` takes the insertion where both are of the fewest, which writes other edits | not rejected: they are of the fewest too |
 | `search` stops a front later | the loop invariant `fronts.size ≤ distance(words(a->elements), words(b->elements), 0, 0)` of `search` |
-| `advance_at` reads a diagonal that has no first | `requires first_at(a, b, d, k + 1, right) ∧ right ≤ a.size ∧ right - k - 1 ≤ b.size` of `from_delete` |
-| `advance_at` leaves out the insertions of most diagonals | `requires -b.size < k ∧ left ≤ a.size ∧ left - k + 1 ≤ b.size ⇒ x ≤ left ∨ x = k` of `advanced` |
+| `advance_at` reads a diagonal that has no first | the precondition `right ≤ a.size` of the lemma `from_delete` |
+| `advance_at` leaves out the insertions of most diagonals | the precondition `-b.size < k ∧ left ≤ a.size ∧ left - k + 1 ≤ b.size ⇒ x ≤ left ∨ x = k` of the lemma `advanced` |
 | `back` goes over lines that are not the same | the loop invariant `distance(words(a->elements), words(b->elements), i, i - k) = distance(words(a->elements), words(b->elements), x, x - k)` of `back` |
 | `back` stops before the first line | `ensures 0 < result ∧ 0 < result - k ⇒ words(a->elements)[result - 1] ≠ words(b->elements)[result - k - 1]` of `back` |
 | `diff` does not compare the encodings | `requires prepared(a->elements, b->elements)` of `shortest` |

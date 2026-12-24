@@ -59,5 +59,5 @@ Each row is one change of `topological_sort.parfeb`, and "Rejected by" is the cl
 | `incoming` does not look at the last edge | `ensures result = nil ⇒ (∀ e ∈ edges->elements. e.to = node ⇒ e.from ∉ remaining->elements)` of `incoming` |
 | `next_node` takes a node that an edge from a node that is not sorted goes to | `ensures result is Symbol ⇒ …` of `next_node` |
 | `next_node` goes along the edge, and not back | `requires 0 ≤ seen < walk.size ∧ Edge(walk->elements[seen], walk->elements[walk.size - 1]) ∈ graph.edges->elements` of `closed` |
-| `closed` begins the cycle at the last node of the walk | `requires chain(edges, path) ∧ path.size ≥ 1 ∧ Edge(path[path.size - 1], x) ∈ edges` of `chain_next` |
+| `closed` begins the cycle at the last node of the walk | the precondition `Edge(path[path.size - 1], x) ∈ edges` of the lemma `chain_next` |
 | `closed` stops a node before the node that it began with | `invariant cycle(graph.edges->elements, nodes->elements)` of `Cycle`, where `new` makes the value |

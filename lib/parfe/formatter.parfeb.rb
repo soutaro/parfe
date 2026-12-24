@@ -1775,32 +1775,90 @@ module Parfe
       end
     end
 
-    # A lemma with its clauses, and with its proof and `end` in an implementation
+    # A lemma with its statement and its `decreases`, and with its proof and `end` in an implementation
     private def lemma_doc(node)
 
 
-      parameters = node.parameters.map do |parameter|
-        ty = parameter.type
-        ty ? concat("#{parameter.name} :: ", declared_type_doc(parameter.name, ty)) : text(parameter.name.to_s)
-      end
-      header = concat("lemma #{node.name}", parameters.empty? ? text("".freeze) : concat("(".freeze, join(parameters, ", ".freeze), ")".freeze))
-      contract = node.contract
-      width = clause_width(contract)
+      statement = node.statement
+      limit = node.location.end_pos
+      decreasing = node.decreases
       body = node.body
-      unless body
-        if contract.empty?
-          return header
-        end
-        return concat(header, nest(hardline, lines_doc(contract, node.location.end_pos) { |clause| clause_doc(clause, width) }))
-      end
-      unless body.is_a?(::Array)
+      unless body.nil? || body.is_a?(::Array)
         raise "the proof of a lemma that is not read is not printed".freeze
       end
-      limit = node.location.end_pos
+      header = text("lemma #{node.name}")
+      if statement
+        header = group(header, ":".freeze, lemma_variables_doc(node.parameters), nest(line, lemma_statement_doc(statement, node.parameters.empty?)))
+        first = decreasing || (body ? body[0] : nil)
+        commented, _last_line = with_trailing_comments(header, statement.location, first ? first.location.start_pos : limit)
+        header = commented
+      elsif !node.parameters.empty?
+        header = concat(header, "(".freeze, node.parameters.map { |parameter| parameter.name }.join(", ".freeze), ")".freeze)
+      end
       items = ::Array.new()
-      contract_end = lines_into(items, contract, nil, limit) { |member| clause?(member) ? clause_doc(member, width) : proof_doc(member) }
-      body_end = lines_into(items, body, contract_end, limit) { |member| clause?(member) ? clause_doc(member, width) : proof_doc(member) }
-      body_with_end(header, lines_end(items, limit, body_end))
+      last_line = nil
+      if decreasing
+        take_comments_before(items, decreasing.location.start_pos, nil)
+        doc, decreasing_line = with_trailing_comments(clause_doc(decreasing, 0), decreasing.location, limit)
+        items << [doc, false].freeze
+        last_line = decreasing_line
+      end
+      unless body
+        return items.empty? ? header : concat(header, nest(hardline, lines_end(items, limit, last_line)))
+      end
+      last_line = lines_into(items, body, last_line, limit) { |member| proof_doc(member) }
+      body_with_end(header, lines_end(items, limit, last_line))
+    end
+
+    # ` ∀ s, t :: seq⟨Entry⟩, n :: Integer.` after the name of a lemma, whose lines have as many variables as they can
+    private def lemma_variables_doc(parameters); parameters.freeze
+
+
+      if parameters.empty?
+        return text("".freeze)
+      end
+      parts = [text(" ∀".freeze)].freeze.dup
+      # The variables that are written before one type, which each of them has
+      names = ::Array.new()
+      parameters.each_with_index do |parameter, index|
+        ty = parameter.type
+        unless ty
+          raise "a variable of the statement of a lemma has a type".freeze
+        end
+        names << parameter.name.to_s
+        following = parameters[index + 1]
+        following_type = following ? following.type : nil
+        unless following_type && following_type.location == ty.location
+          variables = concat(names.join(", ".freeze), " :: ".freeze, declared_type_doc(parameter.name, ty), following ? ",".freeze : ".".freeze)
+          parts << (parts.size == 1 ? concat(" ".freeze, variables) : group(line, variables))
+          names.clear
+        end
+      end
+      nest(nest(*parts))
+    end
+
+    # `φ ⇒ ψ` of a lemma, which breaks its lines after `⇒`, and then after the `∧` of what it requires and of what it
+    # shows, each in a column of its own
+    private def lemma_statement_doc(node, closed)
+
+
+      if node.is_a?(::Parfe::AST::Spec::Binary) && node.operator == :"⇒"
+        return group(conjunction_doc(node.left, ::Parfe::Formatter::SPEC_OR), " ⇒".freeze, nest(line, conjunction_doc(node.right, ::Parfe::Formatter::SPEC_IMPLIES)))
+      end
+      # `∀` after the name of a lemma has its variables, so the one of a formula is in parentheses where it has none
+      conjunction_doc(node, closed && node.is_a?(::Parfe::AST::Spec::Quantifier) ? ::Parfe::Formatter::SPEC_IFF : ::Parfe::Formatter::SPEC_QUANTIFIER)
+    end
+
+    # `φ ∧ ψ`, whose operands are in one column where its lines break
+    private def conjunction_doc(node, min)
+
+
+      unless node.is_a?(::Parfe::AST::Spec::Binary) && node.operator == :"∧"
+        return spec_doc(node, min)
+      end
+      operands = [spec_doc(node.right, ::Parfe::Formatter::SPEC_AND + 1)].freeze.dup
+      logical_operands(operands, node.left, :"∧", ::Parfe::Formatter::SPEC_AND)
+      group(join(operands, concat(" ∧".freeze, line)))
     end
 
     # `| premises ⟹ means(n, t)` of a least predicate, and `| premises ⟹ means(n) = t` of a least function, which

@@ -77,7 +77,8 @@ module Parfe
 
 
 
-    # `proven` is the lemma of the declaration with the proof of `written`, and with the `decreases` of the proof
+    # `proven` is the lemma of the declaration with the proof of `written`, and with the `decreases` of the proof where the
+    # declaration has none
 
 
 

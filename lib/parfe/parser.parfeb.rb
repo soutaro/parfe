@@ -124,9 +124,6 @@ module Parfe
     # The keywords of specifications that are not supported yet
     SPECIFICATION_KEYWORDS = [:predicate, :opaque, :axiom, :ghost, :proof, :where].freeze
 
-    # The clauses of a lemma
-    LEMMA_CLAUSES = [:requires, :ensures, :decreases].freeze
-
     UNSUPPORTED_KEYWORDS = {
       alias: "`alias` is not supported".freeze,
       undef: "`undef` is not supported".freeze,
@@ -4453,8 +4450,9 @@ module Parfe
       looking_at?(/[ \t]*(?:#[^\n]*)?\n(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*decreases\b/)
     end
 
-    # `lemma total_append(s :: seq⟨Entry⟩, t :: seq⟨Entry⟩)` and the clauses in the lines after it, and in an
-    # implementation the statements of its proof before `end`
+    # `lemma total_append: ∀ s, t :: seq⟨Entry⟩. total(s + t) = total(s) + total(t)`, `decreases` in the line after it,
+    # and in an implementation the statements of its proof before `end`, where `lemma total_append(s, t)` is the proof of
+    # a lemma of a specification
     private def parse_lemma
 
 
@@ -4462,51 +4460,54 @@ module Parfe
 
       start = peek.location.start_pos
       advance(:expr_end)
-      name = expect(:identifier, :expr_end)
-      parameters = ::Array.new()
-      if peek.type == :"("
-        advance(:expr_end)
-        _remaining_before_loop = remaining
-        until peek.type == :")"
-
-
-          parameter_start = peek.location.start_pos
-          parameter = expect(:identifier, :expr_end)
-          ty = nil
-          if peek.type == :annotation
-            advance(:type)
-            parsed = parse_type
-            switch_mode(:expr_end)
-            ty = peek.type == :where ? parse_where(parameter.value.to_sym, parsed) : parsed
-          end
-          parameters << ::Parfe::AST::LemmaParameterNode.new(name: parameter.value.to_sym, type: ty, location: location_from(parameter_start))
-          unless accept(:",", :expr_end)
-            break
-          end
+      token = peek
+      # Without the `:` of a label
+      name_start = token.location.start_pos
+      name_location = location(name_start, name_start + token.value.chomp(":".freeze).bytesize)
+      name = token.value.chomp(":".freeze).to_sym
+      parameters = [].freeze
+      statement = nil
+      if token.type == :label
+        # A label can be a keyword or a constant, which no use of the lemma names
+        unless token.value.match?(/\A[a-z_]/) && !::Parfe::Lexer::KEYWORDS.include?(name.to_s)
+          raise expected("the name of the lemma".freeze)
         end
-        expect(:")", :expr_beg)
+        advance(:spec)
+        skip_spec_newlines
+        if peek.type == :"∀"
+          parameters = parse_lemma_variables.freeze
+        end
+        statement = parse_formula
       else
-        switch_mode(:expr_beg)
+        expect(:identifier, :expr_end)
+        if @specification
+          raise syntax_error(lemma_form(name), token)
+        end
+        parameters = parse_lemma_names(name).freeze
       end
+      switch_mode(:expr_beg)
       unless separator?(peek) || peek.type == :eof
         raise expected("a newline after the lemma".freeze)
       end
       end_pos = previous.location.end_pos
       skip_separators
-      contract = ::Array.new()
-      _remaining_before_loop_2 = remaining
-      while ::Parfe::Parser::LEMMA_CLAUSES.include?(peek.type)
-
-
-        if peek.type == :decreases && peek_second(:spec).type == :trusted
+      decreasing = nil
+      if peek.type == :decreases
+        if peek_second(:spec).type == :trusted
           raise syntax_error("a lemma that calls itself is proved to end, as one that does not could prove what is false: `decreases trusted` is of methods and loops".freeze, peek)
         end
-        contract << parse_method_clause
+        decreases_start = peek.location.start_pos
+        decreasing = ::Parfe::AST::DecreasesNode.new(terms: parse_decreases_terms, location: location_from(decreases_start))
         end_pos = previous.location.end_pos
         end_clause
       end
-      if peek.type == :modifies || peek.type == :raises
-        raise syntax_error("a lemma changes nothing and raises nothing: its clauses are `requires`, `ensures`, and `decreases`".freeze, peek)
+      case peek.type
+      when :decreases
+        raise syntax_error("a lemma has one `decreases`".freeze, peek)
+      when :requires, :ensures
+        raise syntax_error(lemma_form(name), peek)
+      when :modifies, :raises
+        raise syntax_error("a lemma changes nothing and raises nothing: it has its statement and `decreases`".freeze, peek)
       end
       body = (nil).freeze
       unless @specification
@@ -4515,9 +4516,99 @@ module Parfe
         end_pos = previous.location.end_pos
       end
       ::Parfe::AST::LemmaNode.new(
-        name: name.value.to_sym, name_location: name.location, parameters: parameters, contract: contract, body: body,
+        name: name, name_location: name_location, parameters: parameters, statement: statement, decreases: decreasing, body: body,
         location: location(start, end_pos)
       )
+    end
+
+    private def lemma_form(name)
+      "a lemma is stated with `∀` and its variables: `lemma #{name}: ∀ n :: Integer. φ ⇒ ψ`, which requires `φ`"
+    end
+
+    # `∀ s, t :: seq⟨Entry⟩, n :: Integer. ` of a lemma, whose variables are of every value of their types, and which its
+    # uses give. The variables before one with a type are of the type of it.
+    private def parse_lemma_variables
+
+
+
+
+      advance(:spec)
+      parameters = ::Array.new()
+      untyped = [].freeze
+      _remaining_before_loop = remaining
+      while true
+
+
+        skip_spec_newlines
+        variable = expect(:identifier, :spec)
+        if accept(:",", :spec)
+          untyped = (untyped + [variable].freeze).freeze
+          next
+        end
+        if peek.type == :"∈" || peek.type == :in
+          raise lemma_domain
+        end
+        unless peek.type == :annotation
+          raise expected("`::` and the type of the variable".freeze)
+        end
+        advance(:type)
+        ty = parse_type
+        switch_mode(:expr_end)
+        if peek.type == :where
+          unless untyped.empty?
+            raise syntax_error("`where` is of one variable, and this type is of #{untyped.size + 1}: write the type of each, or the condition on the left of `⇒`", peek)
+          end
+          ty = parse_where(variable.value.to_sym, ty)
+        end
+        switch_mode(:spec)
+        if peek.type == :"∈" || peek.type == :in
+          raise lemma_domain
+        end
+        parameters.concat(untyped.map { |token| ::Parfe::AST::LemmaParameterNode.new(name: token.value.to_sym, type: ty, location: token.location) })
+        parameters << ::Parfe::AST::LemmaParameterNode.new(name: variable.value.to_sym, type: ty, location: location_from(variable.location.start_pos))
+        untyped = [].freeze
+        unless accept(:",", :spec)
+          break
+        end
+      end
+      unless peek.type == :"." && binder_end?
+        raise expected("`.` and a space after the variables".freeze)
+      end
+      advance_operator
+      parameters
+    end
+
+    private def lemma_domain
+
+
+
+      syntax_error("a variable of a lemma is of every value of its type: write what else holds of it on the left of `⇒`, as `∀ x :: Integer. x ∈ s ⇒ φ`".freeze, peek)
+    end
+
+    # `(s, t)` after the name of the lemma whose proof it is, or nothing where it has no variables
+    private def parse_lemma_names(name)
+
+
+
+      parameters = ::Array.new()
+      unless accept(:"(", :expr_end)
+        return parameters
+      end
+      _remaining_before_loop = remaining
+      until peek.type == :")"
+
+
+        parameter = expect(:identifier, :expr_end)
+        if peek.type == :annotation
+          raise syntax_error("the proof of a lemma has the names of its variables only, and #{lemma_form(name)}", peek)
+        end
+        parameters << ::Parfe::AST::LemmaParameterNode.new(name: parameter.value.to_sym, type: nil, location: parameter.location)
+        unless accept(:",", :expr_end)
+          break
+        end
+      end
+      expect(:")", :expr_beg)
+      parameters
     end
 
     # The statements of the proof of a lemma: `assert` and `show`, with `by` or without, `let`, `if`, and `case`

@@ -59,9 +59,8 @@ module Diff
     decreases a.size - i + b.size - j
 
   # No edits that make `b` of `a` change fewer lines than `distance`
-  lemma fewest(edits :: seq⟨edit⟩, a :: seq⟨text⟩, b :: seq⟨text⟩)
-    requires patched(edits, a) = b
-    ensures  changes(edits) ≥ distance(a, b, 0, 0)
+  lemma fewest: ∀ edits :: seq⟨edit⟩, a, b :: seq⟨text⟩.
+    patched(edits, a) = b ⇒ distance(a, b, 0, 0) ≤ changes(edits)
 
   # Edits that make `b` of `a`, which change the fewest lines
   def self.diff(

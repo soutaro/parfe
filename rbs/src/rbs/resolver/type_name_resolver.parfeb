@@ -331,8 +331,9 @@ module RBS
           reaches(d, a, TypeName(space, y, k), ctx, x)
 
       # Not visiting an alias again leaves out no module: `resolve_namespace0` with no visited aliases is `means`
-      lemma unvisited(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?)
-        ensures means_from(d, a, name, ctx, ∅) = means(d, a, name, ctx)
+      lemma unvisited: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName,
+          ctx :: Context?.
+        means_from(d, a, name, ctx, ∅) = means(d, a, name, ctx)
         if means(d, a, name, ctx) ≠ nil
           show means_from(d, a, name, ctx, ∅) = means(d, a, name, ctx)
             by means_complete(d, a, name, ctx, ∅)
@@ -345,9 +346,10 @@ module RBS
       end
 
       # What a name means without the aliases of `v` is what it means
-      lemma means_sound(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
-        requires  means_from(d, a, name, ctx, v) ≠ nil
-        ensures   means(d, a, name, ctx) = means_from(d, a, name, ctx, v)
+      lemma means_sound: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName,
+          ctx :: Context?, v :: set⟨TypeName⟩.
+        means_from(d, a, name, ctx, v) ≠ nil ⇒
+          means(d, a, name, ctx) = means_from(d, a, name, ctx, v)
         decreases means_from(d, a, name, ctx, v)
         assert placed(d, a, name, ctx) = placed_from(d, a, name, ctx, v)
           by placed_sound(d, a, name, ctx, v)
@@ -366,9 +368,10 @@ module RBS
         end
       end
 
-      lemma placed_sound(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
-        requires  placed_from(d, a, name, ctx, v) ≠ nil
-        ensures   placed(d, a, name, ctx) = placed_from(d, a, name, ctx, v)
+      lemma placed_sound: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName,
+          ctx :: Context?, v :: set⟨TypeName⟩.
+        placed_from(d, a, name, ctx, v) ≠ nil ⇒
+          placed(d, a, name, ctx) = placed_from(d, a, name, ctx, v)
         decreases placed_from(d, a, name, ctx, v)
         let ns = module_name(name.namespace)
         if ns ≠ nil
@@ -382,9 +385,10 @@ module RBS
 
       # A name that means a module does not go through an alias whose old name goes through it again: that derivation
       # would be in its own
-      lemma no_cycle(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, x :: TypeName)
-        requires  means(d, a, name, ctx) ≠ nil ∧ reaches(d, a, name, ctx, x)
-        ensures   x ∈ a ∧ ¬reaches(d, a, a[x].old_name, a[x].context, x)
+      lemma no_cycle: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName,
+          ctx :: Context?, x :: TypeName.
+        means(d, a, name, ctx) ≠ nil ∧ reaches(d, a, name, ctx, x) ⇒
+          x ∈ a ∧ ¬reaches(d, a, a[x].old_name, a[x].context, x)
         decreases means(d, a, name, ctx)
         let full = placed(d, a, name, ctx)
         let ns = module_name(name.namespace)
@@ -403,10 +407,10 @@ module RBS
       end
 
       # A name that means a module, and does not go through the aliases of `v`, means it without them
-      lemma means_complete(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
-        requires  means(d, a, name, ctx) ≠ nil
-        requires  ∀ x ∈ v. ¬reaches(d, a, name, ctx, x)
-        ensures   means_from(d, a, name, ctx, v) = means(d, a, name, ctx)
+      lemma means_complete: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName,
+          ctx :: Context?, v :: set⟨TypeName⟩.
+        means(d, a, name, ctx) ≠ nil ∧ (∀ x ∈ v. ¬reaches(d, a, name, ctx, x)) ⇒
+          means_from(d, a, name, ctx, v) = means(d, a, name, ctx)
         decreases means(d, a, name, ctx)
         assert placed_from(d, a, name, ctx, v) = placed(d, a, name, ctx)
           by placed_complete(d, a, name, ctx, v)
@@ -426,10 +430,10 @@ module RBS
         end
       end
 
-      lemma placed_complete(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
-        requires  placed(d, a, name, ctx) ≠ nil
-        requires  ∀ x ∈ v. ¬reaches(d, a, name, ctx, x)
-        ensures   placed_from(d, a, name, ctx, v) = placed(d, a, name, ctx)
+      lemma placed_complete: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName,
+          ctx :: Context?, v :: set⟨TypeName⟩.
+        placed(d, a, name, ctx) ≠ nil ∧ (∀ x ∈ v. ¬reaches(d, a, name, ctx, x)) ⇒
+          placed_from(d, a, name, ctx, v) = placed(d, a, name, ctx)
         decreases placed(d, a, name, ctx)
         let ns = module_name(name.namespace)
         if ns ≠ nil
@@ -461,10 +465,11 @@ module RBS
         end
       end
 
-      lemma found_same(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, d2 :: set⟨TypeName⟩, a2 :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, ctx :: Context?, x :: Symbol, k :: name_kind)
-        requires  found_within(d, a, s, ctx, x, k)
-        requires  ∀ y ∈ s. (y ∈ d ⇔ y ∈ d2) ∧ a[y] = a2[y]
-        ensures   found(d2, a2, ctx, x, k) = found(d, a, ctx, x, k)
+      lemma found_same: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, d2 :: set⟨TypeName⟩,
+          a2 :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, ctx :: Context?, x :: Symbol,
+          k :: name_kind.
+        found_within(d, a, s, ctx, x, k) ∧ (∀ y ∈ s. (y ∈ d ⇔ y ∈ d2) ∧ a[y] = a2[y]) ⇒
+          found(d2, a2, ctx, x, k) = found(d, a, ctx, x, k)
         decreases found_within(d, a, s, ctx, x, k)
         case ctx
         when nil
@@ -496,10 +501,11 @@ module RBS
         end
       end
 
-      lemma placed_same(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, d2 :: set⟨TypeName⟩, a2 :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
-        requires  placed_within(d, a, s, name, ctx, v)
-        requires  ∀ y ∈ s. (y ∈ d ⇔ y ∈ d2) ∧ a[y] = a2[y]
-        ensures   placed_from(d2, a2, name, ctx, v) = placed_from(d, a, name, ctx, v)
+      lemma placed_same: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, d2 :: set⟨TypeName⟩,
+          a2 :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?,
+          v :: set⟨TypeName⟩.
+        placed_within(d, a, s, name, ctx, v) ∧ (∀ y ∈ s. (y ∈ d ⇔ y ∈ d2) ∧ a[y] = a2[y]) ⇒
+          placed_from(d2, a2, name, ctx, v) = placed_from(d, a, name, ctx, v)
         decreases placed_within(d, a, s, name, ctx, v)
         let ns = module_name(name.namespace)
         if ns ≠ nil
@@ -522,10 +528,11 @@ module RBS
         end
       end
 
-      lemma means_same(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, d2 :: set⟨TypeName⟩, a2 :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
-        requires  means_within(d, a, s, name, ctx, v)
-        requires  ∀ y ∈ s. (y ∈ d ⇔ y ∈ d2) ∧ a[y] = a2[y]
-        ensures   means_from(d2, a2, name, ctx, v) = means_from(d, a, name, ctx, v)
+      lemma means_same: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, d2 :: set⟨TypeName⟩,
+          a2 :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?,
+          v :: set⟨TypeName⟩.
+        means_within(d, a, s, name, ctx, v) ∧ (∀ y ∈ s. (y ∈ d ⇔ y ∈ d2) ∧ a[y] = a2[y]) ⇒
+          means_from(d2, a2, name, ctx, v) = means_from(d, a, name, ctx, v)
         decreases means_within(d, a, s, name, ctx, v)
         assert placed_from(d2, a2, name, ctx, v) = placed_from(d, a, name, ctx, v)
           by placed_same(d, a, d2, a2, s, name, ctx, v)
@@ -549,9 +556,9 @@ module RBS
       end
 
       # The names that a resolution looks up are in any set that has them
-      lemma found_more(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, t :: set⟨TypeName⟩, ctx :: Context?, x :: Symbol, k :: name_kind)
-        requires  found_within(d, a, s, ctx, x, k) ∧ s ⊆ t
-        ensures   found_within(d, a, t, ctx, x, k)
+      lemma found_more: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, s, t :: set⟨TypeName⟩,
+          ctx :: Context?, x :: Symbol, k :: name_kind.
+        found_within(d, a, s, ctx, x, k) ∧ s ⊆ t ⇒ found_within(d, a, t, ctx, x, k)
         decreases found_within(d, a, s, ctx, x, k)
         case ctx
         when nil
@@ -566,9 +573,9 @@ module RBS
         end
       end
 
-      lemma placed_more(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, t :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
-        requires  placed_within(d, a, s, name, ctx, v) ∧ s ⊆ t
-        ensures   placed_within(d, a, t, name, ctx, v)
+      lemma placed_more: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, s, t :: set⟨TypeName⟩,
+          name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩.
+        placed_within(d, a, s, name, ctx, v) ∧ s ⊆ t ⇒ placed_within(d, a, t, name, ctx, v)
         decreases placed_within(d, a, s, name, ctx, v)
         let ns = module_name(name.namespace)
         if ns ≠ nil
@@ -585,9 +592,9 @@ module RBS
         end
       end
 
-      lemma means_more(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, t :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
-        requires  means_within(d, a, s, name, ctx, v) ∧ s ⊆ t
-        ensures   means_within(d, a, t, name, ctx, v)
+      lemma means_more: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, s, t :: set⟨TypeName⟩,
+          name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩.
+        means_within(d, a, s, name, ctx, v) ∧ s ⊆ t ⇒ means_within(d, a, t, name, ctx, v)
         decreases means_within(d, a, s, name, ctx, v)
         assert placed_within(d, a, t, name, ctx, v) by placed_more(d, a, s, t, name, ctx, v)
         let full = placed_from(d, a, name, ctx, v)

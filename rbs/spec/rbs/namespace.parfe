@@ -29,13 +29,11 @@ module RBS
       decreases namespace
 
     # It is absolute, with the names of the namespace
-    lemma rooted_names(namespace :: Namespace)
-      ensures rooted(namespace).absolute ∧ names(rooted(namespace)) = names(namespace)
+    lemma rooted_names: ∀ namespace :: Namespace.
+      rooted(namespace).absolute ∧ names(rooted(namespace)) = names(namespace)
 
     # A namespace is its names and whether it is absolute, as it is in RBS
-    lemma same(a :: Namespace, b :: Namespace)
-      requires names(a) = names(b) ∧ a.absolute = b.absolute
-      ensures  a = b
+    lemma same: ∀ a, b :: Namespace. names(a) = names(b) ∧ a.absolute = b.absolute ⇒ a = b
 
     # The namespace of the names
     pure def self.[](path :: view Array⟨Symbol⟩, absolute :: bool) → Namespace

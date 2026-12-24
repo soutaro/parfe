@@ -57,10 +57,8 @@ module Parfe
 
 
 
+
     # Where `remaining` is empty, `order` is the files in an order where each is after the files that it needs
-
-
-
 
 
 
@@ -85,8 +83,6 @@ module Parfe
 
       sorted
     end
-
-
 
 
 

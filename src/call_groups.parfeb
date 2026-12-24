@@ -24,9 +24,9 @@ module Parfe
     end
 
     # The ranks do not go up from the first of a cycle
-    lemma falls(calls :: set⟨Call⟩, ranks :: seq⟨Integer⟩, path :: seq⟨Integer⟩, i :: Integer)
-      requires descending(calls, ranks) ∧ cycle(calls, path) ∧ 0 ≤ i < path.size
-      ensures  ranks[path[i]] ≤ ranks[path[0]]
+    lemma falls: ∀ calls :: set⟨Call⟩, ranks, path :: seq⟨Integer⟩, i :: Integer.
+      descending(calls, ranks) ∧ cycle(calls, path) ∧ 0 ≤ i < path.size ⇒
+        ranks[path[i]] ≤ ranks[path[0]]
       decreases i
       if i > 0
         assert ranks[path[i - 1]] ≤ ranks[path[0]] by falls(calls, ranks, path, i - 1)
@@ -38,9 +38,9 @@ module Parfe
     end
 
     # The ranks do not go up to the last of a cycle
-    lemma rises(calls :: set⟨Call⟩, ranks :: seq⟨Integer⟩, path :: seq⟨Integer⟩, i :: Integer)
-      requires descending(calls, ranks) ∧ cycle(calls, path) ∧ 0 ≤ i < path.size
-      ensures  ranks[path[path.size - 1]] ≤ ranks[path[i]]
+    lemma rises: ∀ calls :: set⟨Call⟩, ranks, path :: seq⟨Integer⟩, i :: Integer.
+      descending(calls, ranks) ∧ cycle(calls, path) ∧ 0 ≤ i < path.size ⇒
+        ranks[path[path.size - 1]] ≤ ranks[path[i]]
       decreases path.size - i
       if i < path.size - 1
         assert ranks[path[path.size - 1]] ≤ ranks[path[i + 1]] by rises(calls, ranks, path, i + 1)

@@ -77,11 +77,12 @@ module Parfe
     measure method_clause(clause :: AST::clause) → bool ≜
       clause is AST::EnsuresNode ∨ clause is AST::DecreasesNode ∨ clause is AST::ModifiesNode
 
-    # `proven` is the lemma of the declaration with the proof of `written`, and with the `decreases` of the proof
+    # `proven` is the lemma of the declaration with the proof of `written`, and with the `decreases` of the proof where the
+    # declaration has none
     measure proves(proven :: AST::LemmaNode, written :: AST::LemmaNode, declaration :: AST::LemmaNode) → bool ≜
       proven.name = written.name ∧ proven.body = written.body ∧ proven.location = written.location ∧
-        proven.parameters = declaration.parameters ∧ declaration.contract->elements ⊑ proven.contract->elements ∧
-        ∀ clause ∈ proven.contract->elements.last(proven.contract.size - declaration.contract.size). clause is AST::DecreasesNode
+        proven.parameters = declaration.parameters ∧ proven.statement = declaration.statement ∧
+        proven.decreases = (if declaration.decreases = nil then written.decreases else declaration.decreases)
 
     # `statements` are the ones of an implementation, `written`, linked to the declarations of the specifications: each of
     # them, in their order

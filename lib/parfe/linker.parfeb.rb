@@ -186,7 +186,14 @@ module Parfe
         statements.body.each do |statement|
           case statement
           when ::Parfe::AST::LemmaNode
-            statement.contract.each { |clause| check_clause(clause) }
+            formula = statement.statement
+            if formula
+              check_formula(formula)
+            end
+            decreasing = statement.decreases
+            if decreasing
+              check_clause(decreasing)
+            end
           when ::Parfe::AST::DefNode
             formula = statement.formula
             if formula
@@ -318,18 +325,15 @@ module Parfe
       def lemma(node, declaration)
         written = node.parameters.map { |parameter| parameter.name }
         declared = declaration.parameters.map { |parameter| parameter.name }
-        if written != declared
-          error("the parameters of `#{@name}` are (#{declared.join(", ".freeze)}) in the specification", node.name_location)
+        if node.statement
+          names = declared.empty? ? "".freeze : "(#{declared.join(", ".freeze)})"
+          error("the statement of `#{@name}` is written in the specification: write its proof after `lemma #{node.name}#{names}`", node.name_location)
+        elsif written != declared
+          error("the variables of `#{@name}` are (#{declared.join(", ".freeze)}) in the specification", node.name_location)
         end
-        typed = node.parameters.find { |parameter| parameter.type }
-        if typed
-          error("the types of the parameters of `#{@name}` are written in the specification", typed.location)
-        end
-        node.contract.each do |clause|
-          unless clause.is_a?(::Parfe::AST::DecreasesNode)
-            keyword = clause.is_a?(::Parfe::AST::RequiresNode) ? "requires".freeze : "ensures".freeze
-            error("`#{keyword}` of `#{@name}` is written in the specification", clause.location)
-          end
+        decreasing = node.decreases
+        if decreasing && declaration.decreases
+          error("`decreases` of `#{@name}` is written in the specification", decreasing.location)
         end
       end
 
@@ -904,8 +908,8 @@ module Parfe
         clauses
       end
 
-      # The proof of a lemma of a specification, with the types of its parameters and its clauses, or a lemma that only
-      # the implementation has, which is internal. The implementation of a lemma can add `decreases`.
+      # The proof of a lemma of a specification, with its statement, or a lemma that only the implementation has, which
+      # is internal. The implementation of a lemma can add `decreases`.
       private def lemma(node, namespace); namespace.freeze
 
         path = (namespace + [node.name].freeze).freeze
@@ -938,24 +942,7 @@ module Parfe
       # The declaration with the proof of the lemma
       private def proven(node, declaration)
 
-        node.with(parameters: declaration.parameters, contract: declaration.contract + lemma_clauses(node))
-      end
-
-      private def lemma_clauses(node)
-
-        clauses = ::Array.new()
-        index = 0
-        while index < node.contract.size
-
-
-
-          clause = node.contract.fetch(index)
-          if clause.is_a?(::Parfe::AST::DecreasesNode)
-            clauses << clause
-          end
-          index += 1
-        end
-        clauses
+        node.with(parameters: declaration.parameters, statement: declaration.statement, decreases: declaration.decreases || node.decreases)
       end
 
       private def declared_paths

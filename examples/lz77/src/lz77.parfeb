@@ -11,31 +11,25 @@ module LZ77
       (t is Copy ⇒ t.distance ≤ i ∧ i + t.length ≤ s.size ∧ repeats(s, i, t.distance, i + t.length))
 
   # The first `i + 1` elements of a sequence are its first `i` and the one at `i`
-  lemma first_snoc(s :: seq⟨token⟩, i :: Integer)
-    requires 0 ≤ i < s.size
-    ensures  s.first(i + 1) = s.first(i) + [s[i]]
+  lemma first_snoc: ∀ s :: seq⟨token⟩, i :: Integer.
+    0 ≤ i < s.size ⇒ s.first(i + 1) = s.first(i) + [s[i]]
   end
 
-  lemma bytes_first_snoc(s :: seq⟨Integer⟩, i :: Integer)
-    requires 0 ≤ i < s.size
-    ensures  s.first(i + 1) = s.first(i) + [s[i]]
+  lemma bytes_first_snoc: ∀ s :: seq⟨Integer⟩, i :: Integer.
+    0 ≤ i < s.size ⇒ s.first(i + 1) = s.first(i) + [s[i]]
   end
 
   # The elements of a sequence that begins with another and one more element
-  lemma prefix_of_snoc(p :: seq⟨Integer⟩, x :: Integer, s :: seq⟨Integer⟩)
-    requires p + [x] ⊑ s
-    ensures  p ⊑ s ∧ s[p.size] = x
+  lemma prefix_of_snoc: ∀ p :: seq⟨Integer⟩, x :: Integer, s :: seq⟨Integer⟩.
+    p + [x] ⊑ s ⇒ p ⊑ s ∧ s[p.size] = x
   end
 
-  lemma prefix_index(p :: seq⟨Integer⟩, s :: seq⟨Integer⟩, k :: Integer)
-    requires p ⊑ s ∧ 0 ≤ k < p.size
-    ensures  s[k] = p[k]
+  lemma prefix_index: ∀ p, s :: seq⟨Integer⟩, k :: Integer. p ⊑ s ∧ 0 ≤ k < p.size ⇒ s[k] = p[k]
   end
 
   # The tokens before the last decode to bytes where the tokens do
-  lemma decoded_first(tokens :: seq⟨token⟩, n :: Integer)
-    requires  decoded(tokens) ≠ nil ∧ 0 ≤ n ≤ tokens.size
-    ensures   decoded(tokens.first(n)) ≠ nil
+  lemma decoded_first: ∀ tokens :: seq⟨token⟩, n :: Integer.
+    decoded(tokens) ≠ nil ∧ 0 ≤ n ≤ tokens.size ⇒ decoded(tokens.first(n)) ≠ nil
     decreases decoded(tokens)
     if n = tokens.size
       show tokens.first(n) = tokens ∧ decoded(tokens) ≠ nil
@@ -48,9 +42,9 @@ module LZ77
   end
 
   # A copy of the bytes of `s` that repeat writes the next bytes of `s`
-  lemma copied_first(s :: seq⟨Integer⟩, i :: Integer, d :: Integer, l :: Integer)
-    requires  1 ≤ d ≤ i ∧ 0 ≤ l ∧ i + l ≤ s.size ∧ repeats(s, i, d, i + l)
-    ensures   copied(s.first(i), d, l) = s.first(i + l)
+  lemma copied_first: ∀ s :: seq⟨Integer⟩, i, d, l :: Integer.
+    1 ≤ d ≤ i ∧ 0 ≤ l ∧ i + l ≤ s.size ∧ repeats(s, i, d, i + l) ⇒
+      copied(s.first(i), d, l) = s.first(i + l)
     decreases l
     if l = 0
       show copied(s.first(i), d, l) = s.first(i) = s.first(i + l)
@@ -65,16 +59,15 @@ module LZ77
   end
 
   # The numbers of the tokens of `parse` of the last bytes, with that of one more byte after them
-  lemma sizes_snoc(sizes :: seq⟨Integer⟩, s :: seq⟨Integer⟩, n :: Integer, size :: Integer)
-    requires ∀ k ∈ 0...sizes.size. sizes[k] = parse(s, n - k).size
-    requires size = parse(s, n - sizes.size).size
-    ensures  ∀ k ∈ 0...sizes.size + 1. (sizes + [size])[k] = parse(s, n - k).size
+  lemma sizes_snoc: ∀ sizes, s :: seq⟨Integer⟩, n, size :: Integer.
+    (∀ k ∈ 0...sizes.size. sizes[k] = parse(s, n - k).size) ∧ size = parse(s, n - sizes.size).size ⇒
+      (∀ k ∈ 0...sizes.size + 1. (sizes + [size])[k] = parse(s, n - k).size)
   end
 
   # A token that fits after tokens that decode to the first bytes of `s` decodes to the next bytes
-  lemma decoded_step(tokens :: seq⟨token⟩, s :: seq⟨Integer⟩, i :: Integer, t :: token)
-    requires 0 ≤ i ≤ s.size ∧ decoded(tokens) = s.first(i) ∧ fits(s, i, t)
-    ensures  decoded(tokens + [t]) = s.first(i + t.length)
+  lemma decoded_step: ∀ tokens :: seq⟨token⟩, s :: seq⟨Integer⟩, i :: Integer, t :: token.
+    0 ≤ i ≤ s.size ∧ decoded(tokens) = s.first(i) ∧ fits(s, i, t) ⇒
+      decoded(tokens + [t]) = s.first(i + t.length)
     case t
     when Literal(byte)
       assert s.first(i + 1) = s.first(i) + [byte] by bytes_first_snoc(s, i)
@@ -88,9 +81,8 @@ module LZ77
 
   # Tokens that decode to bytes that `s` begins with, and the tokens of `parse` of the rest of `s`, are as many as the
   # tokens of `parse` of `s` or more
-  lemma fewest_prefix(tokens :: seq⟨token⟩, p :: seq⟨Integer⟩, s :: seq⟨Integer⟩)
-    requires  decoded(tokens) = p ∧ p ⊑ s
-    ensures   tokens.size + parse(s, p.size).size ≥ parse(s, 0).size
+  lemma fewest_prefix: ∀ tokens :: seq⟨token⟩, p, s :: seq⟨Integer⟩.
+    decoded(tokens) = p ∧ p ⊑ s ⇒ tokens.size + parse(s, p.size).size ≥ parse(s, 0).size
     decreases decoded(tokens)
     case tokens
     when []
@@ -131,16 +123,14 @@ module LZ77
   end
 
   # A byte as it is can be the first token of the bytes from `i`
-  lemma literal_step(s :: seq⟨Integer⟩, i :: Integer)
-    requires 0 ≤ i < s.size
-    ensures  parse(s, i).size ≤ parse(s, i + 1).size + 1
+  lemma literal_step: ∀ s :: seq⟨Integer⟩, i :: Integer.
+    0 ≤ i < s.size ⇒ parse(s, i).size ≤ parse(s, i + 1).size + 1
     assert parse_from(s, i, 258).size ≤ parse(s, i + 1).size + 1 by literal_from(s, i, 258)
     show parse(s, i).size = parse_from(s, i, 258).size ≤ parse(s, i + 1).size + 1
   end
 
-  lemma literal_from(s :: seq⟨Integer⟩, i :: Integer, l :: Integer)
-    requires  0 ≤ i < s.size ∧ 2 ≤ l
-    ensures   parse_from(s, i, l).size ≤ parse(s, i + 1).size + 1
+  lemma literal_from: ∀ s :: seq⟨Integer⟩, i, l :: Integer.
+    0 ≤ i < s.size ∧ 2 ≤ l ⇒ parse_from(s, i, l).size ≤ parse(s, i + 1).size + 1
     decreases l
     if l = 2
       show parse_from(s, i, l).size = parse(s, i + 1).size + 1
@@ -151,16 +141,14 @@ module LZ77
   end
 
   # A copy of `l` bytes that can be the first token of the bytes from `i`
-  lemma copy_step(s :: seq⟨Integer⟩, i :: Integer, l :: Integer)
-    requires copyable(s, i, l, 1)
-    ensures  parse(s, i).size ≤ parse(s, i + l).size + 1
+  lemma copy_step: ∀ s :: seq⟨Integer⟩, i, l :: Integer.
+    copyable(s, i, l, 1) ⇒ parse(s, i).size ≤ parse(s, i + l).size + 1
     assert parse_from(s, i, 258).size ≤ parse(s, i + l).size + 1 by copy_from(s, i, 258, l)
     show parse(s, i).size = parse_from(s, i, 258).size ≤ parse(s, i + l).size + 1
   end
 
-  lemma copy_from(s :: seq⟨Integer⟩, i :: Integer, m :: Integer, l :: Integer)
-    requires  l ≤ m ≤ 258 ∧ copyable(s, i, l, 1)
-    ensures   parse_from(s, i, m).size ≤ parse(s, i + l).size + 1
+  lemma copy_from: ∀ s :: seq⟨Integer⟩, i, m, l :: Integer.
+    l ≤ m ≤ 258 ∧ copyable(s, i, l, 1) ⇒ parse_from(s, i, m).size ≤ parse(s, i + l).size + 1
     decreases m - l
     if m = l
       show parse_from(s, i, m).size ≤ parse(s, i + l).size + 1
@@ -171,9 +159,9 @@ module LZ77
   end
 
   # The nearest distance of a copy repeats the bytes
-  lemma nearest_repeats(s :: seq⟨Integer⟩, i :: Integer, l :: Integer, d :: Integer)
-    requires  copyable(s, i, l, d)
-    ensures   d ≤ nearest(s, i, l, d) ≤ i ∧
+  lemma nearest_repeats: ∀ s :: seq⟨Integer⟩, i, l, d :: Integer.
+    copyable(s, i, l, d) ⇒
+      d ≤ nearest(s, i, l, d) ≤ i ∧
       nearest(s, i, l, d) ≤ 32768 ∧
       repeats(s, i, nearest(s, i, l, d), i + l)
     decreases i - d
@@ -195,10 +183,11 @@ module LZ77
     [t] + parse(s, i + t.length) = parse_from(s, i, l)
 
   # The first token of `parse_from` fits, and the tokens of `parse` of the bytes after it follow
-  lemma parse_from_step(s :: seq⟨Integer⟩, i :: Integer, l :: Integer)
-    requires  0 ≤ i < s.size ∧ 2 ≤ l ≤ 258
-    ensures   leads(s, i, parse_from(s, i, l)[0], l)
-    ensures   fits(s, i, parse_from(s, i, l)[0]) ∧ parse_from(s, i, l)[0].length ≥ 1
+  lemma parse_from_step: ∀ s :: seq⟨Integer⟩, i, l :: Integer.
+    0 ≤ i < s.size ∧ 2 ≤ l ≤ 258 ⇒
+      leads(s, i, parse_from(s, i, l)[0], l) ∧
+      fits(s, i, parse_from(s, i, l)[0]) ∧
+      parse_from(s, i, l)[0].length ≥ 1
     decreases l
     let t = parse_from(s, i, l)[0]
     if l = 2
@@ -217,9 +206,8 @@ module LZ77
   end
 
   # Tokens that decode to the first bytes of `s`, and the tokens of `parse` of the rest, decode to `s`
-  lemma decoded_parse(tokens :: seq⟨token⟩, s :: seq⟨Integer⟩, i :: Integer)
-    requires  0 ≤ i ≤ s.size ∧ decoded(tokens) = s.first(i)
-    ensures   decoded(tokens + parse(s, i)) = s
+  lemma decoded_parse: ∀ tokens :: seq⟨token⟩, s :: seq⟨Integer⟩, i :: Integer.
+    0 ≤ i ≤ s.size ∧ decoded(tokens) = s.first(i) ⇒ decoded(tokens + parse(s, i)) = s
     decreases s.size - i
     if i = s.size
       show tokens + parse(s, i) = tokens ∧ decoded(tokens) = s.first(s.size) = s
@@ -240,9 +228,9 @@ module LZ77
   end
 
   # The bytes that repeat at a distance can be copied at that distance, or a nearer one
-  lemma copyable_at(s :: seq⟨Integer⟩, i :: Integer, l :: Integer, from :: Integer, d :: Integer)
-    requires  1 ≤ from ≤ d ≤ i ∧ d ≤ 32768 ∧ 3 ≤ l ≤ 258 ∧ i + l ≤ s.size ∧ repeats(s, i, d, i + l)
-    ensures   copyable(s, i, l, from)
+  lemma copyable_at: ∀ s :: seq⟨Integer⟩, i, l, from, d :: Integer.
+    1 ≤ from ≤ d ≤ i ∧ d ≤ 32768 ∧ 3 ≤ l ≤ 258 ∧ i + l ≤ s.size ∧ repeats(s, i, d, i + l) ⇒
+      copyable(s, i, l, from)
     decreases d - from
     if from = d
       show copyable(s, i, l, from)
@@ -253,9 +241,9 @@ module LZ77
   end
 
   # What a copy writes after bytes that `s` begins with, where `s` begins with it
-  lemma copied_prefix(p :: seq⟨Integer⟩, d :: Integer, l :: Integer, s :: seq⟨Integer⟩)
-    requires  1 ≤ d ≤ p.size ∧ 0 ≤ l ∧ copied(p, d, l) ⊑ s
-    ensures   p ⊑ s ∧
+  lemma copied_prefix: ∀ p :: seq⟨Integer⟩, d, l :: Integer, s :: seq⟨Integer⟩.
+    1 ≤ d ≤ p.size ∧ 0 ≤ l ∧ copied(p, d, l) ⊑ s ⇒
+      p ⊑ s ∧
       p.size + l ≤ s.size ∧
       repeats(s, p.size, d, p.size + l) ∧
       copied(p, d, l).size = p.size + l
