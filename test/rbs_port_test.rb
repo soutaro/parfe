@@ -203,6 +203,103 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  # The types, with the substitutions, as the gem gives them, and what the port adds to make a function
+  def test_types
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~OUTPUT, run_port(<<~'RUBY'))
+      Array[T] | { name: String, ?age: Integer } | ^(Integer x, ?String, *untyped, key: bool) { (T) -> void } -> [ self, instance, class ]?
+      Array[::Integer] | { name: String, ?age: Integer } | ^(Integer x, ?String, *untyped, key: bool) { (::Integer) -> void } -> [ self, ::Foo, class ]?
+      true [:T] []
+      true true false
+      true true true 1 false true
+      RBS::Types::ClassInstance RBS::Types::Record RBS::Types::Proc
+      ::Array[T] | { name: ::String, ?age: ::Integer } | ^(::Integer x, ?::String, *untyped, key: bool) { (T) -> void } -> [ self, instance, class ]?
+      bool | { name: String, ?age: Integer } | ^(Integer x, ?String, *untyped, key: bool) { (T) -> void } -> [ self, instance, class ]?
+      {"class":"optional","type":{"class":"tuple","types":[{"class":"literal","literal":":a","location":null},{"class":"variable","name":"T","location":null}],"location":null},"location":null}
+      { a: Integer } [:a] {} true
+      ["A", "B"] true
+      Integer x, ?String, key: bool, void, Integer x
+      (Integer x) -> void, (Integer x, *untyped rest, key: bool) -> void
+      FrozenError
+    OUTPUT
+      require "json"
+      require "rbs/types"
+      require "rbs/substitution"
+      include RBS
+
+      name = ->(string) { TypeName.parse(string) }
+      instance = ->(string, *args) { Types::ClassInstance.new(name: name.(string), args: args, location: nil) }
+      param = ->(type, name = nil) { Types::Function::Param.new(type: type, name: name) }
+      variable = Types::Variable.new(name: :T, location: nil)
+      function = Types::Function.new(
+        required_positionals: [param.(instance.("Integer"), :x)],
+        optional_positionals: [param.(instance.("String"))],
+        rest_positionals: param.(Types::Bases::Any.new(location: nil)),
+        trailing_positionals: [],
+        required_keywords: { key: param.(Types::Bases::Bool.new(location: nil)) },
+        optional_keywords: {},
+        rest_keywords: nil,
+        return_type: Types::Optional.new(
+          type: Types::Tuple.new(
+            types: [Types::Bases::Self.new(location: nil), Types::Bases::Instance.new(location: nil), Types::Bases::Class.new(location: nil)],
+            location: nil
+          ),
+          location: nil
+        )
+      )
+      block = Types::Block.new(
+        type: Types::Function.empty(Types::Bases::Void.new(location: nil)).update(required_positionals: [param.(variable)]),
+        required: true
+      )
+      type = Types::Union.new(
+        types: [
+          instance.("Array", variable),
+          Types::Record.new(all_fields: { name: [instance.("String"), true], age: [instance.("Integer"), false] }, location: nil),
+          Types::Proc.new(type: function, block: block, location: nil)
+        ],
+        location: nil
+      )
+      puts type
+
+      # The types of a substitution take the places of the variables, and of `instance` and `class`
+      subst = Substitution.build([:T], [instance.("::Integer")], instance_type: instance.("::Foo"))
+      puts type.sub(subst)
+      puts "#{type.sub(Substitution.new).equal?(type)} #{type.free_variables.to_a} #{type.sub(subst).free_variables.to_a}"
+      puts "#{type.has_self_type?} #{type.has_classish_type?} #{type.with_nonreturn_void?}"
+
+      # Two types are equal wherever they are written, and are the keys of a hash
+      again = type.map_type_name { |type_name, _, _| TypeName.new(namespace: type_name.namespace, name: type_name.name) }
+      elsewhere = Types::Variable.new(name: :T, location: "elsewhere")
+      puts "#{type == again} #{type.eql?(again)} #{type.hash == again.hash} #{{ type => 1 }[again]} #{type == type.sub(subst)} #{variable == elsewhere}"
+
+      # The methods that take a block give an enumerator without one, as those of the gem do
+      puts type.each_type.map(&:class).join(" ")
+      puts type.map_type_name { |type_name, _, _| type_name.absolute! }
+      puts type.map_type.with_index { |ty, index| index.zero? ? Types::Bases::Bool.new(location: nil) : ty }
+      puts Types::Optional.new(type: Types::Tuple.new(types: [Types::Literal.new(literal: :a, location: nil), variable], location: nil), location: nil).to_json
+
+      # What `lib/` adds: a record of its fields, the variables that are new, and the functions with other fields
+      record = Types::Record.new(fields: { a: instance.("Integer") }, location: nil)
+      puts "#{record} #{record.fields.keys} #{record.optional_fields} #{record == Types::Record.new(all_fields: { a: [instance.("Integer"), true] }, location: nil)}"
+      puts "#{Types::Variable.build([:A, :B]).map(&:to_s)} #{Types::Variable.fresh(:U).name.to_s.start_with?("U@")}"
+      puts "#{function.update(rest_positionals: nil).param_to_s}, #{function.with_return_type(Types::Bases::Void.new(location: nil)).return_to_s}, #{function.drop_head[0]}"
+
+      # A type does not change: the parameters of a function are added to a builder
+      builder = Types::Function::Builder.new(Types::Bases::Void.new(location: nil))
+      builder.required_positionals << param.(instance.("Integer"), :x)
+      before = builder.to_function
+      builder.required_keywords[:key] = param.(Types::Bases::Bool.new(location: nil))
+      builder.rest_positionals = param.(Types::Bases::Any.new(location: nil), :rest)
+      puts "(#{before.param_to_s}) -> #{before.return_to_s}, (#{builder.to_function.param_to_s}) -> #{builder.to_function.return_to_s}"
+      begin
+        before.required_positionals << param.(instance.("Integer"), :y)
+      rescue => error
+        puts error.class
+      end
+    RUBY
+  end
+
   private
 
   def run_parfe(command)
