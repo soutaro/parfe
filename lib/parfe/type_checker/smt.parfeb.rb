@@ -673,7 +673,7 @@ module Parfe
         LIMIT = 2_000_000
 
         # The resources of Z3 for a query that is asked again with more assertions where it does not answer
-        SHORT_LIMIT = 500_000
+        SHORT_LIMIT = 1_000_000
 
         # What `z3 --version` prints, as `Z3 version 4.13.0 - 64 bit`, or nil when Z3 does not run
         def self.version

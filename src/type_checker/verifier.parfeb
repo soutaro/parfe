@@ -1763,7 +1763,7 @@ module Parfe
             return nil
           end
           let term = SMT.apply("seq.nth", [sequence, position])
-          @elements[term.to_s] = elements
+          element_of(term, elements)
           new Bound(term: term, type: elements)
         when :first, :last
           let argument = node.arguments.size == 1 ? node.arguments[0] : nil
@@ -1783,6 +1783,14 @@ module Parfe
           error("`#{node.name}` is not of a sequence, which has `size`, `[i]`, `first(n)`, and `last(n)`", node.name_location)
           nil
         end
+      end
+
+      # Keeps the type of an element `(seq.nth s i)` that a formula reads. The variables of two quantifiers can have the
+      # same name, so an element of them, as `r[0]` of `∀ r ∈ s. r[0] = 1`, can be of two types: it is of one of them.
+      private def element_of(element :: SMT::Apply, ty :: Types::ty) → void
+        let written = element.to_s
+        let known = SMT.bound?(element) ? @elements[written] : nil
+        @elements[written] = known ? Types.union([known, ty]) : ty
       end
 
       # --- Maps
@@ -2308,7 +2316,7 @@ module Parfe
           let low = SMT.number(0)
           let high = SMT.apply("seq.len", [terms])
           let element = SMT.apply("seq.nth", [terms, variable])
-          @elements[element.to_s] = elements
+          element_of(element, elements)
           let bound = new Bound(term: element, type: binder_type(binder, elements, "elements", scope))
         end
         @binding += 1
@@ -2551,7 +2559,7 @@ module Parfe
         let variables = new Hash⟨Symbol, Bound⟩()
         let parameters = new Array⟨frozen String⟩()
         definition.node.parameters.each_with_index do |parameter, index|
-          let parameter_name = "?r.#{index}".freeze
+          let parameter_name = "?r.#{definition.name.join("::")}.#{index}".freeze
           parameters << parameter_name
           variables[parameter.name] = new Bound(term: SMT.named(parameter_name), type: @definitions.resolve(parameter.type, context))
         end
@@ -4656,7 +4664,7 @@ module Parfe
         var shown = wanted.map { |term| sums.replace(term) }.freeze
         (recursion.origins + described.origins + quantifiers.origins + joins.origins + sums.origins).each do |written, original|
           let element_type = @elements[original]
-          if element_type
+          if element_type && !@elements.key?(written)
             @elements[written] = element_type
           end
         end

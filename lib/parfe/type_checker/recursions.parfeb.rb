@@ -7,11 +7,12 @@ module Parfe
     # often as it finds a call in what it reads, does not end.
     #
     # Each measure of a group, in a state, is a function of the queries, `(rec.0.sum_to n)`, whose term is the term of
-    # the measure with the parameters `?r.0`, `?r.1`, and so on, and which calls the functions of the group. Two groups
-    # with the same terms are one, as the terms of the measures that read nothing that changes are the same in every
-    # state, so a measure is the same of the same arguments before and after a method. A query says what a function is
-    # of the arguments that its assertions call it with: the term, with the arguments for the parameters. The term has
-    # other calls, so this is repeated, `ROUNDS` times: the calls of the query, and the calls of their terms.
+    # the measure with the parameters `?r.sum_to.0`, `?r.sum_to.1`, and so on, and which calls the functions of the
+    # group: the parameters of two measures have two names, as their elements are of two types. Two groups with the same
+    # terms are one, as the terms of the measures that read nothing that changes are the same in every state, so a
+    # measure is the same of the same arguments before and after a method. A query says what a function is of the
+    # arguments that its assertions call it with: the term, with the arguments for the parameters. The term has other
+    # calls, so this is repeated, `ROUNDS` times: the calls of the query, and the calls of their terms.
     #
     # The term is written with what it computes of the literals, as the branch of an `if` whose condition is a
     # literal. A call whose terms of `decreases` it computes to numbers, as `sum_to(3)` and `weight(cart, 2)` of

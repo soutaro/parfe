@@ -19032,6 +19032,48 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # The elements of two sequences that a query writes with the same term, as `r[0]` of the variable of a quantifier, a
+  # comprehension, or a parameter of a measure, are of their own types: the facts of the types do not contradict
+  def test_elements_of_two_types
+    lemmas = {
+      members: "∀ r ∈ {numbers[0]}. r[0] = 1) ∧ (∀ r ∈ {words[0]}. r[0] = \"a\"",
+      elements: "∀ r ∈ numbers. r[0] = 1) ∧ (∀ r ∈ words. r[0] = \"a\"",
+      comprehensions: "[r[0] | r ∈ numbers][0] = 1) ∧ ([r[0] | r ∈ words][0] = \"a\"",
+      sequences: "[r | r ∈ numbers][0] = [1]) ∧ ([r | r ∈ words][0] = [\"a\"]",
+      measures: "total(numbers) = 1 ∧ numbers[0] = [1]) ∧ (joined(words) = \"a\" ∧ words[0] = [\"a\"]"
+    }
+    found = check(<<~PARFE)
+      measure sum(row :: seq⟨Integer⟩) → Integer ≜ if row.size = 0 then 0 else row[0] + sum(row.last(row.size - 1))
+        decreases row.size
+
+      measure total(rows :: seq⟨seq⟨Integer⟩⟩) → Integer ≜
+        if rows.size = 0 then 0 else sum(rows[0]) + total(rows.last(rows.size - 1))
+        decreases rows.size
+
+      measure join(row :: seq⟨text⟩) → text ≜ if row.size = 0 then "" else row[0] + join(row.last(row.size - 1))
+        decreases row.size
+
+      measure joined(rows :: seq⟨seq⟨text⟩⟩) → text ≜
+        if rows.size = 0 then "" else join(rows[0]) + joined(rows.last(rows.size - 1))
+        decreases rows.size
+
+      #{lemmas.map { |name, formula| <<~LEMMA }.join("\n")}
+        lemma #{name}(numbers :: seq⟨seq⟨Integer⟩⟩, words :: seq⟨seq⟨text⟩⟩)
+          requires numbers.size > 0 ∧ numbers[0].size > 0 ∧ words.size > 0 ∧ words[0].size > 0
+          requires (#{formula})
+          ensures  false
+        end
+      LEMMA
+
+      # What the measures say of a row without elements
+      lemma empty(rows :: seq⟨seq⟨text⟩⟩)
+        requires rows.size > 0 ∧ rows[0].size = 0
+        ensures  rows[0] = [] ∧ joined(rows) = joined(rows.last(rows.size - 1))
+      end
+    PARFE
+    assert_equal lemmas.keys.map { |name| "the proof of `#{name}` does not show `false`" }, found.map { |error| error[/the proof.*?`false`/] }
+  end
+
   # Two texts are the same value where Z3 computes the same characters for them
   def test_texts_of_the_digits_of_a_field
     assert_errors(
@@ -19071,7 +19113,7 @@ class TypeCheckerTest < Minitest::Test
         "126:4: cannot prove `[x + 1 | x ∈ s].size = s.size + 1`, when [x + 1 | x ∈ s].size = 0, s.size = 0",
         "127:4: cannot prove `[x + 1 | x ∈ s] = [x + 1 | x ∈ s + [5]]`",
         "128:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s]`",
-        "129:4: cannot prove `amounts(entries + [e]) = [e.amount] + amounts(entries)`, when e.amount = 14",
+        "129:4: cannot prove `amounts(entries + [e]) = [e.amount] + amounts(entries)`, when e.amount = 15",
         "130:4: cannot prove `[x | x ∈ s] = [nil | x ∈ s]`",
         "131:4: cannot prove `(∀ x ∈ s. x > 0) ⇒ ∀ y ∈ [x + 1 | x ∈ s]. y > 2`",
         "141:4: the postcondition `[c.count′ | c ∈ [a, b]] = [c.count | c ∈ [a, b]]` of `states` does not hold"

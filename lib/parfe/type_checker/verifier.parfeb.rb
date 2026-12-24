@@ -1763,7 +1763,7 @@ module Parfe
             return nil
           end
           term = ::Parfe::TypeChecker::SMT.apply("seq.nth".freeze, [sequence, position].freeze)
-          @elements[term.to_s] = elements
+          element_of(term, elements)
           ::Parfe::TypeChecker::Bound.new(term: term, type: elements)
         when :first, :last
           argument = node.arguments.size == 1 ? node.arguments[0] : nil
@@ -1783,6 +1783,14 @@ module Parfe
           error("`#{node.name}` is not of a sequence, which has `size`, `[i]`, `first(n)`, and `last(n)`", node.name_location)
           nil
         end
+      end
+
+      # Keeps the type of an element `(seq.nth s i)` that a formula reads. The variables of two quantifiers can have the
+      # same name, so an element of them, as `r[0]` of `∀ r ∈ s. r[0] = 1`, can be of two types: it is of one of them.
+      private def element_of(element, ty)
+        written = element.to_s
+        known = ::Parfe::TypeChecker::SMT.bound?(element) ? @elements[written] : nil
+        @elements[written] = known ? ::Parfe::TypeChecker::Types.union([known, ty].freeze) : ty
       end
 
       # --- Maps
@@ -2308,7 +2316,7 @@ module Parfe
           low = ::Parfe::TypeChecker::SMT.number(0)
           high = ::Parfe::TypeChecker::SMT.apply("seq.len".freeze, [terms].freeze)
           element = ::Parfe::TypeChecker::SMT.apply("seq.nth".freeze, [terms, variable].freeze)
-          @elements[element.to_s] = elements
+          element_of(element, elements)
           bound = ::Parfe::TypeChecker::Bound.new(term: element, type: binder_type(binder, elements, "elements".freeze, scope))
         end
         @binding += 1
@@ -2551,7 +2559,7 @@ module Parfe
         variables = ::Hash.new()
         parameters = ::Array.new()
         definition.node.parameters.each_with_index do |parameter, index|
-          parameter_name = "?r.#{index}".freeze
+          parameter_name = "?r.#{definition.name.join("::".freeze)}.#{index}".freeze
           parameters << parameter_name
           variables[parameter.name] = ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.named(parameter_name), type: @definitions.resolve(parameter.type, context))
         end
@@ -4656,7 +4664,7 @@ module Parfe
         shown = wanted.map { |term| sums.replace(term) }.freeze
         (recursion.origins + described.origins + quantifiers.origins + joins.origins + sums.origins).each do |written, original|
           element_type = @elements[original]
-          if element_type
+          if element_type && !@elements.key?(written)
             @elements[written] = element_type
           end
         end
