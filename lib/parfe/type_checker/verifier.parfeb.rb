@@ -612,6 +612,9 @@ module Parfe
               member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.name == first.name && member.arguments == first.arguments
             end
             return same && first.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? accessor(first.with(ownership: nil), name, depth - 1) : nil
+          when ::Parfe::TypeChecker::Types::Tuple
+            # A tuple is a frozen array of its members
+            ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Array].freeze, arguments: [::Parfe::TypeChecker::Types.union(subject.types)].freeze, ownership: :frozen)
           else
             subject
           end

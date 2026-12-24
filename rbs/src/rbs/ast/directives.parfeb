@@ -1,0 +1,60 @@
+# shareable_constant_value: literal
+
+module RBS
+  module AST
+    module Directives
+      class Base
+      end
+
+      class Use
+        class SingleClause
+          let @type_name :: TypeName
+          let @new_name :: Symbol?
+          let @location :: Location?
+
+          attr_reader :type_name, :new_name, :location
+
+          def initialize(type_name:, new_name:, location:)
+            @type_name = type_name
+            @new_name = new_name
+            @location = location
+          end
+        end
+
+        class WildcardClause
+          let @namespace :: Namespace
+          let @location :: Location?
+
+          attr_reader :namespace, :location
+
+          def initialize(namespace:, location:)
+            @location = location
+            @namespace = namespace
+          end
+        end
+
+        let @clauses :: Array⟨clause⟩
+        let @location :: Location?
+
+        attr_reader :clauses, :location
+
+        def initialize(clauses:, location:)
+          @clauses = clauses
+          @location = location
+        end
+      end
+
+      class ResolveTypeNames
+        let @location :: Location?
+        let @value :: bool
+
+        attr_reader :location, :value
+
+        def initialize(value:, location:)
+          @value = value
+          @location = location
+        end
+      end
+    end
+  end
+end

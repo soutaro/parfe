@@ -1,0 +1,140 @@
+module RBS
+  class Environment
+    class UseMap
+      import AST::Directives::Use
+      import Namespace::{rooted, rooted_names}
+
+      class Table
+        let @known_types :: Set⟨TypeName⟩
+        let @children :: own Hash⟨Namespace, Children⟩
+
+        model children = @children
+
+        attr_reader :known_types
+
+        def initialize
+          @known_types = new Set⟨TypeName⟩
+          @children = new Hash⟨Namespace, Children⟩
+        end
+
+        def compute_children
+          @children.clear
+          let types = @known_types.to_a.freeze
+          var index = 0
+          while index < types.size
+            invariant 0 ≤ index ≤ types.size
+            invariant ∀ i ∈ 0...index.
+              types.elements[i].namespace.empty? ∨
+                types.elements[i] ∈ members(children[types.elements[i].namespace])
+            invariant ∀ namespace ∈ children. ¬namespace.empty?
+            invariant ∀ namespace ∈ children.
+              ∀ name ∈ members(children[namespace]).
+                name ∈ known_types.elements ∧ name.namespace = namespace
+            decreases types.size - index
+            let name = types.fetch(index)
+            let namespace = name.namespace
+            assert name ∈ known_types.elements
+            unless namespace.empty?
+              let others = @children[namespace]
+              let all = new Children(type_name: name, others: others)
+              assert members(all) = members(others) ∪ {name}
+              @children[namespace] = all
+            end
+            index += 1
+          end
+          self
+        end
+
+        def children_of(namespace)
+          @children[namespace]
+        end
+      end
+
+      let @use_dirs :: Array⟨Use⟩
+      let @map :: own Hash⟨Symbol, TypeName⟩
+      let @table :: Table
+
+      model map = @map
+      model types = @table
+
+      attr_reader :use_dirs
+
+      def initialize(table:)
+        @use_dirs = new Array⟨Use⟩
+        @map = new Hash⟨Symbol, TypeName⟩
+        @table = table
+      end
+
+      def build_map(clause)
+        case clause
+        when Use::SingleClause
+          let name = clause.type_name.absolute!
+          assert name.absolute? by rooted_names(clause.type_name.namespace)
+          @map[clause.new_name || clause.type_name.name] = name
+        when Use::WildcardClause
+          # The names before the loop, which its invariant reads
+          let before = @map.dup.freeze
+          let namespace = clause.namespace.absolute!
+          let all = @table.children_of(namespace)
+          assert namespace.absolute by rooted_names(clause.namespace)
+          var children = all
+          while children
+            invariant added(map, children) = added(before.entries, all)
+            invariant ∀ name ∈ members(children). name.namespace = namespace
+            invariant ∀ x ∈ map. map[x].absolute?
+            decreases children
+            @map[children.type_name.name] = children.type_name
+            children = children.others
+          end
+        end
+        self
+      end
+
+      def resolve?(type_name)
+        return nil if type_name.absolute?
+        let namespace = type_name.namespace
+        if namespace.empty?
+          @map[type_name.name]
+        else
+          let space = expand(namespace)
+          if space
+            new TypeName(namespace: space, name: type_name.name, kind: type_name.kind)
+          else
+            nil
+          end
+        end
+      end
+
+      def resolve(type_name)
+        resolve?(type_name) || type_name
+      end
+
+      # The namespace that the names give a relative namespace
+      private pure def expand(namespace :: Namespace) → Namespace?
+        requires  ¬namespace.absolute
+        ensures   result = expanded(map, namespace)
+        ensures   result ≠ nil ⇒ result.absolute
+        decreases namespace
+        let outer = namespace.outer
+        let last = namespace.last
+        if outer.nil? || last.nil?
+          nil
+        elsif outer.empty?
+          let name = @map[last]
+          if name
+            name.to_namespace
+          else
+            nil
+          end
+        else
+          let space = expand(outer)
+          if space
+            space.append(last)
+          else
+            nil
+          end
+        end
+      end
+    end
+  end
+end

@@ -72,6 +72,8 @@ extern
     # Two values of a `data` with the same fields are one value of the proofs, and can be two objects
     pure def equal?(other :: unknown) → bool
       ensures result ⇒ self = other
+    # The number of the object, which no other object has while it is there
+    pure def __id__ → Integer
   end
   class Object < BasicObject
     mix Kernel
@@ -276,6 +278,7 @@ extern
     # `start` is not within the string or `length` is negative
     pure def byteslice(start :: Integer, length :: Integer) → fresh String?
       ensures 0 ≤ start ∧ start ≤ bytesize ∧ length ≥ 0 ⇒ result ≠ nil
+      ensures length < 0 ⇒ result = nil
     # The byte offset where the substring is first at `offset` or after it, of an `offset` from the end where it is
     # negative. An `offset` that is not where a character begins raises `IndexError`.
     pure def byteindex(substring :: view String, offset = 0 :: Integer) → Integer?
@@ -304,8 +307,15 @@ extern
     pure def strip → fresh String
     pure def rstrip → fresh String
     pure def chomp(suffix = "\n" :: view String) → fresh String
+      ensures result.size ≤ size
+    # Takes the suffix from the end, and gives nil where the string does not end with it
+    def chomp!(suffix = "\n" :: view String) → String?
+      ensures size′ ≤ size
     pure def chars → fresh Array⟨String⟩
+    # The lines of the string, each with its end, which have its characters: none of an empty string
     pure def lines → fresh Array⟨String⟩
+      ensures result.size = 0 ⇔ size = 0
+      ensures (Σ line ∈ result.elements. line.size) = size
     pure def split(separator = " " :: view String | Regexp, limit = 0 :: Integer) → fresh Array⟨String⟩
     pure def start_with?(*prefixes :: Array⟨view String⟩) → bool
     pure def end_with?(*suffixes :: Array⟨view String⟩) → bool
