@@ -236,17 +236,24 @@ extern
   end
   class Complex < Numeric
   end
+  # The contracts assume that the bytes of a string are of its encoding, as `valid_encoding?` says. Of others they are
+  # wrong, as `"\xC3" + "\xA9"` has one character, and not one of each. A program checks a string that it reads from
+  # outside, as from a file, and one of a method that can give other bytes, as `force_encoding` and `byteslice`.
   class String
     # The characters of the string, which the contracts read
     model text :: text
+    # The encoding of its bytes, which `encoding` returns
+    model coding :: Encoding
 
     # An empty string, whose bytes are of `encoding`, or UTF-8 where it is nil, with room for `capacity` bytes
     def initialize(capacity: 0 :: Integer, encoding: nil :: Encoding?) → void
       ensures text′ = ""
     # Two strings that are `==` have the same characters, and two with the same characters can be of encodings that Ruby
-    # does not compare. Calls `==` of an object that is not a string and has `to_str`, with the string.
+    # does not compare, but not where they are of one encoding. Calls `==` of an object that is not a string and has
+    # `to_str`, with the string.
     pure def ==(other :: unknown) → bool
       ensures result ∧ other is String ⇒ text = other.text
+      ensures other is String ∧ coding = other.coding ⇒ (result ⇔ text = other.text)
       calls == of other with to_str
     pure def +(other :: view String) → fresh String
       ensures result.text = text + other.text
@@ -265,8 +272,10 @@ extern
     pure def [](start :: Integer, length :: Integer) → fresh String?
     pure def +@ → String
       ensures result.text = text
+      ensures result.coding = coding
     pure def -@ → frozen String
       ensures result.text = text
+      ensures result.coding = coding
     pure def size → Integer
       ensures result ≥ 0
       ensures result = text.size
@@ -296,7 +305,9 @@ extern
     pure def b → fresh String
     pure def dup → fresh String
       ensures result.text = text
+      ensures result.coding = coding
     pure def encoding → Encoding
+      ensures result = coding
     pure def valid_encoding? → bool
     def force_encoding(encoding :: Encoding) → self
     pure def empty? → bool
