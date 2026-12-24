@@ -12,10 +12,13 @@ module RBS
         var index = 0
         while index < lines.size
           invariant 0 ≤ index ≤ lines.size ∧ bounds.size = 2 * index
+          invariant offset = (Σ line ∈ lines.elements.first(index). line.size)
+          invariant index > 0 ⇒ bounds.elements[0] = 0
           invariant ∀ i ∈ 0...bounds.size. bounds.elements[i] ≤ offset
           invariant ∀ i ∈ 0...bounds.size. ∀ j ∈ 0...i. bounds.elements[j] ≤ bounds.elements[i]
           decreases lines.size - index
           let line = lines.fetch(index)
+          assert lines.elements.first(index + 1) = lines.elements.first(index) + [line]
           bounds << offset
           bounds << offset + line.chomp.size
           offset += line.size
@@ -34,6 +37,7 @@ module RBS
       private pure def self.ranged(bounds :: frozen Array⟨Integer⟩, size :: Integer) → Lines
         requires bounds.size = 2 * size
         requires ∀ i ∈ 0...bounds.size. ∀ j ∈ 0...i. bounds.elements[j] ≤ bounds.elements[i]
+        ensures  result.bounds = bounds ∧ result.size = size
         let ranges = new Array⟨Range⟨Integer⟩⟩
         var index = 0
         while index < size
@@ -66,17 +70,19 @@ module RBS
         end
       end
 
-      def line(pos)
+      def loc(pos)
         # The first of the bounds that is not before the position is of the first line that does not end before it
         let bound = bounds.bsearch_index { |bound| pos <= bound }
         if bound
-          bound / 2 + 1
+          let index = bound / 2
+          [index + 1, pos - bounds.fetch(2 * index)]
         else
-          ranges.size + 1
+          [ranges.size + 1, 0]
         end
       end
 
-      def position(line, column)
+      def pos(loc)
+        let line, column = loc
         let start = bounds[2 * (line - 1)]
         if start
           start + column
@@ -144,18 +150,11 @@ module RBS
     end
 
     def pos_to_loc(pos)
-      let table = line_table
-      let line = table.line(pos)
-      if line <= table.size
-        [line, pos - table.start_of(line - 1)]
-      else
-        [line, 0]
-      end
+      line_table.loc(pos)
     end
 
     def loc_to_pos(loc)
-      let line, column = loc
-      line_table.position(line, column)
+      line_table.pos(loc)
     end
 
     def last_position
@@ -243,30 +242,51 @@ module RBS
       new Buffer(name: @name, content: @content)
     end
 
-    # The offsets in bytes of a content whose offsets in characters are known, in their order, from 0, which is 0
+    # The offsets in bytes of a content whose offsets in characters are known, each after the one before it, from 0,
+    # which is 0
     class Offsets
       let @bytes :: own Array⟨Integer⟩
       let @characters :: own Array⟨Integer⟩
+
+      invariant @bytes.size ≥ 1 ∧ @bytes.elements[0] = 0
+      invariant ∀ i ∈ 0...@bytes.size. ∀ j ∈ 0...i. @bytes.elements[j] < @bytes.elements[i]
 
       def initialize → void
         @bytes = [0].dup
         @characters = [0].dup
       end
 
+      # The index of the last of the known offsets in bytes that is not after the offset, which is not negative
+      private pure def nearest(byte_offset :: Integer) → Integer
+        requires byte_offset ≥ 0
+        ensures  0 ≤ result < @bytes.size ∧ @bytes.elements[result] ≤ byte_offset
+        ensures  result + 1 < @bytes.size ⇒ byte_offset < @bytes.elements[result + 1]
+        let index = @bytes.bsearch_index { |known| known > byte_offset }
+        if index
+          index - 1
+        else
+          @bytes.size - 1
+        end
+      end
+
       # The offset in characters of the offset in bytes, counted from the nearest offset before it that is known, and
       # kept where it is after the last
       def character_offset(content :: String, byte_offset :: Integer) → Integer
-        let index = @bytes.bsearch_index { |known| known > byte_offset }
-        let lo = index ? index - 1 : @bytes.size - 1
+        # A negative offset is counted from the last, which gives no bytes
+        let lo = byte_offset >= 0 ? nearest(byte_offset) : @bytes.size - 1
         let base_byte = @bytes.fetch(lo)
         let base_character = @characters.fetch(lo)
         let delta = byte_offset - base_byte
         return base_character if delta == 0
 
-        let offset = base_character + (content.byteslice(base_byte, delta) || raise).length
-        if base_byte == @bytes.fetch(-1)
-          @bytes << byte_offset
+        let slice = content.byteslice(base_byte, delta)
+        raise unless slice
+        let offset = base_character + slice.length
+        if base_byte == @bytes.fetch(@bytes.size - 1)
+          assert ∀ i ∈ 0...@bytes.size. @bytes.elements[i] < byte_offset
           @characters << offset
+          @bytes << byte_offset
+          return offset
         end
         offset
       end
