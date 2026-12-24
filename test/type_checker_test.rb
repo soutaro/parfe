@@ -26459,4 +26459,348 @@ class TypeCheckerTest < Minitest::Test
       PARFE
     )
   end
+
+  # The invariants of the class hold before a call of a method of `extern` that can run a method of the program, and not
+  # before another, so a method changes two objects that an invariant reads one after the other
+  def test_invariants_between_calls_of_methods_of_extern
+    assert_errors(
+      [
+        "30:4: the invariant `@keys.size = @count` does not hold when `forget` returns, when @keys.size = 1, @count = 0",
+        "36:16: the invariant `@keys.size = @count` does not hold before calling `size`, when @keys.size = 0, @count = -1",
+        "81:10: the invariant `@count = @keys.size` does not hold before calling `delete`, when @count = -1, @keys.size = 0",
+        "89:4: the invariant `@count = @keys.size` does not hold before calling `puts`, when @count = -1, @keys.size = 0",
+        "89:4: the invariant `@count = @keys.size` does not hold when `show` raises `IOError`, when @count = -1, @keys.size = 1",
+        "89:4: the invariant `@count = @keys.size` does not hold when `show` raises `SystemCallError`, when @count = -1, @keys.size = 0",
+        "97:15: the invariant `@count = @keys.size` does not hold before the block, which calls `count`, when @count = -1, @keys.size = 0"
+      ],
+      <<~PARFE
+        class Pairs
+          let @keys :: own Array⟨Symbol⟩
+          let @values :: own Hash⟨Symbol, Integer⟩
+          var @count :: Integer
+
+          invariant @keys.size = @count
+
+          def initialize → void
+            @keys = new Array⟨Symbol⟩()
+            @values = new Hash⟨Symbol, Integer⟩()
+            @count = 0
+          end
+
+          pure def size → Integer
+            ensures result = @keys.size
+            @count
+          end
+
+          # The invariant does not hold at the calls of `[]=` and `<<`
+          def add(key :: Symbol, value :: Integer) → void
+            modifies @count
+            @count += 1
+            @values[key] = value
+            @keys << key
+          end
+
+          def forget → void
+            modifies @count
+            @count = 0
+            @keys << :a
+          end
+
+          def stale → Integer
+            modifies @count
+            @count = -1
+            let found = size
+            @count = @keys.size
+            found
+          end
+        end
+
+        # A key whose `==` reads another object
+        class Key
+          let @holder :: Holder
+
+          def initialize(holder :: Holder) → void
+            @holder = holder
+          end
+
+          override pure def ==(other :: unknown) → bool
+            @holder.count == 0
+          end
+        end
+
+        class Holder
+          let @keys :: own Array⟨Key⟩
+          var @count :: Integer
+
+          invariant @count = @keys.size
+
+          def initialize → void
+            @keys = new Array⟨Key⟩()
+            @count = 0
+          end
+
+          pure def count → Integer
+            ensures result = @keys.size
+            @count
+          end
+
+          def add(key :: Key) → void
+            modifies @count
+            @count += 1
+            @keys << key
+          end
+
+          # `delete` calls `==` of the keys, which reads `count`
+          def drop(key :: Key) → void
+            modifies @count
+            @count = -1
+            @keys.delete(key)
+            @count = @keys.size
+          end
+
+          def show → void
+            raises IOError, SystemCallError
+            modifies @count
+            @count = -1
+            puts "holder"
+            @count = @keys.size
+          end
+
+          # The block reads `count`
+          def each → void
+            modifies @count
+            @count = -1
+            @keys.each { |key| count }
+            @count = @keys.size
+          end
+        end
+      PARFE
+    )
+
+    assert_errors(
+      [
+        "19:11: the invariant `@count ≥ 0` does not hold before calling `<<`, when @count = -1"
+      ],
+      <<~PARFE
+        # A class of the program that inherits `Array`, whose methods the call can run
+        class Stack < Array⟨Integer⟩
+        end
+
+        class Holder
+          let @items :: Array⟨Integer⟩
+          var @count :: Integer
+
+          invariant @count ≥ 0
+
+          def initialize(items :: Array⟨Integer⟩) → void
+            @items = items
+            @count = 0
+          end
+
+          def add → void
+            modifies @count, @items
+            @count = -1
+            @items << 1
+            @count = 0
+          end
+        end
+      PARFE
+    )
+  end
+
+  # The methods of the program that a method of `extern` calls, as its `calls` says, are `pure`: the proofs do not read
+  # what they change after the call
+  def test_methods_that_methods_of_extern_call_are_pure
+    assert_errors(
+      [
+        "31:15: the call runs `Text#to_str`, which is not `pure`: what it changes is not known after the call"
+      ],
+      <<~PARFE
+        class Text
+          var @reads :: Integer
+
+          def initialize → void
+            ensures @reads′ = 0
+            @reads = 0
+          end
+
+          pure def reads → Integer ≜ @reads
+            @reads
+          end
+
+          # `join` calls it
+          def to_str → String
+            modifies @reads
+            @reads += 1
+            "text".dup
+          end
+        end
+
+        class Label
+          pure def to_str → String
+            "label".dup
+          end
+        end
+
+        module Texts
+          pure def self.joined(text :: Text) → bool
+            ensures result
+            let before = text.reads
+            let line = [text].join(",")
+            text.reads == before
+          end
+
+          pure def self.labels(label :: Label) → String
+            [label, label].join(",")
+          end
+        end
+      PARFE
+    )
+  end
+
+  # `puts` and the other methods of the core that every object has change no object of the program, unless a class of
+  # the program has a method in the place of theirs
+  def test_methods_of_every_object_change_nothing
+    assert_errors([], <<~PARFE)
+      class Log
+        let @lines :: own Array⟨Integer⟩
+
+        def initialize → void
+          ensures size′ = 0
+          @lines = new Array⟨Integer⟩()
+        end
+
+        pure def size → Integer ≜ @lines.size
+          @lines.size
+        end
+
+        def add(line :: Integer) → void
+          ensures size′ = size + 1
+          @lines << line
+        end
+
+        # The block does not change the log
+        def fetch(&blk :: λ() → Integer) → Integer
+          blk keeps self
+          ensures size′ = size + 1
+          let line = yield
+          add(line)
+          line
+        end
+
+        def show → void
+          raises IOError, SystemCallError
+          ensures size′ = size
+          puts "a log"
+        end
+
+        def show_all(count :: Integer) → void
+          raises IOError, SystemCallError
+          ensures size′ = size
+          var i = 0
+          while i < count
+            decreases count - i
+            puts i
+            i += 1
+          end
+        end
+      end
+
+      module Main
+        def self.run(log :: Log) → void
+          raises IOError, SystemCallError
+          modifies log
+          ensures log.size′ = log.size + 1
+          puts "before"
+          log.fetch do
+            puts "in the block"
+            1
+          end
+          puts "after"
+        end
+      end
+    PARFE
+
+    assert_errors(
+      [
+        "20:4: the postcondition `size′ = size` of `show` does not hold, when size′ = 1, size = 0"
+      ],
+      <<~PARFE
+        # `puts` of the class takes the place of that of the core
+        class Loud
+          let @lines :: own Array⟨Integer⟩
+
+          def initialize → void
+            @lines = new Array⟨Integer⟩()
+          end
+
+          pure def size → Integer ≜ @lines.size
+            @lines.size
+          end
+
+          override def puts(*objects :: Array⟨unknown⟩) → nil
+            @lines << 1
+            nil
+          end
+
+          def show → void
+            ensures size′ = size
+            puts "a log"
+          end
+        end
+      PARFE
+    )
+  end
+
+  # `if` of two sequences, sets, or maps is one of the elements of both, and `delete_at` says what is left of the array
+  def test_branches_of_sequences_and_delete_at
+    assert_errors(
+      [
+        "12:4: cannot prove `kept([:a, :b, :a], :a) = [:a]`",
+        "16:11: `(if flag = true then [1] else [:a])[0]` is `1 | :a`, which is not an integer",
+        "37:4: the postcondition `xs.elements′ = xs.elements` of `before` does not hold"
+      ],
+      <<~PARFE
+        measure kept(keys :: seq⟨Symbol⟩, key :: Symbol) → seq⟨Symbol⟩ ≜
+          if keys = [] then []
+          else kept(keys.first(keys.size - 1), key) + (if keys[keys.size - 1] = key then [] else [keys[keys.size - 1]])
+          decreases keys.size
+
+        module Ends
+          pure def self.parts(flag :: bool, x :: Symbol) → void
+            assert flag = true ⇒ [x] + (if flag = true then [] else [x]) = [x]
+            assert flag = true ⇒ x ∉ {:a, :b} - (if flag = true then {:a, :b} else ∅)
+            assert flag = true ⇒ (if flag = true then {:a => 1} else {})[:a] = 1
+            assert kept([:a, :b, :a], :a) = [:b]
+            assert kept([:a, :b, :a], :a) = [:a]
+          end
+
+          def self.mixed(flag :: bool) → void
+            assert (if flag = true then [1] else [:a])[0] + 1 = 2
+          end
+
+          def self.middle(xs :: Array⟨Integer⟩) → Integer?
+            requires xs.elements = [1, 2, 3]
+            modifies xs
+            ensures result = 2 ∧ xs.elements′ = [1, 3]
+            xs.delete_at(1)
+          end
+
+          def self.after(xs :: Array⟨Integer⟩) → Integer?
+            modifies xs
+            ensures result = nil ∧ xs.elements′ = xs.elements
+            xs.delete_at(xs.size)
+          end
+
+          # A negative index is from the end
+          def self.before(xs :: Array⟨Integer⟩) → void
+            requires xs.size > 0
+            modifies xs
+            ensures xs.elements′ = xs.elements
+            xs.delete_at(-1)
+          end
+        end
+      PARFE
+    )
+  end
 end

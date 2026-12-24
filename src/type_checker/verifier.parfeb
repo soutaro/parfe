@@ -175,6 +175,9 @@ module Parfe
       # The classes of the core whose frozen objects keep their states
       FREEZABLE = [[:Array], [:Hash], [:String], [:Set]] :: frozen Array⟨frozen Array⟨Symbol⟩⟩
 
+      # The collections of the specifications, whose values do not change
+      COLLECTIONS = [[:seq], [:set], [:map]] :: frozen Array⟨frozen Array⟨Symbol⟩⟩
+
       # The functions of the sets and of the maps, which a query defines with the arrays
       SET_FUNCTIONS = ["set.union", "set.inter", "set.minus", "set.subset", "map.keys", "map.without"] :: frozen Array⟨frozen String⟩
 
@@ -1212,7 +1215,7 @@ module Parfe
               return nil
             end
             return new Bound(
-              term: SMT.condition(test, then_branch.term, else_branch.term), type: Types.union([then_branch.type, else_branch.type])
+              term: SMT.condition(test, then_branch.term, else_branch.term), type: branches_type(then_branch.type, else_branch.type)
             )
           when AST::Spec::Sequence
             sequence_literal(node, scope, labels)
@@ -1642,6 +1645,16 @@ module Parfe
 
       pure def sequence_type(elements :: Types::ty) → Types::ClassInstance
         new Types::ClassInstance(name: [:seq], arguments: [elements])
+      end
+
+      # The type of `if` of terms of the types. Two sequences, sets, or maps are one of the elements of both, as
+      # `if x = y then [] else [x]` is a sequence of the type of `x`, as they do not change.
+      private pure def branches_type(left :: Types::ty, right :: Types::ty) → Types::ty
+        if left.is_a?(Types::ClassInstance) && right.is_a?(Types::ClassInstance) && left.name == right.name && COLLECTIONS.include?(left.name)
+          let joined = left.arguments.each_with_index.map { |argument, index| Types.union([argument, right.arguments.fetch(index)]) }
+          return new Types::ClassInstance(name: left.name, arguments: joined)
+        end
+        Types.union([left, right])
       end
 
       # The sequence of the values, in their order
