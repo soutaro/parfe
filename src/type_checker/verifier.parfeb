@@ -157,6 +157,8 @@ module Parfe
       let @compared :: own Array⟨[Types::ty, Types::ty]⟩
       let @block_compared :: own Array⟨[Types::ty, Types::ty]⟩
       let @hash_keys :: own Array⟨Types::ty⟩
+      # The types of the values of the hashes whose keys, in their order, the formulas read
+      let @hash_values :: own Array⟨Types::ty⟩
       var @binding :: Integer
       let @maps :: own Maps
       var @given :: bool
@@ -178,8 +180,11 @@ module Parfe
       # The collections of the specifications, whose values do not change
       COLLECTIONS = [[:seq], [:set], [:map]] :: frozen Array⟨frozen Array⟨Symbol⟩⟩
 
+      # The function of the keys of a `Hash` in their order
+      ORDERED_KEYS = "Hash#keys" :: frozen String
+
       # The functions of the sets and of the maps, which a query defines with the arrays
-      SET_FUNCTIONS = ["set.union", "set.inter", "set.minus", "set.subset", "map.keys", "map.without"] :: frozen Array⟨frozen String⟩
+      SET_FUNCTIONS = ["set.union", "set.inter", "set.minus", "set.subset", "map.keys", "map.without", "seq.minus"] :: frozen Array⟨frozen String⟩
 
       def initialize(definitions :: Definitions, subtyping :: Subtyping, values :: Values, diagnostics :: Shared::Log⟨Diagnostic⟩, solver :: SMT::Solver) → void
         @definitions = definitions
@@ -230,6 +235,7 @@ module Parfe
         # The types of the keys of the `Hash`es whose entries the formulas read, and of the members of the `Set`s: the
         # contracts of the prelude that read them say what Ruby does where the keys are compared by identity
         @hash_keys = new Array()
+        @hash_values = new Array()
         # The number of the quantifiers around the formula that is read, which names the variable of the next one
         @binding = 0
         # The functions of the comprehensions that the formulas read
@@ -652,6 +658,12 @@ module Parfe
             end
             let mapping = @subtyping.mapping(definition.type_parameters, ancestor.arguments)
             let field_type = Types.substitute(found.type, mapping)
+            let member = declared_model.member
+            if declared && member
+              # `model keys = @values->keys` is the model of the object of the instance variable
+              let inner = accessor_of(field_type, member, true, depth - 1)
+              return inner ? new Accessor(family: family, type: Types.substitute(declared, mapping), model: true, inner: inner) : nil
+            end
             if declared && element_type(declared) && element_type(found.type).nil?
               # A sequence is the elements of the `Array` of the instance variable
               let inner = accessor_of(field_type, :elements, true, depth - 1)
@@ -685,6 +697,11 @@ module Parfe
             end
             if (definition.name == [:Hash] && name == :entries) || (definition.name == [:Set] && name == :elements)
               @hash_keys << keys
+            end
+            if definition.name == [:Hash] && name == :keys
+              # A key whose value is nil is one of the keys, and not of the entries, which the contracts read
+              @hash_keys << keys
+              @hash_values << (ancestor.arguments[1] || new Types::Unknown())
             end
             return new Accessor(family: state, type: Types.substitute(declared, mapping), observer: function, fixed: fixed, model: true)
           end
@@ -2136,8 +2153,8 @@ module Parfe
         new Bound(term: SMT.set(SMT.apply(function, [left_set, right_set])), type: set_type(ty))
       end
 
-      # `s - t` of sets, and `m - s`, the map without the keys of the set. It is `:number` of another value, which is
-      # an integer.
+      # `s - t` of sets, `m - s`, the map without the keys of the set, and `q - s`, the sequence without the members of
+      # the set. It is `:number` of another value, which is an integer.
       private def removal(node :: AST::Spec::Binary, scope :: SpecScope, labels :: Shared::Table⟨frozen String, SMT::term⟩) → :number | Bound | nil
         modifies self
         let left = value(node.left, scope, labels)
@@ -2146,7 +2163,8 @@ module Parfe
         end
         let entries = map_types(left.type)
         let removed = set_members(left.type)
-        unless entries || removed
+        let elements = element_type(left.type)
+        unless entries || removed || elements
           return :number
         end
         let right = value(node.right, scope, labels)
@@ -2159,6 +2177,9 @@ module Parfe
         if entries
           let key_type, value_type = entries
           return new Bound(term: SMT.map(SMT.apply("map.without", [SMT.map_of(left.term), right_set])), type: map_type(key_type, value_type))
+        end
+        if elements
+          return new Bound(term: SMT.sequence(SMT.apply(Removals::FUNCTION, [SMT.sequence_of(left.term), right_set])), type: sequence_type(elements))
         end
         new Bound(term: SMT.set(SMT.apply("set.minus", [SMT.set_of(left.term), right_set])), type: set_type(removed || new Types::Unknown()))
       end
@@ -2569,7 +2590,7 @@ module Parfe
       data Recursing(group :: frozen Array⟨MeasureDefinition⟩, state :: Locals)
       end
 
-      attr_reader :ghost_reads, :compared, :block_compared, :hash_keys
+      attr_reader :ghost_reads, :compared, :block_compared, :hash_keys, :hash_values
 
       # Reports the errors of the declaration of a measure, with any values of the types of its parameters, and of its
       # `decreases`
@@ -4843,7 +4864,7 @@ module Parfe
         # The measures that call themselves are functions, with what they are of the calls of the query, except those
         # of a group whose calls are proved to end
         let recursion = @recursions.expand(given + quantified_refinements(given), @ending, shallow ? 1 : Recursions::ROUNDS, goal)
-        let stated = recursion.assertions
+        let stated = recursion.assertions + Removals.facts(recursion.assertions)
         # The comprehensions are functions of their sequences, with what they are of the sequences of the query, which
         # is written with quantifiers
         let described = @maps.describe(stated)
@@ -4890,7 +4911,7 @@ module Parfe
         # The observers say what they are of the states that the assertions observe only: each version of the state of
         # a class has a state of each object that the query knows, and what they say of a state that no term observes
         # changes no answer, as its observers can be any values that they say
-        var expanded = expanded_assertions + observer_facts(observed_states(expanded_assertions))
+        var expanded = expanded_assertions + observer_facts(observed_states(expanded_assertions), functions_of(expanded_assertions))
         expanded += data_facts(expanded)
         new Prepared(assertions: expanded, wanted: wanted, shown: shown, sums: sums.functions, whole: recursion.whole && quantifiers.whole?, left: recursion.left)
       end
@@ -5170,6 +5191,9 @@ module Parfe
           commands << "(define-fun map.without ((m (Array Value Value)) (s (Array Value Bool))) (Array Value Value) " \
                       "(lambda ((k Value)) (ite (select s k) v.nil (select m k))))"
         end
+        if functions.key?(Removals::FUNCTION)
+          commands << "(declare-fun #{Removals::FUNCTION} ((Seq Value) (Array Value Bool)) (Seq Value))"
+        end
         if functions.key?("int.text")
           # The digits of an integer, as `to_s` writes them: `str.from_int` is of the numbers that are not negative
           commands << "(define-fun int.text ((n Int)) String (ite (>= n 0) (str.from_int n) (str.++ \"-\" (str.from_int (- n)))))"
@@ -5350,9 +5374,18 @@ module Parfe
         terms.size == others.size && terms.each_with_index.all? { |term, index| term.equal?(others.fetch(index)) }
       end
 
+      # The functions that the terms apply
+      private def functions_of(terms :: view Array⟨SMT::term⟩) → fresh Hash⟨frozen String, bool⟩
+        let applied = new Hash⟨frozen String, bool⟩()
+        terms.dup.freeze.each { |term| SMT.functions(term, applied) }
+        applied.dup
+      end
+
       # The postconditions of the observers about the states of the objects in the assertions: `size ≥ 0`, and
       # `empty? ⇔ size = 0` of an `Array`
-      private def observer_facts(applications :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+      # What `size` and `empty?` of a `Hash` say of the order of its keys is left out where the terms `read` it nowhere:
+      # they say the same of each other and of the entries without it.
+      private def observer_facts(applications :: view Array⟨SMT::term⟩, read :: view Hash⟨frozen String, bool⟩) → fresh Array⟨SMT::term⟩
         modifies self
         let facts = new Array⟨SMT::term⟩()
         applications.dup.freeze.each do |application|
@@ -5376,7 +5409,7 @@ module Parfe
                     let term = formula(clause.formula, scope, new Shared::Table⟨frozen String, SMT::term⟩())
                     if @diagnostics.size > count
                       @diagnostics.truncate(count)
-                    elsif term
+                    elsif term && (read.key?(ORDERED_KEYS) || !functions_of([term]).key?(ORDERED_KEYS))
                       facts << term
                     end
                   end

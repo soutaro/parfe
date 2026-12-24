@@ -463,10 +463,15 @@ module Parfe
             let model_type = declared_model.type
             let mapped = hash.is_a?(Types::ClassInstance) && hash.name == [:Hash] && model_type && @verifier.map_types(model_type)
             let setted = hash.is_a?(Types::ClassInstance) && hash.name == [:Set] && model_type && @verifier.set_members(model_type)
-            let keys = hash.is_a?(Types::ClassInstance) && (mapped || setted) ? hash.arguments[0] : nil
+            let ordered = hash.is_a?(Types::ClassInstance) && hash.name == [:Hash] && declared_model.member == :keys
+            let keys = hash.is_a?(Types::ClassInstance) && (mapped || setted || ordered) ? hash.arguments[0] : nil
+            let values = ordered && hash.is_a?(Types::ClassInstance) ? hash.arguments[1] : nil
+            if values && can_be_nil?(values)
+              error("the keys of `#{name}` are not known for the model `#{declared_model.name}`: a value of `#{values}` can be nil", declared_model.location)
+            end
             if keys && !hashed_by_identity?(keys) && !(mapped && Types.content_key(keys))
-              let what = mapped ? "entries" : "members"
-              error("the #{what} of `#{name}` are not known for the model `#{declared_model.name}`: #{mapped ? "a hash" : "a set"} finds #{mapped ? "keys" : "members"} of `#{keys}` by `eql?` and `hash`, which do not compare them by identity", declared_model.location)
+              let what = mapped ? "entries" : ordered ? "keys" : "members"
+              error("the #{what} of `#{name}` are not known for the model `#{declared_model.name}`: #{setted ? "a set" : "a hash"} finds #{setted ? "members" : "keys"} of `#{keys}` by `eql?` and `hash`, which do not compare them by identity", declared_model.location)
             end
           end
         end
@@ -4242,6 +4247,24 @@ module Parfe
         end
       end
 
+      # Whether a value of the type can be nil, as one of a type parameter can
+      private pure def can_be_nil?(subject :: Types::ty) → bool
+        members(subject).any? do |member|
+          case member
+          when Types::Nil, Types::Unknown, Types::Variable
+            true
+          when Types::Refinement
+            @definitions.nilable?(member.base)
+          when Types::ClassInstance
+            [[:Object], [:BasicObject], [:Kernel], [:NilClass]].include?(member.name)
+          when Types::Interface
+            true
+          else
+            false
+          end
+        end
+      end
+
       # Whether a class of the type, or one that inherits it or implements it, has its own `eql?` or `hash`
       private pure def own_hashing?(member :: Types::ty) → bool
         let paths =
@@ -7846,10 +7869,14 @@ module Parfe
         postconditions(method, result_type).each do |postcondition|
           let compared = @verifier.block_compared.size
           let hashed = @verifier.hash_keys.size
+          let valued = @verifier.hash_values.size
           let term = translate_given(postcondition, scope)
           # The formula of a block says what the block gives where `=` is `==` of what it compares, and a contract of
-          # `extern` says what the entries of a `Hash` are where its keys are compared by identity
-          let keyed = !extern_method?(method) || @verifier.hash_keys.drop(hashed).all? { |key| hashed_by_identity?(Types.substitute(key, arguments_of)) }
+          # `extern` says what the entries of a `Hash` are where its keys are compared by identity, and what its keys
+          # are where its values are not nil
+          let keyed = !extern_method?(method) ||
+            (@verifier.hash_keys.drop(hashed).all? { |key| hashed_by_identity?(Types.substitute(key, arguments_of)) } &&
+              @verifier.hash_values.drop(valued).all? { |item| !can_be_nil?(Types.substitute(item, arguments_of)) })
           if term && keyed && @verifier.block_compared.drop(compared).none? { |left, right| run_equality(left, right) }
             terms << term
           end

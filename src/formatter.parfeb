@@ -729,7 +729,8 @@ module Parfe
       when ::Parfe::AST::ModelNode
         concat("model #{node.name} :: ", type_doc(node.type, false))
       when ::Parfe::AST::ModelValueNode
-        text("model #{node.name} = #{node.variable}")
+        let member = node.member
+        text("model #{node.name} = #{node.variable}#{member ? "->#{member}" : ""}")
       when ::Parfe::AST::MeasureNode
         let parameters = node.parameters.map { |parameter| concat("#{parameter.name} :: ", declared_type_doc(parameter.name, parameter.type)) }
         let rules = node.rules

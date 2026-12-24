@@ -924,11 +924,13 @@ end")
     assert_equal(
       [:ClassNode, { name: :Cart, body: [:StatementsNode, { body: [
         [:ModelNode, { name: :items, type: named(:Array, arguments: [named(:String)]) }],
-        [:ModelValueNode, { name: :items, variable: :@items }]
+        [:ModelValueNode, { name: :items, variable: :@items }],
+        [:ModelValueNode, { name: :keys, variable: :@values, member: :keys }]
       ] }] }],
       statement("class Cart
   model items :: Array⟨String⟩
   model items = @items
+  model keys = @values->keys
 end")
     )
     assert_equal(
