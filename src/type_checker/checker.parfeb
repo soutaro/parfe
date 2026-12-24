@@ -24,6 +24,8 @@ module Parfe
     # - `keeps` is whether the enclosing loop or block calls the block of the method, or is the block of a call that
     #   needs the invariants of the class: they hold where a round of it ends. `during` is what the method of the
     #   call that is checked does while its block runs, for its block.
+    # - In a lambda or an escaping block, which has no `frame`, `writer` is the frame of the method that it is written in,
+    #   whose calls the calls there are.
     # - `isolated` is whether the code is in the body of `ractor`, whose `self` is the Ractor, and `unending` whether it
     #   is the body itself or a block of a call there, which may not end, and not a lambda or an escaping block there.
     data Context(
@@ -42,6 +44,7 @@ module Parfe
       escaping = nil :: :block | :lambda | nil,
       outer :: frozen Array⟨Symbol⟩,
       frame = nil :: Frame?,
+      writer = nil :: Frame?,
       rescues :: frozen Array⟨Types::ClassInstance⟩,
       cleanup :: frozen Array⟨Cleanup | Running⟩,
       round_cleanup = [] :: frozen Array⟨Cleanup⟩,
@@ -291,14 +294,16 @@ module Parfe
     # What a checker has found: the errors of the definitions and its own, the methods of `extern` that the code calls,
     # the error of the first proof that Z3 did not run for, the calls of the methods of the program in the bodies that
     # it has checked, a `MethodCalls::Calls`, with the errors that are reported of the methods that call each other,
-    # and the locations of the loops with `decreases trusted`, whose end is not proved
+    # the locations of the loops with `decreases trusted`, and those of the calls of the lambdas and the escaping blocks,
+    # `functions`, whose ends are not proved
     data Outcome(
       declared :: frozen Array⟨Diagnostic⟩,
       reported :: frozen Array⟨Diagnostic⟩,
       trusted :: frozen Array⟨MethodDefinition⟩,
       unavailable :: Diagnostic?,
       calls :: MethodCalls::Calls,
-      loops = [] :: frozen Array⟨Location⟩
+      loops = [] :: frozen Array⟨Location⟩,
+      functions = [] :: frozen Array⟨Location⟩
     )
     end
 
@@ -324,6 +329,7 @@ module Parfe
       let @trusted :: own Shared::Table⟨[frozen String, Integer], MethodDefinition⟩
       let @tasks :: own Shared::Log⟨Task⟩
       let @trusted_loops :: own Shared::Log⟨Location⟩
+      let @trusted_functions :: own Shared::Log⟨Location⟩
       let @called_back :: own Shared::Counter
       let @method_calls :: own MethodCalls
       let @dispatched :: Shared::Table⟨[Symbol, bool, frozen Array⟨Symbol⟩], frozen Array⟨MethodDefinition⟩⟩
@@ -364,6 +370,8 @@ module Parfe
         @trusted = new Shared::Table⟨[frozen String, Integer], MethodDefinition⟩()
         # The locations of the loops with `decreases trusted`
         @trusted_loops = new Shared::Log⟨Location⟩()
+        # The locations of the calls of the lambdas and the escaping blocks, which are taken to end
+        @trusted_functions = new Shared::Log⟨Location⟩()
         # The calls that `calls` of a method of `extern` says, of the methods of the program or too deep to know
         @called_back = new Shared::Counter()
         # The method bodies, the lemmas, and the measures of the files that are read, which are not checked with them
@@ -382,7 +390,7 @@ module Parfe
       pure def outcome → Outcome
         new Outcome(
           declared: @definitions.diagnostics.to_a, reported: @diagnostics.to_a, trusted: @trusted.values, unavailable: @verifier.unavailable,
-          calls: @method_calls.calls, loops: @trusted_loops.to_a
+          calls: @method_calls.calls, loops: @trusted_loops.to_a, functions: @trusted_functions.to_a
         )
       end
 
@@ -2464,8 +2472,8 @@ module Parfe
         let raised = new Shared::Log⟨Raised⟩()
         let lambda_context = context.with(
           return_type: expected ? expected.return_type : nil, raised: raised, rescued: nil, breaks: nil, nexts: nil, next_type: nil,
-          escaping: :lambda, outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], round_cleanup: [], loop_invariants: nil,
-          loop_decreasing: nil, keeping: [], takes: [], keeps: false, unending: false
+          escaping: :lambda, outer: locals.variables.keys, frame: nil, writer: writing_frame(context), rescues: [], cleanup: [],
+          round_cleanup: [], loop_invariants: nil, loop_decreasing: nil, keeping: [], takes: [], keeps: false, unending: false
         )
         let return_type = expected ? expected.return_type : nil
         let body = body_statements(node.body, inner, lambda_context, return_type && !return_type.is_a?(Types::Void) ? return_type : nil)
@@ -3340,6 +3348,9 @@ module Parfe
               check_implicit_call(:===, typed, when_condition.location, branch, context)
             end
             let checked = typed.type
+            if subject_node && function?(checked)
+              trust_function(when_condition.location, context)
+            end
             if checked.is_a?(Types::ClassSingleton) && subject
               narrowed << intersect(subject, new Types::ClassInstance(name: checked.name, arguments: []))
             elsif when_condition.is_a?(AST::NilNode) && subject
@@ -5121,7 +5132,12 @@ module Parfe
             current = after_block(current, expression.location, context, during)
             changes = true
           else
-            current = check_argument(expression, nil, Types.optional(block_type(prepared_block(method_block.function, typing), inferred, taken)), free, inferred, current, context).locals
+            let given = check_argument(expression, nil, Types.optional(block_type(prepared_block(method_block.function, typing), inferred, taken)), free, inferred, current, context)
+            current = given.locals
+            # The method calls the lambda, which is not known there to be one that is not proved to end
+            if function?(given.type) && (!method_block.escaping || typing.foreign)
+              trust_function(expression.location, context)
+            end
           end
         else
           if method_block && method_block.required
@@ -5594,8 +5610,8 @@ module Parfe
           if escapes
             context.with(
               raised: raised, breaks: nil, nexts: nexts, next_type: closed ? return_type : nil, escaping: :block,
-              outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], round_cleanup: [], loop_invariants: nil,
-              loop_decreasing: nil, keeping: [], held: context.held + locals.variables.keys, takes: [], keeps: false, unending: false
+              outer: locals.variables.keys, frame: nil, writer: writing_frame(context), rescues: [], cleanup: [], round_cleanup: [],
+              loop_invariants: nil, loop_decreasing: nil, keeping: [], held: context.held + locals.variables.keys, takes: [], keeps: false, unending: false
             )
           else
             # The code that leaves the block leaves the method that runs it
@@ -5741,6 +5757,24 @@ module Parfe
         new Found(method: new MethodDefinition(name: name, owner: [:Proc], singleton: false, visibility: :public, overloads: [method_type].freeze, node: nil), mapping: {})
       end
 
+      # Whether the method is the call of a function value
+      private pure def function_call?(method :: MethodDefinition) → bool
+        method.node.nil? && method.owner == [:Proc]
+      end
+
+      private pure def function?(subject :: Types::ty) → bool
+        members(subject).any? { |member| member.is_a?(Types::Function) }
+      end
+
+      # A lambda or an escaping block is called there. That it ends is not proved, as it can call itself through the
+      # variable or the object that keeps it, so the method that calls it is taken to end, unless it says itself that it
+      # may not, or that it is trusted to.
+      private pure def trust_function(location :: Location, context :: Context) → void
+        unless diverging?(context) || trusting?(context)
+          @trusted_functions << location
+        end
+      end
+
       # `new C(...)` calls `initialize`. The type arguments of the class are inferred from the arguments when they are
       # not written.
       private def new_instance(node :: AST::NewNode, locals :: Locals, context :: Context, expected :: Types::ty?) → Typed
@@ -5834,11 +5868,11 @@ module Parfe
       # `ractor [n, xs] { ... }` runs its body in another Ractor, which shares no object with this one: Ruby gives it a
       # copy of each variable, or the object itself where it does not change, as a frozen value, and runs it with the
       # Ractor as `self`. The body is read as an escaping block whose variables are those copies, of the types of the
-      # variables: it changes only the objects that it creates, calls only `pure` methods of the others, as `send` of
-      # a `Ractor::Port`, and `puts` and the other methods of `Kernel` on `self`, and raises no checked exception, which
-      # `value` would give as a `Ractor::RemoteError`. The object is a `Ractor⟨T⟩` of what the body returns, which
-      # `value` waits for, and so `diverges`: the body may not end, as it can wait for messages, which a code that ends
-      # does not wait for.
+      # variables: it changes only the objects that it creates, calls only the methods of the others that change nothing,
+      # as `send` of a `Ractor::Port`, and `puts` and the other methods of `Kernel` on `self`, and raises no checked
+      # exception, which `value` would give as a `Ractor::RemoteError`. The object is a `Ractor⟨T⟩` of what the body
+      # returns, which `value` waits for, and so `diverges`: the body may not end, as it can wait for messages, which a code
+      # that ends does not wait for.
       private def ractor_node(node :: AST::RactorNode, locals :: Locals, context :: Context, expected :: Types::ty?) → Typed
         modifies @verifier, @called_back, @method_calls
         let listed = new Array⟨[Symbol, Types::ty]⟩()
@@ -5848,7 +5882,7 @@ module Parfe
             next
           end
           let read = local_read(variable, locals)
-          if members(read.type).any? { |member| member.is_a?(Types::Function) }
+          if function?(read.type)
             error("a lambda is not given to `ractor`: Ruby copies the variables into the other Ractor, and does not copy a lambda", variable.location)
           end
           listed << [variable.name, copied(read.type)]
@@ -5885,7 +5919,7 @@ module Parfe
         let raised = new Shared::Log⟨Raised⟩()
         let body_context = context.with(
           class_name: nil, self_type: class_type(:Object), method_name: nil, return_type: nil, block: nil, raised: raised,
-          rescued: nil, breaks: nil, nexts: nexts, next_type: given, escaping: :block, outer: [], frame: nil, rescues: [],
+          rescued: nil, breaks: nil, nexts: nexts, next_type: given, escaping: :block, outer: [], frame: nil, writer: nil, rescues: [],
           cleanup: [], round_cleanup: [], loop_invariants: nil, loop_decreasing: nil, held: [], takes: [], in_use: nil,
           keeps: false, during: nil, isolated: true, unending: true
         )
@@ -6796,6 +6830,9 @@ module Parfe
           return new Typed(type: unknown_type, locals: locals)
         end
         let called = check_arguments(:yield, found.method.overloads.fetch(0), {}, function, node.arguments, nil, nil, node.location, node.location, locals, context, nil)
+        if block.escaping
+          trust_function(node.location, context)
+        end
         let frame = context.frame
         if frame
           prove_given(frame, called.values, called.locals, node.location)
@@ -7897,6 +7934,9 @@ module Parfe
         modifies @verifier, @method_calls, @called_back
         let frame = context.frame
         trust(method, context)
+        if function_call?(method) && !(receiver.is_a?(AST::LocalVariableReadNode) && noescape_local?(receiver, before))
+          trust_function(call || location, context)
+        end
         var current = typed.locals
         let reads = pure_call?(method, receiver_type)
         let self_value = current.receiver
@@ -8324,9 +8364,11 @@ module Parfe
         end
         let node = method.node
         let targets = node ? modifies_targets(node) : new Array⟨AST::Spec::node⟩()
-        # A method without `modifies` that is not `pure` writes to a file, or calls a lambda, and one that says that it
-        # changes the state of its receiver changes it also where no contract reads the state
-        let reaches = method.attribute.nil? && (targets.empty? || targets.any? { |target| target.is_a?(AST::Spec::Self) || state_target?(target, method, []) })
+        # A method without `modifies` that is not `pure` changes nothing, and can write to a file, which a `pure` method
+        # does not. One that says that it changes the state of its receiver changes it also where no contract reads the
+        # state. A lambda changes only what it creates, so any method calls it.
+        let writes = targets.empty? && context.escaping.nil? && !function_call?(method)
+        let reaches = method.attribute.nil? && (writes || targets.any? { |target| target.is_a?(AST::Spec::Self) || state_target?(target, method, []) })
         let changed = changes.map { |_family, term| term } + wholes.map { |whole| whole.term } + (reaches ? [object] : [])
         let created = changed.all? { |term| locals.created?(term) || (parts.include?(term) && locals.created?(object)) }
         # A lambda and an escaping block run later, where no `modifies` says what they change: they change only the
@@ -8609,7 +8651,13 @@ module Parfe
         frame && context.escaping.nil? ? trusted_end?(frame.method) : false
       end
 
-      # A call in a method, or in a block of a call there, is of the method: it calls the methods of the program that it
+      # The method whose calls the calls of the code are: the one whose body has it, also in a lambda or an escaping block,
+      # and nil of the code outside the methods and in the body of `ractor`, which another Ractor runs
+      private pure def writing_frame(context :: Context) → Frame?
+        context.frame || context.writer
+      end
+
+      # A call in a method, or in a block, a lambda, or an escaping block there, is of the method: it calls the methods of the program that it
       # can run, and where the two have `decreases`, that the call makes it smaller is proved, which is reported where
       # they call each other. `dispatch` is whether the class of the receiver chooses the method that runs, and `call`
       # is the location of the call, whose text the error says.
@@ -8623,9 +8671,8 @@ module Parfe
         if running
           running.each { |callback| check_diverging_call(callback, call, context) }
         end
-        let frame = context.frame
-        # The code of a lambda or an escaping block runs where it is called, and calls only `pure` methods
-        unless frame && context.escaping.nil?
+        let frame = writing_frame(context)
+        unless frame
           return
         end
         let decreasing = frame.decreasing
@@ -9022,6 +9069,7 @@ module Parfe
       # Whether the code may not end: a method that `diverges`, the code at the top of a file or in the body of a class,
       # which runs where the program is loaded, and the body of `ractor`, which no code waits for but by `value`, which
       # `diverges`, and the blocks of the calls there, but not a lambda or an escaping block, which another method calls
+      # and takes to end
       private pure def diverging?(context :: Context) → bool
         let frame = context.frame
         context.unending || (context.escaping.nil? && (frame.nil? || diverges?(frame.method)))

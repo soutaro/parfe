@@ -4,10 +4,12 @@ module Parfe
   module TypeChecker
     # What the check of the files gives: the errors, and the methods of `extern` that the bodies of the methods call,
     # whose types and contracts the proofs take as they are declared. `loops` are the locations of the loops with
-    # `decreases trusted`, which are taken to end, by their files and their places. `tasks` is the number of the method
+    # `decreases trusted`, which are taken to end, and `functions` those of the calls of the lambdas and of the `escaping`
+    # blocks, which are taken to end too, by their files and their places. `tasks` is the number of the method
     # bodies, the lemmas, and the measures, and `known` the number of those that the cache had as proved, which were not
     # checked.
-    ::Parfe::TypeChecker::Checked = ::Data.define(:diagnostics, :trusted, :loops, :tasks, :known); class ::Parfe::TypeChecker::Checked; def initialize(diagnostics:, trusted:, loops:, tasks:, known:) = super(diagnostics: diagnostics.freeze, trusted: trusted.freeze, loops: loops.freeze, tasks: tasks, known: known)
+    ::Parfe::TypeChecker::Checked = ::Data.define(:diagnostics, :trusted, :loops, :functions, :tasks, :known); class ::Parfe::TypeChecker::Checked; def initialize(diagnostics:, trusted:, loops:, functions:, tasks:, known:) = super(diagnostics: diagnostics.freeze, trusted: trusted.freeze, loops: loops.freeze, functions: functions.freeze, tasks: tasks, known: known)
+
 
 
 
@@ -55,7 +57,7 @@ module Parfe
 
 
     # Checks the files as `check` does, and returns what the proofs trusted with the errors. With a cache, the methods
-    # that the bodies of the tasks that it has call, and their loops, are not among them.
+    # that the bodies of the tasks that it has call, their loops, and their calls of lambdas are not among them.
 
 
 

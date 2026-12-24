@@ -617,6 +617,92 @@ class CLITest < Minitest::Test
     end
   end
 
+  # The calls of the lambdas and of the escaping blocks, which are not proved to end: `call` of a function, `yield` of an
+  # escaping block, a lambda that is given as a block or tested by `when`, and one that a lambda calls. A method that says
+  # that it may not end, or that it is trusted to, and the block of a method that does not escape are not among them.
+  def test_review_of_lambdas
+    ::Dir.mktmpdir do |dir|
+      ::File.write(::File.join(dir, "parfe.yml"), "spec:\n  source: spec\nbody:\n  source: src\n  output: build\n")
+      ::FileUtils.mkdir_p([::File.join(dir, "spec"), ::File.join(dir, "src")])
+      ::File.write(::File.join(dir, "spec/calls.parfe"), <<~PARFE)
+        class Calls
+          pure def self.twice(f :: λ(Integer) → Integer, x :: Integer) → Integer
+
+          pure def self.each_of(f :: λ(Integer) → Integer, xs :: Array⟨Integer⟩) → fresh Array⟨Integer⟩
+
+          pure def self.matched(f :: λ(Integer) → bool, x :: Integer) → bool
+
+          pure def self.composed(f :: λ(Integer) → Integer) → λ(Integer) → Integer
+
+          pure def self.later(escaping &blk :: λ(Integer) → Integer) → Integer
+
+          pure def self.now(&blk :: λ(Integer) → Integer) → Integer
+
+          def self.serve(f :: λ(Integer) → Integer) → void
+            diverges
+
+          pure def self.trusted_down(f :: λ(Integer) → Integer, n :: Integer) → Integer
+            decreases trusted
+        end
+      PARFE
+      ::File.write(::File.join(dir, "src/calls.parfeb"), <<~PARFE)
+        class Calls
+          def self.twice(f, x)
+            let once = f.call(x)
+            f[once]
+          end
+
+          def self.each_of(f, xs)
+            xs.map(&f)
+          end
+
+          def self.matched(f, x)
+            case x
+            when f then true
+            else false
+            end
+          end
+
+          def self.composed(f)
+            ->(x :: Integer) { f.call(x) }
+          end
+
+          def self.later(&blk)
+            yield 1
+          end
+
+          def self.now(&blk)
+            blk.call(1)
+          end
+
+          def self.serve(f)
+            while true
+              f.call(1)
+            end
+          end
+
+          def self.trusted_down(f, n)
+            n == 0 ? 0 : trusted_down(f, f.call(n))
+          end
+        end
+      PARFE
+      status, stdout, stderr = run_cli("review", ::File.join(dir, "parfe.yml"))
+
+      assert_equal "", stderr
+      assert_equal 0, status
+      trusted = stdout.lines.select { |line| line.include?("whose end is not proved") }
+      assert_equal <<~TEXT, trusted.join.gsub(/^  /, "")
+        spec/calls.parfe     Calls.trusted_down(f, n)  decreases trusted, whose end is not proved
+        src/calls.parfeb:3   Calls.twice(f, x)         a call of a lambda or an escaping block, whose end is not proved
+        src/calls.parfeb:4   Calls.twice(f, x)         a call of a lambda or an escaping block, whose end is not proved
+        src/calls.parfeb:8   Calls.each_of(f, xs)      a call of a lambda or an escaping block, whose end is not proved
+        src/calls.parfeb:13  Calls.matched(f, x)       a call of a lambda or an escaping block, whose end is not proved
+        src/calls.parfeb:19  Calls.composed(f)         a call of a lambda or an escaping block, whose end is not proved
+        src/calls.parfeb:23  Calls.later(&blk)         a call of a lambda or an escaping block, whose end is not proved
+      TEXT
+    end
+  end
+
   def test_review_usage
     [["a", "b"], ["-j", "0"], ["--no-cache"], ["--no-cache", "a"]].each do |arguments|
       status, _, stderr = run_cli("review", *arguments)
