@@ -1,0 +1,29 @@
+import Diff::{Keep, Delete, Insert}
+
+# Prints the difference of two texts, a line that is taken away with `-` and one that is added with `+`, and the text
+# that the edits make of the first
+let old_text = <<~TEXT
+  socks
+  shoes
+  trousers
+  belt
+TEXT
+let new_text = <<~TEXT
+  socks
+  trousers
+  belt
+  shoes
+  jacket
+TEXT
+let old_lines = (old_text.lines.map { |line| line.chomp.to_sym }) :: frozen Array⟨Symbol⟩
+let new_lines = (new_text.lines.map { |line| line.chomp.to_sym }) :: frozen Array⟨Symbol⟩
+let edits = Diff.diff(old_lines, new_lines).freeze
+edits.each do |edit|
+  let sign = case edit
+  when Keep then " "
+  when Delete then "-"
+  when Insert then "+"
+  end
+  puts "#{sign}#{edit.line}"
+end
+puts Diff.patch(edits, old_lines).join(", ")

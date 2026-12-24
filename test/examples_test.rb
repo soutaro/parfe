@@ -371,6 +371,96 @@ class ExamplesTest < Minitest::Test
     )
   ]
 
+  # The changes of `src/diff.parfeb` that the README of `examples/diff` lists: the one whose error is nil writes other edits,
+  # which are of the fewest too
+  DIFF_CHANGES = [
+    Change.new(
+      name: "diff stops at the end of a",
+      from: "while i < a.size || j < b.size",
+      to: "while i < a.size",
+      error: "the postcondition `patched(result.elements, a.elements) = b.elements` of `diff` does not hold"
+    ),
+    Change.new(
+      name: "diff does not keep the first line",
+      from: "if i < a.size && j < b.size && same?(a, i, b, j)",
+      to: "if i < a.size && j < b.size && i > 0 && same?(a, i, b, j)",
+      error: "the precondition `i < a.size ∧ j < b.size ⇒ a.elements[i] ≠ b.elements[j]` of `delete?` does not hold"
+    ),
+    Change.new(
+      name: "delete? always deletes",
+      from: "    x <= i + 1\n",
+      to: "    true\n",
+      error: "the postcondition `result ⇒ i < a.size ∧ distance(a.elements, b.elements, i + 1, j) = left - 1` of `delete?` does not hold"
+    ),
+    Change.new(
+      name: "delete? takes the insertion where both are of the fewest",
+      from: <<~BODY.gsub(/^/, "    "),
+        assert distance(a.elements, b.elements, i + 1, i + 1 - k) ≤ left - 1 ⇔ x ≤ i + 1
+          by enough(a.elements, b.elements, left - 1, k, x, i + 1)
+        x <= i + 1
+      BODY
+      to: <<~BODY.gsub(/^/, "    "),
+        let other = k - 2
+        let y = fronts.fetch(left - 1).fetch(other + b.size)
+        assert first_at(a.elements, b.elements, left - 1, other, y)
+          by first_of(fronts.elements, a.elements, b.elements, fronts.size, left - 1, other)
+        assert distance(a.elements, b.elements, i, i - other) ≤ left - 1 ⇔ y ≤ i
+          by enough(a.elements, b.elements, left - 1, other, y, i)
+        y > i
+      BODY
+      error: nil
+    ),
+    Change.new(
+      name: "search stops a front later",
+      from: "while !enough?(a, b, last, fronts.size)",
+      to: "while fronts.empty? || !enough?(a, b, last, fronts.size)",
+      error: "the loop invariant `fronts.size ≤ distance(a.elements, b.elements, 0, 0)` does not hold at the end of the loop"
+    ),
+    Change.new(
+      name: "advance_at reads a diagonal that has no first",
+      from: "if k < a.size && right <= last(a, b, k + 1)",
+      to: "if k < a.size",
+      error: "the precondition `first_at(a, b, d, k + 1, right) ∧ right ≤ a.size ∧ right - k - 1 ≤ b.size` of `from_delete` does not hold"
+    ),
+    Change.new(
+      name: "advance_at leaves out the insertions of most diagonals",
+      from: "x = inserted if inserted < x",
+      to: "x = inserted if inserted < x && k == 0",
+      error: "the precondition `-b.size < k ∧ left ≤ a.size ∧ left - k + 1 ≤ b.size ⇒ x ≤ left ∨ x = k` of `advanced` does not hold"
+    ),
+    Change.new(
+      name: "back goes over lines that are not the same",
+      from: "while i > 0 && i - k > 0 && same?(a, i - 1, b, i - k - 1)",
+      to: "while i > 0 && i - k > 0",
+      error: "the loop invariant `distance(a.elements, b.elements, i, i - k) = distance( a.elements, b.elements, x, x - k )` does not hold " \
+        "at the end of the loop"
+    ),
+    Change.new(
+      name: "back stops before the first line",
+      from: "while i > 0 && i - k > 0 && same?",
+      to: "while i > 1 && i - k > 0 && same?",
+      error: "the postcondition `0 < result ∧ 0 < result - k ⇒ a.elements[result - 1] ≠ b.elements[result - k - 1]` of `back` does not hold"
+    ),
+    Change.new(
+      name: "patch does not compare the lines",
+      from: "(i == a.size || a.fetch(i) != line)",
+      to: "i == a.size",
+      error: "the precondition `edits[j] is Insert ∨ i < a.size ∧ a[i] = edits[j].line` of `applied` does not hold"
+    ),
+    Change.new(
+      name: "patch keeps the lines that are deleted",
+      from: "lines << line unless edit.is_a?(Delete)",
+      to: "lines << line",
+      error: "the loop invariant `patched(edits.elements.first(j), a.elements.first(i)) = lines.elements` does not hold at the end of the loop"
+    ),
+    Change.new(
+      name: "patch returns where no edit is of the last lines",
+      from: "      raise new Conflict(\"no edit is of line \#{i + 1}\")\n",
+      to: "      return lines\n",
+      error: "`patch` returns when `patched(edits.elements, a.elements) = nil`, and it raises `Conflict` then"
+    )
+  ]
+
   # Checks the example, builds it in a temporary directory, and returns what it prints
   def run_example(name)
     project = ::Parfe::Project.load(::File.join(ROOT, "examples", name, "parfe.yml"))
@@ -493,6 +583,25 @@ class ExamplesTest < Minitest::Test
       [change.name, first_error_of_changed_example("meter", "src/meter/client.parfeb", change)]
     end
     assert_equal(METER_CHANGES.to_h { |change| [change.name, change.error] }, errors)
+  end
+
+  def test_diff
+    assert_equal(<<~OUTPUT, run_example("diff"))
+       socks
+      -shoes
+       trousers
+       belt
+      +shoes
+      +jacket
+      socks, trousers, belt, shoes, jacket
+    OUTPUT
+  end
+
+  # The specification of the difference rejects the bodies that write edits that make other lines, or that change more lines
+  # than the fewest, and accepts those that write other edits of the fewest
+  def test_diff_rejects_the_changes_of_the_bodies
+    errors = DIFF_CHANGES.to_h { |change| [change.name, first_error_of_changed_example("diff", "src/diff.parfeb", change)] }
+    assert_equal(DIFF_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
 
   # The specification of the account rejects the bodies that do something else
