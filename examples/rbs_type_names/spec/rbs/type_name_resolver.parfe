@@ -72,10 +72,10 @@ module RBS
 
       # What a name resolves to depends only on the names of `s`: an edit that keeps each of them declared or not, and
       # its alias, keeps what the name resolves to
-      lemma unchanged(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, d2 :: set⟨TypeName⟩, a2 :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?)
-        requires depends_only(d, a, s, name, ctx)
-        requires ∀ x ∈ s. (x ∈ d ⇔ x ∈ d2) ∧ a[x] = a2[x]
-        ensures  resolved(d2, a2, name, ctx) = resolved(d, a, name, ctx)
+      lemma unchanged: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, d2 :: set⟨TypeName⟩,
+          a2 :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?.
+        depends_only(d, a, s, name, ctx) ∧ (∀ x ∈ s. (x ∈ d ⇔ x ∈ d2) ∧ a[x] = a2[x]) ⇒
+          resolved(d2, a2, name, ctx) = resolved(d, a, name, ctx)
 
       def initialize(names :: unique Set⟨TypeName⟩, aliases :: unique Hash⟨TypeName, Alias⟩) → void
         requires ∀ x ∈ aliases.entries. x ∉ names.elements ∧ x.kind = :class

@@ -286,7 +286,7 @@ class ExamplesTest < Minitest::Test
       name: "closed begins at the last node",
       from: "let path = [walk.fetch(seen)].dup",
       to: "let path = [walk.fetch(walk.size - 1)].dup",
-      error: "the precondition `chain(edges, path) ∧ path.size ≥ 1 ∧ Edge(path[path.size - 1], x) ∈ edges` of `chain_next` does not hold"
+      error: "the precondition `Edge(path[path.size - 1], x) ∈ edges` of `chain_next` does not hold"
     ),
     Change.new(
       name: "closed stops a node early",
@@ -420,7 +420,7 @@ class ExamplesTest < Minitest::Test
       name: "advance_at reads a diagonal that has no first",
       from: "if k < a.size && right <= last(a, b, k + 1)",
       to: "if k < a.size",
-      error: "the precondition `first_at(a, b, d, k + 1, right) ∧ right ≤ a.size ∧ right - k - 1 ≤ b.size` of `from_delete` does not hold"
+      error: "the precondition `right ≤ a.size` of `from_delete` does not hold"
     ),
     Change.new(
       name: "advance_at leaves out the insertions of most diagonals",

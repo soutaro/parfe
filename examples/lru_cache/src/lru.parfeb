@@ -1,13 +1,11 @@
 module LRU
   # The parts of `keys` where its last key is written apart
-  lemma snoc(rest :: seq⟨Symbol⟩, last :: Symbol)
-    ensures members(rest + [last]) = members(rest) ∪ {last}
-    ensures distinct(rest + [last]) ⇔ distinct(rest) ∧ last ∉ members(rest)
+  lemma snoc: ∀ rest :: seq⟨Symbol⟩, last :: Symbol.
+    members(rest + [last]) = members(rest) ∪ {last} ∧
+    (distinct(rest + [last]) ⇔ distinct(rest) ∧ last ∉ members(rest))
   end
 
-  lemma members_at(keys :: seq⟨Symbol⟩, i :: Integer)
-    requires  0 ≤ i < keys.size
-    ensures   keys[i] ∈ members(keys)
+  lemma members_at: ∀ keys :: seq⟨Symbol⟩, i :: Integer. 0 ≤ i < keys.size ⇒ keys[i] ∈ members(keys)
     decreases keys.size
     case keys
     when []
@@ -22,9 +20,7 @@ module LRU
     end
   end
 
-  lemma absent(keys :: seq⟨Symbol⟩, key :: Symbol)
-    requires  ∀ k ∈ keys. k ≠ key
-    ensures   key ∉ members(keys)
+  lemma absent: ∀ keys :: seq⟨Symbol⟩, key :: Symbol. (∀ k ∈ keys. k ≠ key) ⇒ key ∉ members(keys)
     decreases keys.size
     case keys
     when []
@@ -36,9 +32,8 @@ module LRU
     end
   end
 
-  lemma without_absent(keys :: seq⟨Symbol⟩, key :: Symbol)
-    requires  key ∉ members(keys)
-    ensures   without(keys, key) = keys
+  lemma without_absent: ∀ keys :: seq⟨Symbol⟩, key :: Symbol.
+    key ∉ members(keys) ⇒ without(keys, key) = keys
     decreases keys.size
     case keys
     when []
@@ -49,8 +44,8 @@ module LRU
     end
   end
 
-  lemma members_without(keys :: seq⟨Symbol⟩, key :: Symbol)
-    ensures   members(without(keys, key)) = members(keys) - {key}
+  lemma members_without: ∀ keys :: seq⟨Symbol⟩, key :: Symbol.
+    members(without(keys, key)) = members(keys) - {key}
     decreases keys.size
     case keys
     when []
@@ -69,9 +64,8 @@ module LRU
     end
   end
 
-  lemma distinct_without(keys :: seq⟨Symbol⟩, key :: Symbol)
-    requires  distinct(keys)
-    ensures   distinct(without(keys, key))
+  lemma distinct_without: ∀ keys :: seq⟨Symbol⟩, key :: Symbol.
+    distinct(keys) ⇒ distinct(without(keys, key))
     decreases keys.size
     case keys
     when []
@@ -90,9 +84,8 @@ module LRU
   end
 
   # Where `key` is at `i` only, the keys without it are those before it and those after it
-  lemma without_at(before :: seq⟨Symbol⟩, key :: Symbol, after :: seq⟨Symbol⟩)
-    requires  distinct(before + [key] + after)
-    ensures   without(before + [key] + after, key) = before + after
+  lemma without_at: ∀ before :: seq⟨Symbol⟩, key :: Symbol, after :: seq⟨Symbol⟩.
+    distinct(before + [key] + after) ⇒ without(before + [key] + after, key) = before + after
     decreases after.size
     case after
     when []
@@ -115,10 +108,9 @@ module LRU
   end
 
   # The first key is of the members, and the others are distinct without it
-  lemma cons(first :: Symbol, rest :: seq⟨Symbol⟩)
-    requires  distinct([first] + rest)
-    ensures   members([first] + rest) = {first} ∪ members(rest)
-    ensures   distinct(rest) ∧ first ∉ members(rest)
+  lemma cons: ∀ first :: Symbol, rest :: seq⟨Symbol⟩.
+    distinct([first] + rest) ⇒
+      members([first] + rest) = {first} ∪ members(rest) ∧ distinct(rest) ∧ first ∉ members(rest)
     decreases rest.size
     case rest
     when []
@@ -141,23 +133,21 @@ module LRU
     end
   end
 
-  lemma without_snoc(rest :: seq⟨Symbol⟩, last :: Symbol, key :: Symbol)
-    ensures without(rest + [last], key) = without(rest, key) + (if last = key then [] else [last])
+  lemma without_snoc: ∀ rest :: seq⟨Symbol⟩, last, key :: Symbol.
+    without(rest + [last], key) = without(rest, key) + (if last = key then [] else [last])
   end
 
   # The last `n + 1` elements of `s + [x]`
-  lemma last_snoc(s :: seq⟨Symbol⟩, x :: Symbol, n :: Integer)
-    requires 0 ≤ n ≤ s.size
-    ensures  (s + [x]).last(n + 1) = s.last(n) + [x]
+  lemma last_snoc: ∀ s :: seq⟨Symbol⟩, x :: Symbol, n :: Integer.
+    0 ≤ n ≤ s.size ⇒ (s + [x]).last(n + 1) = s.last(n) + [x]
   end
 
-  lemma last_append(s :: seq⟨Symbol⟩, t :: seq⟨Symbol⟩, n :: Integer)
-    requires 0 ≤ n ≤ t.size
-    ensures  (s + t).last(n) = t.last(n)
+  lemma last_append: ∀ s, t :: seq⟨Symbol⟩, n :: Integer.
+    0 ≤ n ≤ t.size ⇒ (s + t).last(n) = t.last(n)
   end
 
-  lemma without_append(s :: seq⟨Symbol⟩, t :: seq⟨Symbol⟩, key :: Symbol)
-    ensures   without(s + t, key) = without(s, key) + without(t, key)
+  lemma without_append: ∀ s, t :: seq⟨Symbol⟩, key :: Symbol.
+    without(s + t, key) = without(s, key) + without(t, key)
     decreases t.size
     case t
     when []
@@ -178,9 +168,9 @@ module LRU
     end
   end
 
-  lemma without_size(keys :: seq⟨Symbol⟩, key :: Symbol)
-    requires  distinct(keys)
-    ensures   without(keys, key).size = (if key ∈ members(keys) then keys.size - 1 else keys.size)
+  lemma without_size: ∀ keys :: seq⟨Symbol⟩, key :: Symbol.
+    distinct(keys) ⇒
+      without(keys, key).size = (if key ∈ members(keys) then keys.size - 1 else keys.size)
     decreases keys.size
     case keys
     when []
@@ -193,9 +183,7 @@ module LRU
   end
 
   # What is distinct is distinct without its beginning
-  lemma distinct_end(s :: seq⟨Symbol⟩, t :: seq⟨Symbol⟩)
-    requires  distinct(s + t)
-    ensures   distinct(t)
+  lemma distinct_end: ∀ s, t :: seq⟨Symbol⟩. distinct(s + t) ⇒ distinct(t)
     decreases s.size
     case s
     when []
@@ -208,9 +196,9 @@ module LRU
   end
 
   # A cache that has the last `capacity` of `all` has, after a use of `key`, the last `capacity` of `all` after the use
-  lemma recent(all :: seq⟨Symbol⟩, capacity :: Integer, key :: Symbol)
-    requires distinct(all) ∧ capacity ≥ 1
-    ensures  used(all.last(capacity), key).last(capacity) = used(all, key).last(capacity)
+  lemma recent: ∀ all :: seq⟨Symbol⟩, capacity :: Integer, key :: Symbol.
+    distinct(all) ∧ capacity ≥ 1 ⇒
+      used(all.last(capacity), key).last(capacity) = used(all, key).last(capacity)
     let old = all.first(all.size - all.last(capacity).size)
     let kept = all.last(capacity)
     assert all = old + kept
@@ -237,8 +225,7 @@ module LRU
     end
   end
 
-  lemma distinct_order(uses :: seq⟨Symbol⟩)
-    ensures   distinct(order(uses))
+  lemma distinct_order: ∀ uses :: seq⟨Symbol⟩. distinct(order(uses))
     decreases uses.size
     case uses
     when []

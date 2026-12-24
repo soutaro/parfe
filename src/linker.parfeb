@@ -186,7 +186,14 @@ module Parfe
         statements.body.each do |statement|
           case statement
           when AST::LemmaNode
-            statement.contract.each { |clause| check_clause(clause) }
+            let formula = statement.statement
+            if formula
+              check_formula(formula)
+            end
+            let decreasing = statement.decreases
+            if decreasing
+              check_clause(decreasing)
+            end
           when AST::DefNode
             let formula = statement.formula
             if formula
@@ -318,18 +325,15 @@ module Parfe
       def lemma(node :: AST::LemmaNode, declaration :: AST::LemmaNode) → void
         let written = node.parameters.map { |parameter| parameter.name }
         let declared = declaration.parameters.map { |parameter| parameter.name }
-        if written != declared
-          error("the parameters of `#{@name}` are (#{declared.join(", ")}) in the specification", node.name_location)
+        if node.statement
+          let names = declared.empty? ? "" : "(#{declared.join(", ")})"
+          error("the statement of `#{@name}` is written in the specification: write its proof after `lemma #{node.name}#{names}`", node.name_location)
+        elsif written != declared
+          error("the variables of `#{@name}` are (#{declared.join(", ")}) in the specification", node.name_location)
         end
-        let typed = node.parameters.find { |parameter| parameter.type }
-        if typed
-          error("the types of the parameters of `#{@name}` are written in the specification", typed.location)
-        end
-        node.contract.each do |clause|
-          unless clause.is_a?(AST::DecreasesNode)
-            let keyword = clause.is_a?(AST::RequiresNode) ? "requires" : "ensures"
-            error("`#{keyword}` of `#{@name}` is written in the specification", clause.location)
-          end
+        let decreasing = node.decreases
+        if decreasing && declaration.decreases
+          error("`decreases` of `#{@name}` is written in the specification", decreasing.location)
         end
       end
 
@@ -902,8 +906,8 @@ module Parfe
         clauses
       end
 
-      # The proof of a lemma of a specification, with the types of its parameters and its clauses, or a lemma that only
-      # the implementation has, which is internal. The implementation of a lemma can add `decreases`.
+      # The proof of a lemma of a specification, with its statement, or a lemma that only the implementation has, which
+      # is internal. The implementation of a lemma can add `decreases`.
       private def lemma(node :: AST::LemmaNode, namespace :: frozen Array⟨Symbol⟩) → AST::node?
         ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ result ≠ nil ∧ links(result, node, namespace.elements, @declared.entries)
         let path = (namespace + [node.name]).freeze
@@ -936,24 +940,7 @@ module Parfe
       # The declaration with the proof of the lemma
       private pure def proven(node :: AST::LemmaNode, declaration :: AST::LemmaNode) → AST::LemmaNode
         ensures proves(result, node, declaration)
-        node.with(parameters: declaration.parameters, contract: declaration.contract + lemma_clauses(node))
-      end
-
-      private pure def lemma_clauses(node :: AST::LemmaNode) → fresh Array⟨AST::clause⟩
-        ensures ∀ clause ∈ result.elements. clause is AST::DecreasesNode
-        let clauses = new Array⟨AST::clause⟩()
-        var index = 0
-        while index < node.contract.size
-          invariant 0 ≤ index ≤ node.contract.size
-          invariant ∀ clause ∈ clauses.elements. clause is AST::DecreasesNode
-          decreases node.contract.size - index
-          let clause = node.contract.fetch(index)
-          if clause.is_a?(AST::DecreasesNode)
-            clauses << clause
-          end
-          index += 1
-        end
-        clauses
+        node.with(parameters: declaration.parameters, statement: declaration.statement, decreases: declaration.decreases || node.decreases)
       end
 
       private pure def declared_paths → fresh Array⟨frozen Array⟨Symbol⟩⟩

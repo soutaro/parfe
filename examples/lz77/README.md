@@ -51,7 +51,7 @@ Each row is one change of `lz77.parfeb`, and "Rejected by" is the clause of the 
 | --- | --- |
 | `same?` compares the byte after the one it should | `ensures result ⇔ repeats(bytes.elements, i, distance, i + length)` of `same?` |
 | `find` looks before the first byte | `requires 1 ≤ distance ≤ i ∧ 0 ≤ length ∧ i + length ≤ bytes.size` of `same?` |
-| `parse_sizes` counts a token too few | `requires size = parse(s, n - sizes.size).size` of `sizes_snoc` |
+| `parse_sizes` counts a token too few | the precondition `size = parse(s, n - sizes.size).size` of the lemma `sizes_snoc` |
 | `pick` takes a copy that one more token follows | the loop invariant `leads(bytes.elements, i, choice, length - 1)` of `pick` |
 | `pick` keeps the shorter of two first tokens that as few tokens follow, which writes as few tokens | the same loop invariant |
 | `find` skips the nearest distance | the loop invariant `copyable(bytes.elements, i, length, 1) ⇔ copyable(bytes.elements, i, length, distance)` of `find` |

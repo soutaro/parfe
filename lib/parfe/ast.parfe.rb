@@ -751,11 +751,13 @@ module Parfe
 
     end
 
-    # `lemma total_append(s :: seq⟨Entry⟩, t :: seq⟨Entry⟩)`, with `requires`, `ensures`, and `decreases` in the
-    # lines after it: a statement of the specifications that its body proves, and that `assert φ by total_append(a, b)`
-    # uses. `parameters` are `LemmaParameterNode`s, and `contract` the clauses. `body` is the statements of the proof,
-    # before its `end`, and nil in a specification, where it has none.
-    ::Parfe::AST::LemmaNode = ::Data.define(:name, :name_location, :parameters, :contract, :body, :location); class ::Parfe::AST::LemmaNode; def initialize(name:, name_location:, parameters:, contract:, body: nil, location:) = super(name: name, name_location: name_location, parameters: parameters.freeze, contract: contract.freeze, body: body.freeze, location: location)
+    # `lemma total_append: ∀ s, t :: seq⟨Entry⟩. total(s + t) = total(s) + total(t)`, with `decreases` in the line after
+    # it: a statement of the specifications that its body proves, and that `assert φ by total_append(a, b)` uses.
+    # `parameters` are the variables of `∀`, and `statement` the formula after them, `φ ⇒ ψ` of a lemma that requires
+    # `φ`, and nil in `lemma total_append(s, t)`, the proof of a lemma of a specification. `body` is the statements of
+    # the proof, before its `end`, and nil in a specification, where it has none.
+    ::Parfe::AST::LemmaNode = ::Data.define(:name, :name_location, :parameters, :statement, :decreases, :body, :location); class ::Parfe::AST::LemmaNode; def initialize(name:, name_location:, parameters:, statement: nil, decreases: nil, body: nil, location:) = super(name: name, name_location: name_location, parameters: parameters.freeze, statement: statement, decreases: decreases, body: body.freeze, location: location)
+
 
 
 
@@ -765,7 +767,8 @@ module Parfe
 
     end
 
-    # `s :: seq⟨Entry⟩` of a lemma, and `s` of a lemma of an implementation, whose types are in the specification
+    # `s :: seq⟨Entry⟩` of a lemma, and `s` of the proof of a lemma of a specification, which has the types. The variables
+    # of `s, t :: seq⟨Entry⟩` have the one type that is written.
     ::Parfe::AST::LemmaParameterNode = ::Data.define(:name, :type, :location); class ::Parfe::AST::LemmaParameterNode; def initialize(name:, type: nil, location:) = super(name: name, type: type, location: location)
 
 

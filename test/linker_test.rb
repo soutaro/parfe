@@ -1542,15 +1542,12 @@ class LinkerTest < Minitest::Test
       decreases n
 
     # The sum is not negative
-    lemma sum_to_nonnegative(n :: Integer)
-      requires n ≥ 0
-      ensures sum_to(n) ≥ 0
+    lemma sum_to_nonnegative: ∀ n :: Integer. n ≥ 0 ⇒ sum_to(n) ≥ 0
 
     class Sums
       def initialize → void
 
-      lemma sum_to_one
-        ensures sum_to(1) = 1
+      lemma sum_to_one: sum_to(1) = 1
 
       def sum(n :: Integer) → Integer
         requires n ≥ 0
@@ -1610,21 +1607,25 @@ class LinkerTest < Minitest::Test
     )
     assert_equal(
       [
-        "src/sums.parfeb:1:25: the types of the parameters of `sum_to_nonnegative` are written in the specification",
-        "src/sums.parfeb:2:2: `ensures` of `sum_to_nonnegative` is written in the specification"
+        "src/sums.parfeb:1:6: the statement of `sum_to_nonnegative` is written in the specification: write its proof after `lemma sum_to_nonnegative(n)`"
       ],
-      check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("lemma sum_to_nonnegative(n)\n", "lemma sum_to_nonnegative(n :: Integer)\n  ensures n = n\n")))
+      check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("lemma sum_to_nonnegative(n)\n", "lemma sum_to_nonnegative: ∀ n :: Integer. n = n\n")))
     )
     assert_equal(
-      ["src/sums.parfeb:1:6: the parameters of `sum_to_nonnegative` are (n) in the specification"],
+      ["src/sums.parfeb:2:2: `decreases` of `sum_to_nonnegative` is written in the specification"],
+      check(lemma_files.call(LEMMA_SPECIFICATION.sub("⇒ sum_to(n) ≥ 0\n", "⇒ sum_to(n) ≥ 0\n  decreases n\n"), LEMMA_IMPLEMENTATION))
+    )
+    assert_equal [], check(lemma_files.call(LEMMA_SPECIFICATION.sub("⇒ sum_to(n) ≥ 0\n", "⇒ sum_to(n) ≥ 0\n  decreases n\n"), LEMMA_IMPLEMENTATION.sub("  decreases n\n", "")))
+    assert_equal(
+      ["src/sums.parfeb:1:6: the variables of `sum_to_nonnegative` are (n) in the specification"],
       check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("lemma sum_to_nonnegative(n)", "lemma sum_to_nonnegative(m)").gsub("(n - 1)", "(m - 1)")))
     )
-    internal = "lemma positive(n :: Integer)\n  requires n > 0\n  ensures sum_to(n) > 0\n  assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)\n  show sum_to(n) = sum_to(n - 1) + n > 0\nend\n\n"
+    internal = "lemma positive: ∀ n :: Integer. n > 0 ⇒ sum_to(n) > 0\n  assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)\n  show sum_to(n) = sum_to(n - 1) + n > 0\nend\n\n"
     implementation = internal + LEMMA_IMPLEMENTATION.sub("    assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)\n", "    assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)\n    assert sum_to(n) > 0 by positive(n) if n > 0\n")
     assert_equal [], check(lemma_files.call(LEMMA_SPECIFICATION, implementation))
     assert_equal(
-      ["spec/sums.parfe:9:2: a specification has no code: write it in the implementation, the `.parfeb` file"],
-      check(lemma_files.call(LEMMA_SPECIFICATION.sub("  ensures sum_to(n) ≥ 0\n", "  ensures sum_to(n) ≥ 0\n  assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)\n"), LEMMA_IMPLEMENTATION))
+      ["spec/sums.parfe:7:2: a specification has no code: write it in the implementation, the `.parfeb` file"],
+      check(lemma_files.call(LEMMA_SPECIFICATION.sub("⇒ sum_to(n) ≥ 0\n", "⇒ sum_to(n) ≥ 0\n  assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)\n"), LEMMA_IMPLEMENTATION))
     )
   end
 end

@@ -58,11 +58,12 @@ module TopologicalSort
       (∀ e ∈ edges. e.to ∈ rank ⇒ e.from ∉ remaining ∧ (e.from ∈ rank ⇒ rank[e.from] < rank[e.to]))
 
   # A round of the loop of `sort` keeps `kahn`
-  lemma kahn_next(nodes :: set⟨Symbol⟩, edges :: set⟨Edge⟩, order :: seq⟨Symbol⟩, rank :: map⟨Symbol, Integer⟩, remaining :: set⟨Symbol⟩, x :: Symbol)
-    requires kahn(nodes, edges, order, rank, remaining) ∧
-      x ∈ remaining ∧
-      (∀ e ∈ edges. e.to = x ⇒ e.from ∉ remaining)
-    ensures  kahn(nodes, edges, order + [x], rank + {x => order.size}, remaining - {x})
+  lemma kahn_next: ∀ nodes :: set⟨Symbol⟩, edges :: set⟨Edge⟩, order :: seq⟨Symbol⟩,
+      rank :: map⟨Symbol, Integer⟩, remaining :: set⟨Symbol⟩, x :: Symbol.
+    kahn(nodes, edges, order, rank, remaining) ∧
+    x ∈ remaining ∧
+    (∀ e ∈ edges. e.to = x ⇒ e.from ∉ remaining) ⇒
+      kahn(nodes, edges, order + [x], rank + {x => order.size}, remaining - {x})
     assert (order + [x]).size = order.size + 1 ∧
       (order + [x])[order.size] = x ∧
       (∀ j ∈ 0...order.size. (order + [x])[j] = order[j])
@@ -71,20 +72,17 @@ module TopologicalSort
   end
 
   # Where `remaining` is empty, `order` is the nodes in an order where every edge goes forward
-  lemma kahn_done(nodes :: set⟨Symbol⟩, edges :: set⟨Edge⟩, order :: seq⟨Symbol⟩, rank :: map⟨Symbol, Integer⟩, remaining :: set⟨Symbol⟩)
-    requires kahn(nodes, edges, order, rank, remaining) ∧ (∀ v ∈ remaining. false)
-    ensures  permutation(nodes, order) ∧ forward(edges, order)
+  lemma kahn_done: ∀ nodes :: set⟨Symbol⟩, edges :: set⟨Edge⟩, order :: seq⟨Symbol⟩,
+      rank :: map⟨Symbol, Integer⟩, remaining :: set⟨Symbol⟩.
+    kahn(nodes, edges, order, rank, remaining) ∧ (∀ v ∈ remaining. false) ⇒
+      permutation(nodes, order) ∧ forward(edges, order)
   end
 
-  lemma snoc_at(s :: seq⟨Symbol⟩, x :: Symbol)
-    ensures (s + [x]).size = s.size + 1 ∧
-      (s + [x])[s.size] = x ∧
-      (∀ j ∈ 0...s.size. (s + [x])[j] = s[j])
+  lemma snoc_at: ∀ s :: seq⟨Symbol⟩, x :: Symbol.
+    (s + [x]).size = s.size + 1 ∧ (s + [x])[s.size] = x ∧ (∀ j ∈ 0...s.size. (s + [x])[j] = s[j])
   end
 
-  lemma smaller(s :: set⟨Symbol⟩, x :: Symbol)
-    requires x ∈ s
-    ensures  s - {x} ⊆ s ∧ s - {x} ≠ s
+  lemma smaller: ∀ s :: set⟨Symbol⟩, x :: Symbol. x ∈ s ⇒ s - {x} ⊆ s ∧ s - {x} ≠ s
   end
 
   # The nodes of `order` as an `Order`
@@ -100,14 +98,12 @@ module TopologicalSort
     new Order(graph: graph, nodes: copy)
   end
 
-  lemma same_permutation(nodes :: set⟨Symbol⟩, a :: seq⟨Symbol⟩, b :: seq⟨Symbol⟩)
-    requires a = b ∧ permutation(nodes, a)
-    ensures  permutation(nodes, b)
+  lemma same_permutation: ∀ nodes :: set⟨Symbol⟩, a, b :: seq⟨Symbol⟩.
+    a = b ∧ permutation(nodes, a) ⇒ permutation(nodes, b)
   end
 
-  lemma same_forward(edges :: set⟨Edge⟩, a :: seq⟨Symbol⟩, b :: seq⟨Symbol⟩)
-    requires a = b ∧ forward(edges, a)
-    ensures  forward(edges, b)
+  lemma same_forward: ∀ edges :: set⟨Edge⟩, a, b :: seq⟨Symbol⟩.
+    a = b ∧ forward(edges, a) ⇒ forward(edges, b)
   end
 
   # A node of `remaining` that no edge from a node of `remaining` goes to, a cycle of nodes of `remaining`, or nil where
@@ -160,12 +156,13 @@ module TopologicalSort
       (∀ i ∈ 0...walk.size - 1. Edge(walk[i + 1], walk[i]) ∈ edges)
 
   # A round of the loop of `next_node` keeps `walked`
-  lemma walk_next(edges :: set⟨Edge⟩, remaining :: set⟨Symbol⟩, walk :: seq⟨Symbol⟩, at :: map⟨Symbol, Integer⟩, x :: Symbol)
-    requires walked(edges, remaining, walk, at) ∧
-      Edge(x, walk[walk.size - 1]) ∈ edges ∧
-      x ∈ remaining ∧
-      x ∉ at
-    ensures  walked(edges, remaining, walk + [x], at + {x => walk.size})
+  lemma walk_next: ∀ edges :: set⟨Edge⟩, remaining :: set⟨Symbol⟩, walk :: seq⟨Symbol⟩,
+      at :: map⟨Symbol, Integer⟩, x :: Symbol.
+    walked(edges, remaining, walk, at) ∧
+    Edge(x, walk[walk.size - 1]) ∈ edges ∧
+    x ∈ remaining ∧
+    x ∉ at ⇒
+      walked(edges, remaining, walk + [x], at + {x => walk.size})
     assert (walk + [x]).size = walk.size + 1 ∧
       (walk + [x])[walk.size] = x ∧
       (∀ j ∈ 0...walk.size. (walk + [x])[j] = walk[j])
@@ -173,9 +170,8 @@ module TopologicalSort
     show walked(edges, remaining, walk + [x], at + {x => walk.size})
   end
 
-  lemma unseen_smaller(s :: set⟨Symbol⟩, m :: map⟨Symbol, Integer⟩, x :: Symbol, n :: Integer)
-    requires x ∈ s ∧ x ∉ m
-    ensures  s - (m + {x => n}).keys ⊆ s - m.keys ∧ s - (m + {x => n}).keys ≠ s - m.keys
+  lemma unseen_smaller: ∀ s :: set⟨Symbol⟩, m :: map⟨Symbol, Integer⟩, x :: Symbol, n :: Integer.
+    x ∈ s ∧ x ∉ m ⇒ s - (m + {x => n}).keys ⊆ s - m.keys ∧ s - (m + {x => n}).keys ≠ s - m.keys
   end
 
   # A member of the set, or nil where it has none
@@ -243,9 +239,9 @@ module TopologicalSort
   measure chain(edges :: set⟨Edge⟩, path :: seq⟨Symbol⟩) → bool ≜
     ∀ j ∈ 0...path.size - 1. Edge(path[j], path[j + 1]) ∈ edges
 
-  lemma chain_next(edges :: set⟨Edge⟩, path :: seq⟨Symbol⟩, x :: Symbol)
-    requires chain(edges, path) ∧ path.size ≥ 1 ∧ Edge(path[path.size - 1], x) ∈ edges
-    ensures  chain(edges, path + [x])
+  lemma chain_next: ∀ edges :: set⟨Edge⟩, path :: seq⟨Symbol⟩, x :: Symbol.
+    chain(edges, path) ∧ path.size ≥ 1 ∧ Edge(path[path.size - 1], x) ∈ edges ⇒
+      chain(edges, path + [x])
     assert (path + [x]).size = path.size + 1 ∧
       (path + [x])[path.size] = x ∧
       (∀ j ∈ 0...path.size. (path + [x])[j] = path[j])

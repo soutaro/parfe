@@ -155,8 +155,8 @@ class EmitterTest < Minitest::Test
       module Shop
         type cents = Integer
         measure double(n :: Integer) → Integer ≜ n + n
-        lemma positive(n :: Integer)
-          ensures n = n
+        lemma positive: ∀ n :: Integer.
+          n = n
         end
       end
       import Shop::{cents, double, positive, missing}
@@ -370,9 +370,9 @@ class EmitterTest < Minitest::Test
         end
       end
     RUBY
-      lemma sum_to_nonnegative(n :: Integer)
-        requires n ≥ 0
-        ensures sum_to(n) ≥ 0
+      lemma sum_to_nonnegative: ∀ n :: Integer.
+        n ≥ 0 ⇒
+          sum_to(n) ≥ 0
         decreases n
         if n > 0
           assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)

@@ -350,8 +350,7 @@ class ParserTest < Minitest::Test
         def a → void
         end
 
-        lemma total(n :: Integer)
-          ensures n = n
+        lemma total: ∀ n :: Integer. n = n
         end
 
         def self.b → void
@@ -833,7 +832,7 @@ class ParserTest < Minitest::Test
     )
     assert_syntax_error(
       "a lemma that calls itself is proved to end, as one that does not could prove what is false: `decreases trusted` is of methods and loops",
-      "lemma same(n :: Integer)\n  decreases trusted\n  ensures n = n\nend"
+      "lemma same: ∀ n :: Integer. n = n\n  decreases trusted\nend"
     )
   end
 
@@ -1060,11 +1059,8 @@ end")[1][:body][1][:body][0]
           [:LemmaParameterNode, { name: :s, type: named(:seq, arguments: [named(:Integer)]) }],
           [:LemmaParameterNode, { name: :n, type: [:Refinement, { name: :n, type: named(:Integer), formula: compare(spec_var(:n), :"≥", spec_int(0)) }] }]
         ],
-        contract: [
-          [:RequiresNode, { formula: compare(spec_var(:n), :>, spec_int(0)) }],
-          [:EnsuresNode, { formula: compare(spec_var(:n), :"≥", spec_int(0)) }],
-          [:DecreasesNode, { terms: [spec_var(:n)] }]
-        ],
+        statement: binary(:"⇒", compare(spec_var(:n), :>, spec_int(0)), compare(spec_var(:n), :"≥", spec_int(0))),
+        decreases: [:DecreasesNode, { terms: [spec_var(:n)] }],
         body: [
           [:AssertNode, { formula: compare(spec_var(:n), :>, spec_int(0)) }],
           [:ProofIfNode, {
@@ -1080,9 +1076,8 @@ end")[1][:body][1][:body][0]
           }]
         ]
       }],
-      statement("lemma total(s :: seq⟨Integer⟩, n :: Integer where n ≥ 0)
-  requires n > 0
-  ensures n ≥ 0
+      statement("lemma total: ∀ s :: seq⟨Integer⟩, n :: Integer where n ≥ 0.
+  n > 0 ⇒ n ≥ 0
   decreases n
   assert n > 0
   if n > 1 then
@@ -1104,7 +1099,7 @@ end")
     # `by` can begin the next line of a long `assert`
     assert_equal(
       [[:AssertNode, { formula: compare(spec_var(:n), :"≥", spec_int(0)), lemma: [:Call, { name: :total, arguments: [spec_var(:n)] }] }]],
-      statement("lemma other(n :: Integer)\n  assert n ≥ 0\n    by total(n)\nend")[1][:body]
+      statement("lemma other(n)\n  assert n ≥ 0\n    by total(n)\nend")[1][:body]
     )
     assert_equal(
       [
@@ -1120,37 +1115,62 @@ end")
     assert_syntax_error "`by` takes a call of a lemma, as `assert φ by total_append(s, t)`", "def f(n :: Integer) → void\n  assert n ≥ 0 by total(n).size\nend"
     assert_syntax_error "`check!` runs its formula, and a lemma is used by `assert`", "def f(n :: Integer) → void\n  check! n ≥ 0 by total(n)\nend"
     # A specification states a lemma, without its proof and `end`
-    stated = ::Parfe::Parser.parse(::Parfe::Source.from_string("lemma total(n :: Integer)
-  ensures n ≥ 0
+    stated = ::Parfe::Parser.parse(::Parfe::Source.from_string("lemma total: ∀ n :: Integer. n ≥ 0
 
-lemma other
-  requires 1 > 0", name: "sums.parfe"), specification: true).program.statements.body.map { |node| dump(node) }
+lemma other:
+  1 > 0", name: "sums.parfe"), specification: true).program.statements.body.map { |node| dump(node) }
     assert_equal(
       [
         [:LemmaNode, {
           name: :total, parameters: [[:LemmaParameterNode, { name: :n, type: named(:Integer) }]],
-          contract: [[:EnsuresNode, { formula: compare(spec_var(:n), :"≥", spec_int(0)) }]]
+          statement: compare(spec_var(:n), :"≥", spec_int(0))
         }],
-        [:LemmaNode, { name: :other, contract: [[:RequiresNode, { formula: compare(spec_int(1), :>, spec_int(0)) }]] }]
+        [:LemmaNode, { name: :other, statement: compare(spec_int(1), :>, spec_int(0)) }]
       ],
       stated
     )
-    assert_syntax_error(
-      "a lemma changes nothing and raises nothing: its clauses are `requires`, `ensures`, and `decreases`",
-      "lemma total(n :: Integer)\n  modifies n\nend"
+    # The variables before a type are of it, and the lines of the variables break after `,`
+    integers = [:a, :b, :c].map { |name| [:LemmaParameterNode, { name: name, type: named(:Integer) }] }
+    symbol = [:LemmaParameterNode, { name: :k, type: named(:Symbol) }]
+    assert_equal(
+      [:LemmaNode, { name: :other, parameters: integers.first(2) + [symbol, integers[2]], statement: compare(spec_var(:a), :"=", spec_var(:b)) }],
+      statement("lemma other: ∀ a,\n    b :: Integer, k :: Symbol,\n    c :: Integer.\n  a = b\nend")
     )
+    # The proof of a lemma of a specification has the names of its variables
+    assert_equal(
+      [:LemmaNode, { name: :other, parameters: [[:LemmaParameterNode, { name: :a }], [:LemmaParameterNode, { name: :b }]], decreases: [:DecreasesNode, { terms: [spec_var(:a)] }] }],
+      statement("lemma other(a, b)\n  decreases a\nend")
+    )
+    form = "a lemma is stated with `∀` and its variables: `lemma total: ∀ n :: Integer. φ ⇒ ψ`, which requires `φ`"
+    assert_syntax_error "the proof of a lemma has the names of its variables only, and #{form}", "lemma total(n :: Integer)\nend"
+    assert_syntax_error form, "lemma total(n)\n  requires n ≥ 0\nend"
+    assert_syntax_error form, "lemma total: ∀ n :: Integer. n = n\n  ensures n ≥ 0\nend"
+    error = assert_raises(::Parfe::SyntaxError) { ::Parfe::Parser.parse(::Parfe::Source.from_string("lemma total(n)", name: "sums.parfe"), specification: true) }
+    assert_equal form, error.message
+    assert_syntax_error "a lemma has one `decreases`", "lemma total: ∀ n :: Integer. n = n\n  decreases n\n  decreases n\nend"
+    assert_syntax_error "a lemma changes nothing and raises nothing: it has its statement and `decreases`", "lemma total: ∀ n :: Integer. n = n\n  modifies n\nend"
+    domain = "a variable of a lemma is of every value of its type: write what else holds of it on the left of `⇒`, as `∀ x :: Integer. x ∈ s ⇒ φ`"
+    assert_syntax_error domain, "lemma total: ∀ n ∈ 0...3. n ≥ 0\nend"
+    assert_syntax_error domain, "lemma total: ∀ n :: Integer ∈ 0...3. n ≥ 0\nend"
+    assert_syntax_error "expected `::` and the type of the variable, but found `.`", "lemma total: ∀ n. n = n\nend"
+    assert_syntax_error "expected `.` and a space after the variables, but found newline", "lemma total: ∀ n :: Integer\n  n = n\nend"
+    assert_syntax_error(
+      "`where` is of one variable, and this type is of 2: write the type of each, or the condition on the left of `⇒`",
+      "lemma total: ∀ n, m :: Integer where m ≥ 0. n = m\nend"
+    )
+    assert_syntax_error "expected the name of the lemma, but found `result:`", "lemma result: 1 = 1\nend"
     # `let` names a term in a proof
     assert_equal(
       [
         [:ProofLetNode, { name: :m, value: binary(:-, spec_var(:n), spec_int(1)) }],
         [:AssertNode, { formula: compare(spec_var(:m), :"≥", spec_int(0)), lemma: [:Call, { name: :total, arguments: [spec_var(:m)] }] }]
       ],
-      statement("lemma other(n :: Integer)\n  let m =\n    n - 1\n  assert m ≥ 0 by total(m)\nend")[1][:body]
+      statement("lemma other(n)\n  let m =\n    n - 1\n  assert m ≥ 0 by total(m)\nend")[1][:body]
     )
     # `show` ends a proof, with a lemma or without, and is a name elsewhere
     assert_equal(
       [[:ShowNode, { formula: compare(spec_var(:n), :"≥", spec_int(0)), lemma: [:Call, { name: :total, arguments: [spec_var(:n)] }] }]],
-      statement("lemma other(n :: Integer)\n  show n ≥ 0\n    by total(n)\nend")[1][:body]
+      statement("lemma other(n)\n  show n ≥ 0\n    by total(n)\nend")[1][:body]
     )
     assert_equal call(:show, arguments: [lvar(:n)]), statement("def f(n :: Integer) → void\n  show(n)\nend")[1][:body][1][:body][0]
     # `case` has a pattern in each `when`
@@ -1166,16 +1186,16 @@ lemma other
           [:ProofWhenNode, { pattern: spec_var(:other) }]
         ]
       }]],
-      statement("lemma other(s :: seq⟨Integer⟩)\n  case s\n\n  when []\n    show 0 = 0\n  when rest + [last] then\n    assert 1 = 1\n    show 2 = 2\n  when other\n  end\nend")[1][:body]
+      statement("lemma other(s)\n  case s\n\n  when []\n    show 0 = 0\n  when rest + [last] then\n    assert 1 = 1\n    show 2 = 2\n  when other\n  end\nend")[1][:body]
     )
-    assert_syntax_error "expected `when`, but found `end`", "lemma total(n :: Integer)\n  case n\n  end\nend"
+    assert_syntax_error "expected `when`, but found `end`", "lemma total(n)\n  case n\n  end\nend"
     assert_syntax_error(
       "`case` of a proof has a `when` for each shape of the value, and no `else`: `when other` names any value",
-      "lemma total(n :: Integer)\n  case n\n  when 0\n    show n = 0\n  else\n    show n = n\n  end\nend"
+      "lemma total(n)\n  case n\n  when 0\n    show n = 0\n  else\n    show n = n\n  end\nend"
     )
-    assert_syntax_error "the proof of a lemma is written with `assert`, `let`, `if`, `case`, and `show`", "lemma total(n :: Integer)\n  n + 1\nend"
-    assert_syntax_error "`by` takes a call of a lemma, as `assert φ by total_append(s, t)`", "lemma total(n :: Integer)\n  assert n = n by foo(1).bar\nend"
-    assert_syntax_error "expected a newline after the lemma, but found `ensures`", "lemma total(n :: Integer) ensures n > 0\nend"
+    assert_syntax_error "the proof of a lemma is written with `assert`, `let`, `if`, `case`, and `show`", "lemma total(n)\n  n + 1\nend"
+    assert_syntax_error "`by` takes a call of a lemma, as `assert φ by total_append(s, t)`", "lemma total(n)\n  assert n = n by foo(1).bar\nend"
+    assert_syntax_error "expected a newline after the lemma, but found `ensures`", "lemma total: ∀ n :: Integer. n = n ensures n > 0\nend"
   end
 
   def test_raises_when

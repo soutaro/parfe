@@ -1,28 +1,25 @@
 module Diff
   # The first `i + 1` elements of a sequence are its first `i` and the one at `i`
-  lemma first_snoc(s :: seq⟨text⟩, i :: Integer)
-    requires 0 ≤ i < s.size
-    ensures  s.first(i + 1) = s.first(i) + [s[i]]
+  lemma first_snoc: ∀ s :: seq⟨text⟩, i :: Integer.
+    0 ≤ i < s.size ⇒ s.first(i + 1) = s.first(i) + [s[i]]
   end
 
-  lemma edits_first_snoc(s :: seq⟨edit⟩, i :: Integer)
-    requires 0 ≤ i < s.size
-    ensures  s.first(i + 1) = s.first(i) + [s[i]]
+  lemma edits_first_snoc: ∀ s :: seq⟨edit⟩, i :: Integer.
+    0 ≤ i < s.size ⇒ s.first(i + 1) = s.first(i) + [s[i]]
   end
 
   # The elements of a sequence that begins with another and one more element
-  lemma prefix_of_snoc(p :: seq⟨text⟩, x :: text, s :: seq⟨text⟩)
-    requires p + [x] ⊑ s
-    ensures  p ⊑ s ∧ s[p.size] = x
+  lemma prefix_of_snoc: ∀ p :: seq⟨text⟩, x :: text, s :: seq⟨text⟩.
+    p + [x] ⊑ s ⇒ p ⊑ s ∧ s[p.size] = x
   end
 
   # One line more of `a` or of `b` changes the distance by 1 at most
-  lemma near(a :: seq⟨text⟩, b :: seq⟨text⟩, i :: Integer, j :: Integer)
-    requires  0 ≤ i ≤ a.size ∧ 0 ≤ j ≤ b.size
-    ensures   i < a.size ⇒ distance(a, b, i, j) ≤ distance(a, b, i + 1, j) + 1
-    ensures   i < a.size ⇒ distance(a, b, i + 1, j) ≤ distance(a, b, i, j) + 1
-    ensures   j < b.size ⇒ distance(a, b, i, j) ≤ distance(a, b, i, j + 1) + 1
-    ensures   j < b.size ⇒ distance(a, b, i, j + 1) ≤ distance(a, b, i, j) + 1
+  lemma near: ∀ a, b :: seq⟨text⟩, i, j :: Integer.
+    0 ≤ i ≤ a.size ∧ 0 ≤ j ≤ b.size ⇒
+      (i < a.size ⇒ distance(a, b, i, j) ≤ distance(a, b, i + 1, j) + 1) ∧
+      (i < a.size ⇒ distance(a, b, i + 1, j) ≤ distance(a, b, i, j) + 1) ∧
+      (j < b.size ⇒ distance(a, b, i, j) ≤ distance(a, b, i, j + 1) + 1) ∧
+      (j < b.size ⇒ distance(a, b, i, j + 1) ≤ distance(a, b, i, j) + 1)
     decreases a.size - i + b.size - j
     if i < a.size ∧ j < b.size
       assert distance(a, b, i + 1, j) ≤ distance(a, b, i + 1, j + 1) + 1 ∧
@@ -50,9 +47,9 @@ module Diff
 
   # Edits that make lines that `b` begins with of lines that `a` begins with, and the fewest changes of the lines after
   # them, change as many lines as the fewest changes of all the lines, or more
-  lemma fewest_prefix(edits :: seq⟨edit⟩, p :: seq⟨text⟩, q :: seq⟨text⟩, a :: seq⟨text⟩, b :: seq⟨text⟩)
-    requires  patched(edits, p) = q ∧ p ⊑ a ∧ q ⊑ b
-    ensures   changes(edits) + distance(a, b, p.size, q.size) ≥ distance(a, b, 0, 0)
+  lemma fewest_prefix: ∀ edits :: seq⟨edit⟩, p, q, a, b :: seq⟨text⟩.
+    patched(edits, p) = q ∧ p ⊑ a ∧ q ⊑ b ⇒
+      changes(edits) + distance(a, b, p.size, q.size) ≥ distance(a, b, 0, 0)
     decreases patched(edits, p)
     case edits
     when []
@@ -119,9 +116,8 @@ module Diff
   measure front(xs :: seq⟨Integer⟩, a :: seq⟨text⟩, b :: seq⟨text⟩, d :: Integer) → bool ≜
     xs.size = a.size + b.size + 1 ∧ are_firsts(xs, a, b, d, xs.size)
 
-  lemma firsts_snoc(xs :: seq⟨Integer⟩, x :: Integer, a :: seq⟨text⟩, b :: seq⟨text⟩, d :: Integer, n :: Integer)
-    requires  are_firsts(xs, a, b, d, n) ∧ 0 ≤ n ≤ xs.size
-    ensures   are_firsts(xs + [x], a, b, d, n)
+  lemma firsts_snoc: ∀ xs :: seq⟨Integer⟩, x :: Integer, a, b :: seq⟨text⟩, d, n :: Integer.
+    are_firsts(xs, a, b, d, n) ∧ 0 ≤ n ≤ xs.size ⇒ are_firsts(xs + [x], a, b, d, n)
     decreases n
     if n = 0
       show are_firsts(xs + [x], a, b, d, n)
@@ -132,9 +128,8 @@ module Diff
     end
   end
 
-  lemma firsts_at(xs :: seq⟨Integer⟩, a :: seq⟨text⟩, b :: seq⟨text⟩, d :: Integer, n :: Integer, c :: Integer)
-    requires  are_firsts(xs, a, b, d, n) ∧ 0 ≤ c < n ≤ xs.size
-    ensures   first_at(a, b, d, c - b.size, xs[c])
+  lemma firsts_at: ∀ xs :: seq⟨Integer⟩, a, b :: seq⟨text⟩, d, n, c :: Integer.
+    are_firsts(xs, a, b, d, n) ∧ 0 ≤ c < n ≤ xs.size ⇒ first_at(a, b, d, c - b.size, xs[c])
     decreases n
     if c = n - 1
       show first_at(a, b, d, c - b.size, xs[c])
@@ -144,9 +139,8 @@ module Diff
   end
 
   # The next lines of a diagonal do not need more changes
-  lemma diagonal(a :: seq⟨text⟩, b :: seq⟨text⟩, i :: Integer, j :: Integer)
-    requires 0 ≤ i < a.size ∧ 0 ≤ j < b.size
-    ensures  distance(a, b, i + 1, j + 1) ≤ distance(a, b, i, j)
+  lemma diagonal: ∀ a, b :: seq⟨text⟩, i, j :: Integer.
+    0 ≤ i < a.size ∧ 0 ≤ j < b.size ⇒ distance(a, b, i + 1, j + 1) ≤ distance(a, b, i, j)
     if a[i] = b[j]
       show distance(a, b, i, j) = distance(a, b, i + 1, j + 1)
     else
@@ -156,9 +150,9 @@ module Diff
     end
   end
 
-  lemma diagonal_to(a :: seq⟨text⟩, b :: seq⟨text⟩, i :: Integer, j :: Integer, n :: Integer)
-    requires  0 ≤ i ∧ 0 ≤ j ∧ 0 ≤ n ∧ i + n ≤ a.size ∧ j + n ≤ b.size
-    ensures   distance(a, b, i + n, j + n) ≤ distance(a, b, i, j)
+  lemma diagonal_to: ∀ a, b :: seq⟨text⟩, i, j, n :: Integer.
+    0 ≤ i ∧ 0 ≤ j ∧ 0 ≤ n ∧ i + n ≤ a.size ∧ j + n ≤ b.size ⇒
+      distance(a, b, i + n, j + n) ≤ distance(a, b, i, j)
     decreases n
     if n = 0
       show distance(a, b, i + n, j + n) = distance(a, b, i, j)
@@ -171,9 +165,9 @@ module Diff
   end
 
   # `d` changes are enough from the first of a diagonal on, and not before it
-  lemma enough(a :: seq⟨text⟩, b :: seq⟨text⟩, d :: Integer, k :: Integer, x :: Integer, i :: Integer)
-    requires first_at(a, b, d, k, x) ∧ 0 ≤ i ≤ a.size ∧ 0 ≤ i - k ≤ b.size
-    ensures  distance(a, b, i, i - k) ≤ d ⇔ x ≤ i
+  lemma enough: ∀ a, b :: seq⟨text⟩, d, k, x, i :: Integer.
+    first_at(a, b, d, k, x) ∧ 0 ≤ i ≤ a.size ∧ 0 ≤ i - k ≤ b.size ⇒
+      (distance(a, b, i, i - k) ≤ d ⇔ x ≤ i)
     if x ≤ i
       assert distance(a, b, x + (i - x), x - k + (i - x)) ≤ distance(a, b, x, x - k)
         by diagonal_to(a, b, x, x - k, i - x)
@@ -186,11 +180,13 @@ module Diff
   end
 
   # From the first of the diagonal after `k`, one line more is deleted
-  lemma from_delete(a :: seq⟨text⟩, b :: seq⟨text⟩, d :: Integer, k :: Integer, right :: Integer, x :: Integer)
-    requires first_at(a, b, d, k + 1, right) ∧ right ≤ a.size ∧ right - k - 1 ≤ b.size
-    requires -b.size ≤ k < a.size
-    requires x = (if right > 0 then right - 1 else 0)
-    ensures  0 ≤ x ≤ a.size ∧ 0 ≤ x - k ≤ b.size ∧ distance(a, b, x, x - k) ≤ d + 1
+  lemma from_delete: ∀ a, b :: seq⟨text⟩, d, k, right, x :: Integer.
+    first_at(a, b, d, k + 1, right) ∧
+    right ≤ a.size ∧
+    right - k - 1 ≤ b.size ∧
+    -b.size ≤ k < a.size ∧
+    x = (if right > 0 then right - 1 else 0) ⇒
+      0 ≤ x ≤ a.size ∧ 0 ≤ x - k ≤ b.size ∧ distance(a, b, x, x - k) ≤ d + 1
     if right > 0
       assert distance(a, b, right - 1, right - 1 - k) ≤ distance(a, b, right, right - k - 1) + 1
         by near(a, b, right - 1, right - 1 - k)
@@ -202,11 +198,13 @@ module Diff
   end
 
   # From the first of the diagonal before `k`, one line more is inserted
-  lemma from_insert(a :: seq⟨text⟩, b :: seq⟨text⟩, d :: Integer, k :: Integer, left :: Integer, x :: Integer)
-    requires first_at(a, b, d, k - 1, left) ∧ left ≤ a.size ∧ left - k + 1 ≤ b.size
-    requires -b.size < k ≤ a.size
-    requires x = (if left ≥ k then left else k)
-    ensures  0 ≤ x ≤ a.size ∧ 0 ≤ x - k ≤ b.size ∧ distance(a, b, x, x - k) ≤ d + 1
+  lemma from_insert: ∀ a, b :: seq⟨text⟩, d, k, left, x :: Integer.
+    first_at(a, b, d, k - 1, left) ∧
+    left ≤ a.size ∧
+    left - k + 1 ≤ b.size ∧
+    -b.size < k ≤ a.size ∧
+    x = (if left ≥ k then left else k) ⇒
+      0 ≤ x ≤ a.size ∧ 0 ≤ x - k ≤ b.size ∧ distance(a, b, x, x - k) ≤ d + 1
     if left ≥ k
       assert distance(a, b, left, left - k) ≤ distance(a, b, left, left - k + 1) + 1
         by near(a, b, left, left - k)
@@ -218,27 +216,32 @@ module Diff
   end
 
   # `d + 1` changes are not enough where the lines are not the same, and `d` are not after either change
-  lemma blocked(a :: seq⟨text⟩, b :: seq⟨text⟩, d :: Integer, i :: Integer, j :: Integer)
-    requires 0 ≤ d ∧ 0 ≤ i ≤ a.size ∧ 0 ≤ j ≤ b.size ∧ (i < a.size ∨ j < b.size)
-    requires i < a.size ∧ j < b.size ⇒ a[i] ≠ b[j]
-    requires i < a.size ⇒ distance(a, b, i + 1, j) > d
-    requires j < b.size ⇒ distance(a, b, i, j + 1) > d
-    ensures  distance(a, b, i, j) > d + 1
+  lemma blocked: ∀ a, b :: seq⟨text⟩, d, i, j :: Integer.
+    0 ≤ d ∧
+    0 ≤ i ≤ a.size ∧
+    0 ≤ j ≤ b.size ∧
+    (i < a.size ∨ j < b.size) ∧
+    (i < a.size ∧ j < b.size ⇒ a[i] ≠ b[j]) ∧
+    (i < a.size ⇒ distance(a, b, i + 1, j) > d) ∧
+    (j < b.size ⇒ distance(a, b, i, j + 1) > d) ⇒
+      distance(a, b, i, j) > d + 1
   end
 
   # The first of a diagonal for one change more: before it, the lines are not the same, and `d` changes are not enough
   # after either change
-  lemma advanced(a :: seq⟨text⟩, b :: seq⟨text⟩, d :: Integer, k :: Integer, left :: Integer, same :: Integer, right :: Integer, x :: Integer)
-    requires 0 ≤ d ∧ -b.size ≤ k ≤ a.size
-    requires -b.size < k ⇒ first_at(a, b, d, k - 1, left)
-    requires first_at(a, b, d, k, same)
-    requires k < a.size ⇒ first_at(a, b, d, k + 1, right)
-    requires 0 ≤ x ≤ same ∧ 0 ≤ x - k
-    requires x ≤ a.size ∧ x - k ≤ b.size ⇒ distance(a, b, x, x - k) ≤ d + 1
-    requires 0 < x ≤ a.size ∧ 0 < x - k ≤ b.size ⇒ a[x - 1] ≠ b[x - k - 1]
-    requires k < a.size ∧ right ≤ a.size ∧ right - k - 1 ≤ b.size ⇒ x < right ∨ x = 0
-    requires -b.size < k ∧ left ≤ a.size ∧ left - k + 1 ≤ b.size ⇒ x ≤ left ∨ x = k
-    ensures  first_at(a, b, d + 1, k, x)
+  lemma advanced: ∀ a, b :: seq⟨text⟩, d, k, left, same, right, x :: Integer.
+    0 ≤ d ∧
+    -b.size ≤ k ≤ a.size ∧
+    (-b.size < k ⇒ first_at(a, b, d, k - 1, left)) ∧
+    first_at(a, b, d, k, same) ∧
+    (k < a.size ⇒ first_at(a, b, d, k + 1, right)) ∧
+    0 ≤ x ≤ same ∧
+    0 ≤ x - k ∧
+    (x ≤ a.size ∧ x - k ≤ b.size ⇒ distance(a, b, x, x - k) ≤ d + 1) ∧
+    (0 < x ≤ a.size ∧ 0 < x - k ≤ b.size ⇒ a[x - 1] ≠ b[x - k - 1]) ∧
+    (k < a.size ∧ right ≤ a.size ∧ right - k - 1 ≤ b.size ⇒ x < right ∨ x = 0) ∧
+    (-b.size < k ∧ left ≤ a.size ∧ left - k + 1 ≤ b.size ⇒ x ≤ left ∨ x = k) ⇒
+      first_at(a, b, d + 1, k, x)
     if 0 < x ∧ 0 < x - k
       let i = x - 1
       let j = x - k - 1
@@ -263,12 +266,14 @@ module Diff
   end
 
   # The first of a diagonal for no change
-  lemma started(a :: seq⟨text⟩, b :: seq⟨text⟩, k :: Integer, x :: Integer)
-    requires -b.size ≤ k ≤ a.size ∧ 0 ≤ x ∧ 0 ≤ x - k
-    requires k = a.size - b.size ⇒ x ≤ a.size ∧ distance(a, b, x, x - k) = 0
-    requires k = a.size - b.size ∧ 0 < x ∧ 0 < x - k ⇒ a[x - 1] ≠ b[x - k - 1]
-    requires k ≠ a.size - b.size ⇒ x = (if a.size ≤ b.size + k then a.size else b.size + k) + 1
-    ensures  first_at(a, b, 0, k, x)
+  lemma started: ∀ a, b :: seq⟨text⟩, k, x :: Integer.
+    -b.size ≤ k ≤ a.size ∧
+    0 ≤ x ∧
+    0 ≤ x - k ∧
+    (k = a.size - b.size ⇒ x ≤ a.size ∧ distance(a, b, x, x - k) = 0) ∧
+    (k = a.size - b.size ∧ 0 < x ∧ 0 < x - k ⇒ a[x - 1] ≠ b[x - k - 1]) ∧
+    (k ≠ a.size - b.size ⇒ x = (if a.size ≤ b.size + k then a.size else b.size + k) + 1) ⇒
+      first_at(a, b, 0, k, x)
     if k = a.size - b.size ∧ 0 < x ∧ 0 < x - k
       assert distance(a, b, x, x - k - 1) ≥ 0 by not_negative(a, b, x, x - k - 1)
       assert distance(a, b, x - 1, x - k) ≥ 0 by not_negative(a, b, x - 1, x - k)
@@ -279,9 +284,8 @@ module Diff
   end
 
   # The numbers of changes are not negative
-  lemma not_negative(a :: seq⟨text⟩, b :: seq⟨text⟩, i :: Integer, j :: Integer)
-    requires  0 ≤ i ≤ a.size ∧ 0 ≤ j ≤ b.size
-    ensures   distance(a, b, i, j) ≥ 0
+  lemma not_negative: ∀ a, b :: seq⟨text⟩, i, j :: Integer.
+    0 ≤ i ≤ a.size ∧ 0 ≤ j ≤ b.size ⇒ distance(a, b, i, j) ≥ 0
     decreases a.size - i + b.size - j
     if i < a.size ∧ j < b.size
       assert distance(a, b, i + 1, j + 1) ≥ 0 by not_negative(a, b, i + 1, j + 1)
@@ -297,24 +301,24 @@ module Diff
   measure makes(edits :: seq⟨edit⟩, a :: seq⟨text⟩, b :: seq⟨text⟩, i :: Integer, j :: Integer) → bool ≜
     patched(edits, a.first(i)) = b.first(j)
 
-  lemma keep(edits :: seq⟨edit⟩, line :: frozen String, a :: seq⟨text⟩, b :: seq⟨text⟩, i :: Integer, j :: Integer)
-    requires 0 ≤ i < a.size ∧ 0 ≤ j < b.size ∧ line.text = a[i] = b[j] ∧ makes(edits, a, b, i, j)
-    ensures  makes(edits + [Keep(line)], a, b, i + 1, j + 1)
+  lemma keep: ∀ edits :: seq⟨edit⟩, line :: frozen String, a, b :: seq⟨text⟩, i, j :: Integer.
+    0 ≤ i < a.size ∧ 0 ≤ j < b.size ∧ line.text = a[i] = b[j] ∧ makes(edits, a, b, i, j) ⇒
+      makes(edits + [Keep(line)], a, b, i + 1, j + 1)
     assert a.first(i + 1) = a.first(i) + [a[i]] by first_snoc(a, i)
     assert b.first(j + 1) = b.first(j) + [b[j]] by first_snoc(b, j)
     show patched(edits + [Keep(line)], a.first(i + 1)) = b.first(j) + [a[i]] = b.first(j + 1)
   end
 
-  lemma delete(edits :: seq⟨edit⟩, line :: frozen String, a :: seq⟨text⟩, b :: seq⟨text⟩, i :: Integer, j :: Integer)
-    requires 0 ≤ i < a.size ∧ 0 ≤ j ≤ b.size ∧ line.text = a[i] ∧ makes(edits, a, b, i, j)
-    ensures  makes(edits + [Delete(line)], a, b, i + 1, j)
+  lemma delete: ∀ edits :: seq⟨edit⟩, line :: frozen String, a, b :: seq⟨text⟩, i, j :: Integer.
+    0 ≤ i < a.size ∧ 0 ≤ j ≤ b.size ∧ line.text = a[i] ∧ makes(edits, a, b, i, j) ⇒
+      makes(edits + [Delete(line)], a, b, i + 1, j)
     assert a.first(i + 1) = a.first(i) + [a[i]] by first_snoc(a, i)
     show patched(edits + [Delete(line)], a.first(i + 1)) = b.first(j)
   end
 
-  lemma insert(edits :: seq⟨edit⟩, line :: frozen String, a :: seq⟨text⟩, b :: seq⟨text⟩, i :: Integer, j :: Integer)
-    requires 0 ≤ i ≤ a.size ∧ 0 ≤ j < b.size ∧ line.text = b[j] ∧ makes(edits, a, b, i, j)
-    ensures  makes(edits + [Insert(line)], a, b, i, j + 1)
+  lemma insert: ∀ edits :: seq⟨edit⟩, line :: frozen String, a, b :: seq⟨text⟩, i, j :: Integer.
+    0 ≤ i ≤ a.size ∧ 0 ≤ j < b.size ∧ line.text = b[j] ∧ makes(edits, a, b, i, j) ⇒
+      makes(edits + [Insert(line)], a, b, i, j + 1)
     assert b.first(j + 1) = b.first(j) + [b[j]] by first_snoc(b, j)
     show patched(edits + [Insert(line)], a.first(i)) = b.first(j) + [b[j]] = b.first(j + 1)
   end
@@ -324,9 +328,9 @@ module Diff
     n ≤ 0 ∨ front(fronts[n - 1].elements, a, b, n - 1) ∧ are_fronts(fronts, a, b, n - 1)
     decreases n
 
-  lemma fronts_snoc(fronts :: seq⟨frozen Array⟨Integer⟩⟩, last :: frozen Array⟨Integer⟩, a :: seq⟨text⟩, b :: seq⟨text⟩, n :: Integer)
-    requires  are_fronts(fronts, a, b, n) ∧ 0 ≤ n ≤ fronts.size
-    ensures   are_fronts(fronts + [last], a, b, n)
+  lemma fronts_snoc: ∀ fronts :: seq⟨frozen Array⟨Integer⟩⟩, last :: frozen Array⟨Integer⟩,
+      a, b :: seq⟨text⟩, n :: Integer.
+    are_fronts(fronts, a, b, n) ∧ 0 ≤ n ≤ fronts.size ⇒ are_fronts(fronts + [last], a, b, n)
     decreases n
     if n = 0
       show are_fronts(fronts + [last], a, b, n)
@@ -338,9 +342,9 @@ module Diff
   end
 
   # The first of a diagonal, of the front of a number of changes
-  lemma first_of(fronts :: seq⟨frozen Array⟨Integer⟩⟩, a :: seq⟨text⟩, b :: seq⟨text⟩, n :: Integer, d :: Integer, k :: Integer)
-    requires  are_fronts(fronts, a, b, n) ∧ 0 ≤ d < n ≤ fronts.size ∧ -b.size ≤ k ≤ a.size
-    ensures   first_at(a, b, d, k, fronts[d].elements[k + b.size])
+  lemma first_of: ∀ fronts :: seq⟨frozen Array⟨Integer⟩⟩, a, b :: seq⟨text⟩, n, d, k :: Integer.
+    are_fronts(fronts, a, b, n) ∧ 0 ≤ d < n ≤ fronts.size ∧ -b.size ≤ k ≤ a.size ⇒
+      first_at(a, b, d, k, fronts[d].elements[k + b.size])
     decreases n
     if d = n - 1
       let xs = fronts[d].elements
@@ -359,9 +363,8 @@ module Diff
 
   measure words(lines :: seq⟨frozen String⟩) → seq⟨text⟩ ≜ words_to(lines, lines.size)
 
-  lemma words_texts_to(lines :: seq⟨frozen String⟩, n :: Integer)
-    requires  0 ≤ n ≤ lines.size
-    ensures   words_to(lines, n) = texts(lines).first(n)
+  lemma words_texts_to: ∀ lines :: seq⟨frozen String⟩, n :: Integer.
+    0 ≤ n ≤ lines.size ⇒ words_to(lines, n) = texts(lines).first(n)
     decreases n
     if n = 0
       show words_to(lines, n) = texts(lines).first(n)
@@ -373,25 +376,22 @@ module Diff
     end
   end
 
-  lemma words_texts(lines :: seq⟨frozen String⟩)
-    ensures words(lines) = texts(lines)
+  lemma words_texts: ∀ lines :: seq⟨frozen String⟩. words(lines) = texts(lines)
     show words(lines) = texts(lines) by words_texts_to(lines, lines.size)
   end
 
-  lemma words_size(lines :: seq⟨frozen String⟩)
-    ensures words(lines).size = lines.size
+  lemma words_size: ∀ lines :: seq⟨frozen String⟩. words(lines).size = lines.size
     show words(lines).size = lines.size by words_texts(lines)
   end
 
-  lemma words_snoc(lines :: seq⟨frozen String⟩, line :: frozen String)
-    ensures words(lines + [line]) = words(lines) + [line.text]
+  lemma words_snoc: ∀ lines :: seq⟨frozen String⟩, line :: frozen String.
+    words(lines + [line]) = words(lines) + [line.text]
     assert words(lines) = texts(lines) by words_texts(lines)
     show words(lines + [line]) = words(lines) + [line.text] by words_texts(lines + [line])
   end
 
-  lemma word_at(lines :: seq⟨frozen String⟩, i :: Integer)
-    requires 0 ≤ i < lines.size
-    ensures  words(lines).size = lines.size ∧ words(lines)[i] = lines[i].text
+  lemma word_at: ∀ lines :: seq⟨frozen String⟩, i :: Integer.
+    0 ≤ i < lines.size ⇒ words(lines).size = lines.size ∧ words(lines)[i] = lines[i].text
     show words(lines).size = lines.size ∧ words(lines)[i] = lines[i].text by words_texts(lines)
   end
 
@@ -400,9 +400,8 @@ module Diff
     n ≤ 0 ∨ coded(lines, n - 1, encoding) ∧ lines[n - 1].coding = encoding
     decreases n
 
-  lemma coded_at(lines :: seq⟨frozen String⟩, n :: Integer, encoding :: Encoding, i :: Integer)
-    requires  coded(lines, n, encoding) ∧ 0 ≤ i < n ≤ lines.size
-    ensures   lines[i].coding = encoding
+  lemma coded_at: ∀ lines :: seq⟨frozen String⟩, n :: Integer, encoding :: Encoding, i :: Integer.
+    coded(lines, n, encoding) ∧ 0 ≤ i < n ≤ lines.size ⇒ lines[i].coding = encoding
     decreases n
     if i = n - 1
       show lines[i].coding = encoding
@@ -760,11 +759,11 @@ module Diff
   measure taken(edits :: seq⟨edit⟩) → Integer ≜ Σ edit ∈ edits. if edit is Insert then 0 else 1
 
   # The first edits are of the first lines where the edits are of the lines
-  lemma first_edits(edits :: seq⟨edit⟩, a :: seq⟨text⟩, n :: Integer)
-    requires  patched(edits, a) ≠ nil ∧ 0 ≤ n ≤ edits.size
-    ensures   0 ≤ taken(edits.first(n)) ≤ a.size
-    ensures   patched(edits.first(n), a.first(taken(edits.first(n)))) ≠ nil
-    ensures   taken(edits) = a.size
+  lemma first_edits: ∀ edits :: seq⟨edit⟩, a :: seq⟨text⟩, n :: Integer.
+    patched(edits, a) ≠ nil ∧ 0 ≤ n ≤ edits.size ⇒
+      0 ≤ taken(edits.first(n)) ≤ a.size ∧
+      patched(edits.first(n), a.first(taken(edits.first(n)))) ≠ nil ∧
+      taken(edits) = a.size
     decreases patched(edits, a)
     case edits
     when []
@@ -793,10 +792,13 @@ module Diff
   end
 
   # Edits whose next one takes another line than the next, or a line after the last, are not of the lines
-  lemma mismatched(edits :: seq⟨edit⟩, a :: seq⟨text⟩, j :: Integer, i :: Integer)
-    requires 0 ≤ j < edits.size ∧ 0 ≤ i ≤ a.size ∧ i = taken(edits.first(j))
-    requires ¬(edits[j] is Insert) ∧ (i < a.size ⇒ a[i] ≠ edits[j].line.text)
-    ensures  patched(edits, a) = nil
+  lemma mismatched: ∀ edits :: seq⟨edit⟩, a :: seq⟨text⟩, j, i :: Integer.
+    0 ≤ j < edits.size ∧
+    0 ≤ i ≤ a.size ∧
+    i = taken(edits.first(j)) ∧
+    ¬(edits[j] is Insert) ∧
+    (i < a.size ⇒ a[i] ≠ edits[j].line.text) ⇒
+      patched(edits, a) = nil
     if patched(edits, a) ≠ nil
       assert edits.first(j + 1) = edits.first(j) + [edits[j]] by edits_first_snoc(edits, j)
       assert taken(edits.first(j + 1)) = i + 1
@@ -810,9 +812,8 @@ module Diff
   end
 
   # Edits that do not take every line are not of the lines
-  lemma unfinished(edits :: seq⟨edit⟩, a :: seq⟨text⟩)
-    requires taken(edits) < a.size
-    ensures  patched(edits, a) = nil
+  lemma unfinished: ∀ edits :: seq⟨edit⟩, a :: seq⟨text⟩.
+    taken(edits) < a.size ⇒ patched(edits, a) = nil
     if patched(edits, a) ≠ nil
       assert taken(edits) = a.size by first_edits(edits, a, 0)
       show false
@@ -822,15 +823,16 @@ module Diff
   end
 
   # What one more edit makes of the lines that it takes
-  lemma applied(edits :: seq⟨edit⟩, a :: seq⟨text⟩, j :: Integer, i :: Integer, made :: seq⟨text⟩)
-    requires 0 ≤ j < edits.size ∧ 0 ≤ i ≤ a.size ∧ i = taken(edits.first(j))
-    requires patched(edits.first(j), a.first(i)) = made
-    requires edits[j] is Insert ∨ i < a.size ∧ a[i] = edits[j].line.text
-    ensures  taken(edits.first(j + 1)) = i + (if edits[j] is Insert then 0 else 1)
-    ensures  patched(
-      edits.first(j + 1),
-      a.first(taken(edits.first(j + 1)))
-    ) = (if edits[j] is Delete then made else made + [edits[j].line.text])
+  lemma applied: ∀ edits :: seq⟨edit⟩, a :: seq⟨text⟩, j, i :: Integer, made :: seq⟨text⟩.
+    0 ≤ j < edits.size ∧
+    0 ≤ i ≤ a.size ∧
+    i = taken(edits.first(j)) ∧
+    patched(edits.first(j), a.first(i)) = made ∧
+    (edits[j] is Insert ∨ i < a.size ∧ a[i] = edits[j].line.text) ⇒
+      taken(edits.first(j + 1)) = i + (if edits[j] is Insert then 0 else 1) ∧
+      patched(edits.first(j + 1), a.first(taken(edits.first(j + 1)))) = (if edits[j] is Delete
+        then made
+        else made + [edits[j].line.text])
     assert edits.first(j + 1) = edits.first(j) + [edits[j]] by edits_first_snoc(edits, j)
     case edits[j]
     when Insert(line)
@@ -877,9 +879,9 @@ module Diff
   end
 
   # The encodings of a line of `a` and of an edit are not the same
-  lemma apart(a :: seq⟨frozen String⟩, edits :: seq⟨edit⟩, i :: Integer, j :: Integer)
-    requires 0 ≤ i < a.size ∧ 0 ≤ j < edits.size ∧ a[i].coding ≠ edits[j].line.coding
-    ensures  ¬comparable(a, lines_of(edits))
+  lemma apart: ∀ a :: seq⟨frozen String⟩, edits :: seq⟨edit⟩, i, j :: Integer.
+    0 ≤ i < a.size ∧ 0 ≤ j < edits.size ∧ a[i].coding ≠ edits[j].line.coding ⇒
+      ¬comparable(a, lines_of(edits))
     assert lines_of(edits)[j] = edits[j].line
     show ¬comparable(a, lines_of(edits))
   end

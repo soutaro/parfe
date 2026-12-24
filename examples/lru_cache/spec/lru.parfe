@@ -37,9 +37,8 @@ module LRU
     decreases uses.size
 
   # The cache has the `capacity` keys that were used last, of all that were ever used
-  lemma recently_used(uses :: seq⟨Symbol⟩, capacity :: Integer)
-    requires capacity ≥ 1
-    ensures  kept(uses, capacity) = order(uses).last(capacity)
+  lemma recently_used: ∀ uses :: seq⟨Symbol⟩, capacity :: Integer.
+    capacity ≥ 1 ⇒ kept(uses, capacity) = order(uses).last(capacity)
 
   # A cache of strings by symbols, which keeps the `capacity` keys that were used last
   class Cache
