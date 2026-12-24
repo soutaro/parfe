@@ -637,6 +637,8 @@ class FormatterTest < Minitest::Test
     assert_formatted "assert 0 ≤ i < n ∧ -(a + b) * c = -1 ∧ a - (b - c) = 0\n"
     assert_format "assert x ∉ s ∪ t ∩ ∅ ∧ s ⊆ t\n", "assert x not in s union t inter ∅ && s subset t"
     assert_formatted "assert x is Shape::Circle ∧ xs[i].paid? ∧ sorted(xs, a) ∧ @items.size′ = :paid\n"
+    # A prime ends a term, so a receiver with one keeps its parentheses
+    assert_formatted "assert (entries′)[key] = (items′).size ∧ (entries′)[key].name = :paid\n"
     assert_format "assert ∀ i ∈ 0...xs.size, s ∈ shapes. xs[i] ≥ 0\n", "assert forall i in 0...xs.size, s in shapes. xs[i] >= 0"
     assert_format "assert ⟦price <= limit⟧ ∧ ⟦xs.size⟧ = 1\n", "assert [| price <= limit |] && [|xs.size|] == 1"
     assert_formatted "assert (if x = nil then 0 else x + 1) > 0 ∧ (let y = x in y > 0)\n"

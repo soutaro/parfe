@@ -1661,6 +1661,10 @@ module Parfe
         return concat(node.name.to_s, list("(".freeze, arguments, ")".freeze))
       end
       receiver_doc = spec_doc(receiver, ::Parfe::Formatter::SPEC_POSTFIX)
+      # A prime ends a term, so a receiver with one is in parentheses: `(entries′)[key]`
+      if receiver.is_a?(::Parfe::AST::Spec::Post)
+        receiver_doc = concat("(".freeze, receiver_doc, ")".freeze)
+      end
       if node.name == :[]
         return concat(receiver_doc, "[".freeze, arguments.fetch(0), "]".freeze)
       end
