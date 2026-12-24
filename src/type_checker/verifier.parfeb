@@ -4901,10 +4901,12 @@ module Parfe
           collect_sets(assertion, sets)
           SMT.functions(assertion, used)
         end
-        # The values shown are asked for their numbers and their characters
+        # The values shown are asked for their numbers and their characters, which can be of a sequence that no assertion
+        # reads, as the size of one in a field of a `data`
         shown.each do |term|
           collect_integers(term, integers)
           collect_texts(term, texts)
+          SMT.functions(term, used)
         end
         let numbered = !integers.empty? || used.key?("int.of")
         let sequenced = !sequences.empty? || used.key?("seq.of")

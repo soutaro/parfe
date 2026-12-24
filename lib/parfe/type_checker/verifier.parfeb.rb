@@ -4901,10 +4901,12 @@ module Parfe
           collect_sets(assertion, sets)
           ::Parfe::TypeChecker::SMT.functions(assertion, used)
         end
-        # The values shown are asked for their numbers and their characters
+        # The values shown are asked for their numbers and their characters, which can be of a sequence that no assertion
+        # reads, as the size of one in a field of a `data`
         shown.each do |term|
           collect_integers(term, integers)
           collect_texts(term, texts)
+          ::Parfe::TypeChecker::SMT.functions(term, used)
         end
         numbered = !integers.empty? || used.key?("int.of".freeze)
         sequenced = !sequences.empty? || used.key?("seq.of".freeze)

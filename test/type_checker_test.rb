@@ -19139,6 +19139,39 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # The values that an error shows are of the functions that the query declares, where no assertion reads the sequence
+  # of one, as the size of a row in a field of a `data`
+  def test_values_shown_of_sequences_in_data
+    assert_errors(
+      [],
+      <<~'PARFE'
+        data Reader(row :: seq⟨text⟩, field :: text)
+        end
+
+        measure step(r :: Reader?, c :: text) → Reader? ≜
+          if r = nil
+            then nil
+            else if c = "," then Reader(if r.row.size = 0 then [] else r.row, r.field) else Reader(r.row, r.field + c)
+
+        measure after(t :: text) → Reader? ≜
+          if t.size = 0 then Reader([], "") else step(after(t.first(t.size - 1)), t[t.size - 1])
+          decreases t.size
+
+        lemma snoc(t :: text, c :: text)
+          requires c.size = 1
+          ensures  (t + c).size = t.size + 1 ∧ (t + c).first(t.size) = t ∧ (t + c)[t.size] = c
+        end
+
+        lemma after_snoc(t :: text, c :: text)
+          requires c.size = 1
+          ensures  after(t + c) = step(after(t), c)
+          assert (t + c).size = t.size + 1 ∧ (t + c).first(t.size) = t ∧ (t + c)[t.size] = c by snoc(t, c)
+          show after(t + c) = step(after(t), c)
+        end
+      PARFE
+    )
+  end
+
   # The elements of two sequences that a query writes with the same term, as `r[0]` of the variable of a quantifier, a
   # comprehension, or a parameter of a measure, are of their own types: the facts of the types do not contradict
   def test_elements_of_two_types
