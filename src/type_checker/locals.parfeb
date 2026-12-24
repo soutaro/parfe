@@ -3,8 +3,17 @@
 module Parfe
   module TypeChecker
     # A local variable: its declared type, the type it has where it is read, which branches narrow, and the SMT term of
-    # its value. A block parameter that does not escape is `noescape`.
-    data Local(kind :: :let | :var, declared :: Types::ty, current :: Types::ty, noescape :: bool, value :: SMT::term)
+    # its value. A block parameter that does not escape is `noescape`. `holders` are the instance variables of `self` and
+    # the parameters of the method that the object of the representation in the variable is of, as `@rows` of
+    # `let row = @rows.fetch(i)`, or nil where the code does not say.
+    data Local(
+      kind :: :let | :var,
+      declared :: Types::ty,
+      current :: Types::ty,
+      noescape :: bool,
+      value :: SMT::term,
+      holders = nil :: frozen Array⟨Symbol⟩ | nil
+    )
     end
 
     # The fields that a method has changed where it leaves, by their names: `left` has the versions that they have
@@ -78,7 +87,13 @@ module Parfe
       # The variable is assigned the value
       pure def assign(name :: Symbol, current :: Types::ty, value :: SMT::term) → Locals
         let local = variables[name]
-        local ? with(variables: variables.merge({ name => local.with(current: current, value: value) })) : self
+        local ? with(variables: variables.merge({ name => local.with(current: current, value: value, holders: nil) })) : self
+      end
+
+      # The object of the representation in the variable is of the instance variables and the parameters
+      pure def held(name :: Symbol, holders :: frozen Array⟨Symbol⟩ | nil) → Locals
+        let local = variables[name]
+        local && holders ? with(variables: variables.merge({ name => local.with(holders: holders) })) : self
       end
 
       # The variables have their declared types and unknown values again, as after a loop or a block that can assign
@@ -88,7 +103,7 @@ module Parfe
         names.each do |name|
           let local = variables[name]
           if local
-            reset_variables[name] = local.with(current: local.declared, value: SMT.named(values.fresh(name.to_s, local.declared)))
+            reset_variables[name] = local.with(current: local.declared, value: SMT.named(values.fresh(name.to_s, local.declared)), holders: nil)
           end
         end
         with(variables: reset_variables)
@@ -100,7 +115,7 @@ module Parfe
         names.each do |name|
           let local = variables[name]
           if local
-            havoced[name] = local.with(value: SMT.named(values.fresh(name.to_s, local.current)))
+            havoced[name] = local.with(value: SMT.named(values.fresh(name.to_s, local.current)), holders: nil)
           end
         end
         with(variables: havoced)
@@ -222,6 +237,14 @@ module Parfe
         current
       end
 
+      # A new version of the field, which changes only for the object, one that the receiver of a call owns: the objects
+      # that the receiver cannot own, which `kept` tells, keep the field also where they are not known from the object
+      pure def update_owned(family :: frozen String, object :: SMT::term, subject :: Types::ty, kept :: view Array⟨SMT::term⟩) → Locals
+        let updated = update(family, object, subject)
+        let versions = [SMT.named(updated.version(family)), SMT.named(version(family))] :: frozen Array⟨SMT::term⟩
+        updated.assume(SMT.apply("=kept", versions + kept))
+      end
+
       pure def assume(fact :: SMT::term) → Locals
         SMT.true?(fact) ? self : with(facts: facts + [fact])
       end
@@ -286,7 +309,7 @@ module Parfe
                 created << merged.name
               end
             end
-            joined[name] = local.with(current: joined_type, value: value)
+            joined[name] = local.with(current: joined_type, value: value, holders: local.holders == other_local.holders ? local.holders : nil)
           end
         end
         let joined_heap = new Hash⟨frozen String, frozen String⟩()

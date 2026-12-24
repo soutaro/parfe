@@ -3,8 +3,17 @@
 module Parfe
   module TypeChecker
     # A local variable: its declared type, the type it has where it is read, which branches narrow, and the SMT term of
-    # its value. A block parameter that does not escape is `noescape`.
-    ::Parfe::TypeChecker::Local = ::Data.define(:kind, :declared, :current, :noescape, :value); class ::Parfe::TypeChecker::Local
+    # its value. A block parameter that does not escape is `noescape`. `holders` are the instance variables of `self` and
+    # the parameters of the method that the object of the representation in the variable is of, as `@rows` of
+    # `let row = @rows.fetch(i)`, or nil where the code does not say.
+    ::Parfe::TypeChecker::Local = ::Data.define(:kind, :declared, :current, :noescape, :value, :holders); class ::Parfe::TypeChecker::Local; def initialize(kind:, declared:, current:, noescape:, value:, holders: nil) = super(kind: kind, declared: declared, current: current, noescape: noescape, value: value, holders: holders.freeze)
+
+
+
+
+
+
+
     end
 
     # The fields that a method has changed where it leaves, by their names: `left` has the versions that they have
@@ -78,7 +87,13 @@ module Parfe
       # The variable is assigned the value
       def assign(name, current, value)
         local = variables[name]
-        local ? with(variables: variables.merge({ name => local.with(current: current, value: value) }.freeze)) : self
+        local ? with(variables: variables.merge({ name => local.with(current: current, value: value, holders: nil) }.freeze)) : self
+      end
+
+      # The object of the representation in the variable is of the instance variables and the parameters
+      def held(name, holders); holders.freeze
+        local = variables[name]
+        local && holders ? with(variables: variables.merge({ name => local.with(holders: holders) }.freeze)) : self
       end
 
       # The variables have their declared types and unknown values again, as after a loop or a block that can assign
@@ -88,7 +103,7 @@ module Parfe
         names.each do |name|
           local = variables[name]
           if local
-            reset_variables[name] = local.with(current: local.declared, value: ::Parfe::TypeChecker::SMT.named(values.fresh(name.to_s, local.declared)))
+            reset_variables[name] = local.with(current: local.declared, value: ::Parfe::TypeChecker::SMT.named(values.fresh(name.to_s, local.declared)), holders: nil)
           end
         end
         with(variables: reset_variables)
@@ -100,7 +115,7 @@ module Parfe
         names.each do |name|
           local = variables[name]
           if local
-            havoced[name] = local.with(value: ::Parfe::TypeChecker::SMT.named(values.fresh(name.to_s, local.current)))
+            havoced[name] = local.with(value: ::Parfe::TypeChecker::SMT.named(values.fresh(name.to_s, local.current)), holders: nil)
           end
         end
         with(variables: havoced)
@@ -222,6 +237,14 @@ module Parfe
         current
       end
 
+      # A new version of the field, which changes only for the object, one that the receiver of a call owns: the objects
+      # that the receiver cannot own, which `kept` tells, keep the field also where they are not known from the object
+      def update_owned(family, object, subject, kept); family.freeze
+        updated = update(family, object, subject)
+        versions = [::Parfe::TypeChecker::SMT.named(updated.version(family)), ::Parfe::TypeChecker::SMT.named(version(family))].freeze
+        updated.assume(::Parfe::TypeChecker::SMT.apply("=kept".freeze, versions + kept))
+      end
+
       def assume(fact)
         ::Parfe::TypeChecker::SMT.true?(fact) ? self : with(facts: facts + [fact].freeze)
       end
@@ -286,7 +309,7 @@ module Parfe
                 created << merged.name
               end
             end
-            joined[name] = local.with(current: joined_type, value: value)
+            joined[name] = local.with(current: joined_type, value: value, holders: local.holders == other_local.holders ? local.holders : nil)
           end
         end
         joined_heap = ::Hash.new()
