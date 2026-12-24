@@ -13,6 +13,18 @@ module RBS
       end
     end
 
+    lemma rooted_names(namespace)
+      decreases namespace
+      let outer = namespace.outer
+      if outer ≠ nil
+        assert rooted(outer).absolute ∧ names(rooted(outer)) = names(outer) by rooted_names(outer)
+        show rooted(namespace).absolute ∧
+          names(rooted(namespace)) = names(outer) + [namespace.last] = names(namespace)
+      else
+        show rooted(namespace) = Namespace(nil, nil, true) ∧ names(namespace) = []
+      end
+    end
+
     def self.[](path, absolute)
       var namespace = new Namespace(outer: nil, last: nil, absolute: absolute)
       var index = 0
@@ -80,7 +92,16 @@ module RBS
     end
 
     def absolute!
-      Namespace[path, true]
+      decreases self
+      if absolute
+        assert rooted(self).absolute ∧ names(rooted(self)) = names(self) by rooted_names(self)
+        assert rooted(self) = self by same(rooted(self), self)
+        return self
+      end
+      let outer = self.outer
+      let last = self.last
+      return Namespace.root if outer == nil || last == nil
+      outer.absolute!.append(last)
     end
 
     def relative!

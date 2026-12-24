@@ -3903,6 +3903,76 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # The contracts read the members of a tuple as the elements of the frozen array that it is: a tuple literal has
+  # them, and `let a, b = pair` names them, of a tuple that is not nil. What `fetch` gives of a tuple is not known to
+  # be one, as its size is not.
+  def test_tuples_have_their_members
+    assert_errors(
+      [
+        "35:4: the postcondition `result.elements[0] = n + 1` of `wrong` does not hold, when result.elements[0] = 20537, n = 20537",
+        "41:4: the postcondition `result = loc.elements[0]` of `swapped` does not hold, when result = 5, loc.elements[0] = 3",
+        "47:4: the postcondition `loc ≠ nil ⇒ result = loc.elements[0]` of `maybe` does not hold, when result = 0, loc.elements[0] = 7",
+        "52:4: the postcondition `result = loc.elements[0]` of `fetched` does not hold, when result = 7"
+      ],
+      <<~PARFE
+        class Places
+          type loc = [Integer, Integer]
+
+          pure def self.at(line :: Integer, column :: Integer) → loc
+            ensures result.elements = [line, column] ∧ result.size = 2
+            [line, column]
+          end
+
+          pure def self.sum(loc :: loc) → Integer
+            ensures result = loc.elements[0] + loc.elements[1]
+            let line, column = loc
+            line + column
+          end
+
+          pure def self.after(loc :: loc) → loc
+            ensures result.elements[0] = loc.elements[0] + 1
+            ensures result.elements[1] = 0
+            let line, _column = loc
+            [line + 1, 0]
+          end
+
+          pure def self.twice(n :: Integer) → Integer
+            ensures result = 2 * n
+            let line, column = at(n, n)
+            line + column
+          end
+
+          pure def self.named(name :: Symbol, n :: Integer) → [Symbol, Integer]
+            ensures result.elements[0] = name ∧ result.elements[1] = n
+            [name, n]
+          end
+
+          pure def self.wrong(n :: Integer) → loc
+            ensures result.elements[0] = n + 1
+            [n, 0]
+          end
+
+          pure def self.swapped(loc :: loc) → Integer
+            ensures result = loc.elements[0]
+            let _line, column = loc
+            column
+          end
+
+          pure def self.maybe(loc :: loc?) → Integer
+            ensures loc ≠ nil ⇒ result = loc.elements[0]
+            let line, _column = loc
+            line || 0
+          end
+
+          pure def self.fetched(loc :: loc) → Integer
+            ensures result = loc.elements[0]
+            loc.fetch(0)
+          end
+        end
+      PARFE
+    )
+  end
+
   # A tuple and a record, which the Ruby freezes as literals, take only `pure` methods, and are given as a frozen array
   # and a frozen hash
   def test_tuples_and_records_are_frozen
@@ -5271,6 +5341,36 @@ class TypeCheckerTest < Minitest::Test
           table.merge!(other)
           table.store(:a, 1)
         end
+
+        # A line without its end is not longer than the line
+        def self.ends(line :: String) → Integer
+          ensures result ≤ line.size
+          let copy = line.dup
+          let chomped = copy.chomp!
+          let id = line.__id__
+          chomped && id > 0 ? copy.size : line.chomp.size
+        end
+
+        # A string that is not empty has a line, and its lines have its characters
+        def self.one_line(text :: String) → Integer
+          requires text.size > 0
+          ensures result = text.size ∨ result > 1
+          let lines = text.lines.freeze
+          if lines.size == 1
+            let first = lines.fetch(0)
+            assert lines.elements = [first]
+            first.size
+          else
+            lines.size
+          end
+        end
+
+        # No bytes of a negative length
+        def self.bytes(text :: String, length :: Integer) → Integer
+          ensures length < 0 ⇒ result = 0
+          let slice = text.byteslice(0, length)
+          slice ? slice.bytesize : 0
+        end
       end
     PARFE
   end
@@ -6030,6 +6130,47 @@ class TypeCheckerTest < Minitest::Test
           def self.other?(reply :: String) → bool
             ensures result ⇒ reply.text ≠ "OK"
             !(reply == "OK")
+          end
+        end
+      PARFE
+    )
+  end
+
+  # Where the two are of one encoding, `==` is whether their texts are the same: the contracts read the encoding by the
+  # model `coding`, which `encoding` returns and a copy keeps, and a change of the string does not
+  def test_texts_of_strings_of_one_encoding
+    assert_errors(
+      [
+        "19:4: the postcondition `result ⇔ left.text = right.text` of `unknown?` does not hold, when result = false, " \
+          "left.text = \"A\", right.text = \"A\"",
+        "25:4: the postcondition `left.coding′ = left.coding` of `add` does not hold"
+      ],
+      <<~PARFE
+        class Line
+          def self.same?(left :: String, right :: String) → bool
+            requires left.coding = right.coding
+            ensures  result ⇔ left.text = right.text
+            left == right
+          end
+
+          def self.compared?(left :: String, right :: String) → bool
+            ensures result ⇒ left.text = right.text
+            ensures ¬result ⇒ left.coding ≠ right.coding ∨ left.text ≠ right.text
+            let encoding = right.encoding
+            return false if left.encoding != encoding
+            let copy = left.dup
+            copy == right
+          end
+
+          def self.unknown?(left :: String, right :: String) → bool
+            ensures result ⇔ left.text = right.text
+            left == right
+          end
+
+          def self.add(left :: String, right :: String) → void
+            modifies left
+            ensures  left.coding′ = left.coding
+            left << right
           end
         end
       PARFE

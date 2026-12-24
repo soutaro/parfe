@@ -380,7 +380,8 @@ module Parfe
             message: "`#{name}` is already defined at #{existing.location}", location: location
           )
         end
-      elsif definition
+      elsif definition || !external && existing.extern && !existing.definition
+        # A module that an `extern` has for the names in it only is of the program where the program declares it too
         @declarations[path] = declaration
       end
     end

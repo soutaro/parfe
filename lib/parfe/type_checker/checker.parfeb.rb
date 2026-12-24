@@ -1716,14 +1716,23 @@ module Parfe
       # `[a, b]` against `[A, B]`
       private def tuple_node(node, tuple, locals, context)
         current = locals
+        elements = [].freeze
         types = node.elements.each_with_index.map do |element, index|
           typed = check(element, @definitions.taking(tuple.types.fetch(index)), current, context)
           current = typed.locals
+          value = typed.value
+          elements = elements && value ? elements + [value].freeze : nil
           typed.type
         end
         # A value of the type of the tuple, which is not nil where the place takes nil
         ty = ::Parfe::TypeChecker::Types::Tuple.new(types: types)
-        ::Parfe::TypeChecker::Typed.new(type: ty, locals: current, value: ::Parfe::TypeChecker::SMT.named(@values.fresh("tuple".freeze, ty)))
+        value = ::Parfe::TypeChecker::SMT.named(@values.fresh("tuple".freeze, ty))
+        # The tuple is frozen with its members, which are its elements
+        contents = @verifier.accessor(ty, :elements)
+        if elements && contents
+          current = current.assume(::Parfe::TypeChecker::SMT.equality(contents.read(current, value), @verifier.sequence_value(elements)))
+        end
+        ::Parfe::TypeChecker::Typed.new(type: ty, locals: current, value: value)
       end
 
       # The type of an element of a literal without an expected type: an object of the representation is only read
@@ -2371,8 +2380,31 @@ module Parfe
           declared_locals = declare_local(target.name, node.kind, declared, typed.locals, target.location)
           ::Parfe::TypeChecker::Typed.new(type: typed.type, locals: declared_locals.assign(target.name, declared, value_term(typed, target.name.to_s)))
         else
-          ::Parfe::TypeChecker::Typed.new(type: typed.type, locals: declare_targets(target, node.kind, typed.type, typed.locals))
+          declared_locals = declare_targets(target, node.kind, typed.type, typed.locals)
+          ::Parfe::TypeChecker::Typed.new(type: typed.type, locals: tuple_members(target, typed, declared_locals))
         end
+      end
+
+      # The variables of `let a, b = pair` of a tuple are its members, which are its elements
+      private def tuple_members(node, typed, locals)
+        tuple = subtract(typed.type, nil_type)
+        value = typed.value
+        # The variables of a tuple that can be nil are nil of it
+        nilable = members(typed.type).any? { |member| member.is_a?(::Parfe::TypeChecker::Types::Nil) }
+        contents = tuple.is_a?(::Parfe::TypeChecker::Types::Tuple) && !nilable ? @verifier.accessor(tuple, :elements) : nil
+        unless tuple.is_a?(::Parfe::TypeChecker::Types::Tuple) && value && contents && node.rights.empty?
+          return locals
+        end
+        current = locals
+        elements = ::Parfe::TypeChecker::SMT.sequence_of(contents.read(current, value))
+        node.lefts.each_with_index do |target, index|
+          local = target.is_a?(::Parfe::AST::LocalVariableTargetNode) && index < tuple.types.size ? current.get(target.name) : nil
+          member = local ? local.value : nil
+          if member
+            current = current.assume(::Parfe::TypeChecker::SMT.equality(member, ::Parfe::TypeChecker::SMT.apply("seq.nth".freeze, [elements, ::Parfe::TypeChecker::SMT.number(index)].freeze)))
+          end
+        end
+        current
       end
 
       private def declare_local(name, kind, declared, locals, location)

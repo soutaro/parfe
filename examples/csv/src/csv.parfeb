@@ -262,8 +262,9 @@ module Csv
     :other
   end
 
-  # Whether the two characters are the same. `==` of two strings says nothing of their texts where it is false, as they
-  # can be of two encodings that it does not compare, and `include?` raises there.
+  # Whether the two characters are the same. `==` of two strings that are not known to be of one encoding says nothing
+  # of their texts where it is false, as they can be of two encodings that it does not compare, and `include?` raises
+  # there.
   private pure def self.same?(c :: view String, other :: view String) → bool
     requires c.text.size = 1 ∧ other.text.size = 1
     ensures  result ⇔ c.text = other.text

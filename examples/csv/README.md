@@ -24,7 +24,7 @@ What proves it:
 
 What it cannot say, or says in another way:
 
-- A string that is not of `==` of another can have its text, in another encoding, so `c == ","` gives no fact where it is false. `same?` asks `include?` instead, whose contract says whether a string of the size of another is that text.
+- `==` says whether two strings have the same text where they are of one encoding, and a character of the source is of the encoding of the source, which the literal `","` is not known to be of, so `c == ","` gives no fact where it is false. `same?` asks `include?` instead, whose contract says whether a string of the size of another is that text.
 - A comprehension does not have another in its term, so the texts of the fields of each row, `[[field.text | field ∈ row.elements] | row ∈ rows]`, are the measures `texts` and `table`.
 - `decode` is one method: it is `pure` and returns a new array, `fresh Array⟨row⟩`, which it could not where it gave its arrays to a method that changes them, as a `pure` method calls no such method, and an array that is given to one is not known to be new after it. A class that keeps the arrays, with a method for a character, would do: a `pure` method calls the methods that change an object that it creates.
 - The contracts of `String` are of strings that are valid in their encoding, and so are those of `encode` and `decode`.

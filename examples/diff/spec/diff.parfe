@@ -1,0 +1,83 @@
+# The differences of two sequences of lines: `diff` writes the edits that make the lines `b` of the lines `a`, and
+# `patch` applies edits to lines. `patched` says what edits do, and the lemma `fewest` that no edits that make `b` of `a`
+# change fewer lines than `distance`, which those of `diff` change.
+module Diff
+  # A line of both
+  data Keep(line :: frozen String)
+  end
+
+  # A line that is taken away
+  data Delete(line :: frozen String)
+  end
+
+  # A line that is added
+  data Insert(line :: frozen String)
+  end
+
+  type edit = Keep | Delete | Insert
+
+  # The edits are not of the lines that they are applied to
+  class Conflict < StandardError
+  end
+
+  # The lines to compare are of more than one encoding, where two lines of the same text can be different to Ruby
+  class MixedEncodings < StandardError
+  end
+
+  # The texts of lines
+  measure texts(lines :: seq⟨frozen String⟩) → seq⟨text⟩ ≜ [line.text | line ∈ lines]
+
+  # The lines of edits
+  measure lines_of(edits :: seq⟨edit⟩) → seq⟨frozen String⟩ ≜ [edit.line | edit ∈ edits]
+
+  # The lines `a` are of the encodings of the lines `b`, so Ruby compares them by their texts
+  measure comparable(a :: seq⟨frozen String⟩, b :: seq⟨frozen String⟩) → bool ≜
+    ∀ x ∈ a. ∀ y ∈ b. x.coding = y.coding
+
+  # What edits make of the lines `a`, or nil where they are not of `a`: they keep or delete each line of `a`, in their
+  # order, and nothing else
+  least function patched(edits :: seq⟨edit⟩, a :: seq⟨text⟩) → seq⟨text⟩?
+    | patched([], []) = []
+    | patched(es + [Keep(x)], a + [x.text]) = patched(es, a) + [x.text]
+    | patched(es + [Delete(x)], a + [x.text]) = patched(es, a)
+    | patched(es + [Insert(x)], a) = patched(es, a) + [x.text]
+
+  # The number of the lines that edits delete or insert
+  measure changes(edits :: seq⟨edit⟩) → Integer ≜ Σ edit ∈ edits. if edit is Keep then 0 else 1
+
+  # The fewest lines to delete and insert to make the lines of `b` from `j` of the lines of `a` from `i`
+  measure distance(a :: seq⟨text⟩, b :: seq⟨text⟩, i :: Integer, j :: Integer) → Integer ≜
+    if i ≥ a.size
+      then if j ≥ b.size then 0 else b.size - j
+      else if j ≥ b.size
+        then a.size - i
+        else if a[i] = b[j]
+          then distance(a, b, i + 1, j + 1)
+          else if distance(a, b, i + 1, j) ≤ distance(a, b, i, j + 1)
+            then distance(a, b, i + 1, j) + 1
+            else distance(a, b, i, j + 1) + 1
+    decreases a.size - i + b.size - j
+
+  # No edits that make `b` of `a` change fewer lines than `distance`
+  lemma fewest(edits :: seq⟨edit⟩, a :: seq⟨text⟩, b :: seq⟨text⟩)
+    requires patched(edits, a) = b
+    ensures  changes(edits) ≥ distance(a, b, 0, 0)
+
+  # Edits that make `b` of `a`, which change the fewest lines
+  def self.diff(
+    a :: frozen Array⟨frozen String⟩,
+    b :: frozen Array⟨frozen String⟩
+  ) → fresh Array⟨edit⟩
+    raises  MixedEncodings ensures ¬comparable(a.elements, b.elements)
+    ensures patched(result.elements, texts(a.elements)) = texts(b.elements)
+    ensures changes(result.elements) = distance(texts(a.elements), texts(b.elements), 0, 0)
+
+  # The lines that edits make of `a`
+  def self.patch(
+    edits :: frozen Array⟨edit⟩,
+    a :: frozen Array⟨frozen String⟩
+  ) → fresh Array⟨frozen String⟩
+    raises  MixedEncodings ensures ¬comparable(a.elements, lines_of(edits.elements))
+    raises  Conflict ensures patched(edits.elements, texts(a.elements)) = nil
+    ensures texts(result.elements) = patched(edits.elements, texts(a.elements))
+end

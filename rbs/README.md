@@ -5,6 +5,7 @@ The [rbs gem](https://github.com/ruby/rbs), ported to Parfe one class at a time.
 ## Layout
 
 - `spec/` and `src/`: the specifications and the bodies, in Parfe. `parfe build rbs/parfe.yml` compiles them to `build/`, which is not committed.
+- `extern/`: the classes that the port names and does not have: those of the gem, as `RBS::Location`, which the extension of the gem makes, and those of the gems that it requires, as `Prism::Location`.
 - `lib/`: the files that take the place of those of the gem of the same names. Put before `lib` of the gem on the load path, `-Irbs/lib`, `require "rbs"` loads these classes and the rest of the gem. Each requires the compiled class and adds what the callers of the gem expect that Parfe does not write, in plain Ruby that no proof reads: keep it small.
 - `bin/test`: runs the tests of the gem with the files of the gem and with those of the port, and compares the results.
 
@@ -17,10 +18,17 @@ The compiled Ruby needs `Data`, of Ruby 3.2.
 | `RBS::Namespace` | The names of each result, and whether it is absolute; not what `parse` reads and `to_s` writes | Interning, `==` and `hash` that are computed once, the `new(path:, absolute:)` of the gem, `ascend` without a block, `Marshal` |
 | `RBS::TypeName` | The namespace, the name, and the kind of each result; not what `parse` reads and `to_s` writes | Interning, `==` and `hash` that are computed once, `new` without `kind`, `to_json`, `Marshal` |
 | `RBS::Resolver::TypeNameResolver` | What a name resolves to, by rules of the parts of the name, with the aliases of modules, and that it depends only on the names that `resolve_with_dependencies` gives; not when `resolve_namespace` gives `false` and not nil | The contexts and the aliases of the gem, which are arrays, the results as `[type_name, names]`, the cache, `build` |
+| `RBS::AST::Directives` | The fields of `Use`, of its clauses, and of `ResolveTypeNames`, which are what `new` is given | Nothing |
+| `RBS::Environment::UseMap` | The type name that the clauses of `use` give a name, by rules of its namespace, what each clause adds, and that the type names are absolute; the type names of each namespace of the table | `Table#children` as sets |
+| `RBS::Buffer` | The lines of a text, `Buffer::Lines`, as the offsets where they begin and end, in their order, from 0 and within the text; the line and the column of a position, which are the first line that does not end before it and the position from where that line begins, and the position of a line and a column; that a buffer of lines of another is deeper than it, so the way to the top buffer ends. Not where the lines of a text end, and not what the methods of a buffer give of its lines, as `pos_to_loc`, each of which is one call of a method of `Buffer::Lines` | Nothing |
 
 A namespace is the one around it and its last name, and not the array of its names, as in the gem: a proof knows the entries of a `Hash` whose keys are compared by identity, as such a `data` is, and type names are the keys of most of the tables of the gem.
 
 What a type name names is read from the first letter of its name, which a formula does not say. A namespace is of a class or a module, so the specifications say that the type name of a namespace names one, and `Namespace#to_type_name` stops the program for another name.
+
+A buffer reads the lines of its content where they are first asked for, and keeps them, and it keeps the offsets in characters that it has counted. `Buffer#line_table` and `Buffer#character_offset` are trusted to be `pure`, as the content does not change after it, and `parfe review` lists them: so the methods of a buffer are `pure`, and their contracts do not say what they give of the lines, which a contract does not read from a method that is not a formula.
+
+What those methods compute is in methods that are `pure` without trust, which are proved. `pos_to_loc` is `loc` of the lines and `loc_to_pos` is `pos`, whose contracts say the line and the column, and `Lines.of` gives lines that begin at 0 and end within the text. The offsets in characters are counted by an object that keeps the offsets that it knows in order, and counts from the nearest of them that is not after an offset. What is not proved: that `Lines.of` splits the text where its lines end, which a `text` has no way to say; the ranges of the lines, and the position in a parent, which is read from the range of a line, as a contract does not read a `Range`; the text of a buffer of lines; and the number of the characters of bytes.
 
 ## What differs from the gem
 
@@ -30,6 +38,10 @@ What a type name names is read from the first letter of its name, which a formul
 - `TypeNameResolver.new` raises `ArgumentError` for an alias of a declared name, or of the name of an interface or a type alias, which `Environment` does not make.
 - `TypeNameResolver` has no `all_names`, `aliases`, and `cache`, which the signature of the gem has as private.
 - `RBS::Resolver` has `Context`, `Alias`, and `Resolution`, which the port reads in the place of the arrays.
+- `UseMap::Table` keeps the type names of a namespace as a list, `Table::Children`, which `children_of` gives. `children` makes the sets of the gem at each call, and a change of them is not one of the table.
+- `Buffer` reads the lines of its content where they are first asked for, as the gem does, and keeps them as a `Buffer::Lines`, which `line_table` gives; `depth` is the number of the buffers that its lines are taken through. `ranges` is frozen, and so is the `parent` of a buffer that `sub_buffer` makes.
+- `Buffer.new` without a name and a parent makes a buffer of the content with no name. The gem makes one whose content is nil.
+- `Buffer#parent_position` raises `RuntimeError` for a position of a line that the parent has no range of, and for a range without a beginning, where the gem raises `NoMethodError`.
 
 ## What is not to be ported
 
