@@ -2,6 +2,95 @@
 
 module RBS
   module Types
+    module NoFreeVariables
+      def free_variables(set)
+        set
+      end
+    end
+
+    module NoSubst
+      def sub(s)
+        self
+      end
+    end
+
+    module NoTypeName
+      def map_type_name(&blk)
+        self
+      end
+    end
+
+    module EmptyEachType
+      def each_type(&blk)
+      end
+
+      def map_type(&blk)
+        self
+      end
+    end
+
+    module Application
+      def ==(other)
+        decreases self
+        case other
+        when self.class then name == other.name && args == other.args
+        else
+          false
+        end
+      end
+
+      def eql?(other)
+        self == other
+      end
+
+      def hash
+        decreases self
+        name.hash ^ args.hash
+      end
+
+      def free_variables(set)
+        decreases self
+        args.each { |arg| arg.free_variables(set) }
+        set
+      end
+
+      def to_s(level = 0)
+        decreases self
+        if args.empty?
+          name.to_s
+        else
+          "#{name}[#{args.join(", ")}]"
+        end
+      end
+
+      def each_type(&blk)
+        args.each { |arg| yield arg }
+      end
+
+      def has_self_type?
+        decreases self
+        args.any? { |ty| ty.has_self_type? }
+      end
+
+      def has_classish_type?
+        decreases self
+        args.any? { |ty| ty.has_classish_type? }
+      end
+
+      def with_nonreturn_void?
+        decreases self
+        args.any? do |ty|
+          case ty
+          when Bases::Void
+            # `void` in immediate generics parameter is allowed
+            false
+          else
+            ty.with_nonreturn_void?
+          end
+        end
+      end
+    end
+
     module Bases
       module Base
         def ==(other)
@@ -67,98 +156,18 @@ module RBS
         end
 
         def eql?(other)
-          let o = other
-          case self
-          when Bool
-            case o
-            when Bool then true
-            else
-              false
-            end
-          when Void
-            case o
-            when Void then true
-            else
-              false
-            end
-          when Any
-            case o
-            when Any then true
-            else
-              false
-            end
-          when Nil
-            case o
-            when Nil then true
-            else
-              false
-            end
-          when Top
-            case o
-            when Top then true
-            else
-              false
-            end
-          when Bottom
-            case o
-            when Bottom then true
-            else
-              false
-            end
-          when Self
-            case o
-            when Self then true
-            else
-              false
-            end
-          when Instance
-            case o
-            when Instance then true
-            else
-              false
-            end
-          when Class
-            case o
-            when Class then true
-            else
-              false
-            end
-          else
-            false
-          end
+          self == other
         end
 
         def hash
-          case self
-          when Bool then Bool.hash
-          when Void then Void.hash
-          when Any then Any.hash
-          when Nil then Nil.hash
-          when Top then Top.hash
-          when Bottom then Bottom.hash
-          when Self then Self.hash
-          when Instance then Instance.hash
-          when Class then Class.hash
-          else
-            0
-          end
-        end
-
-        def free_variables(set)
-          set
+          self.class.hash
         end
 
         def to_s(level = 0)
-          let me = self
-          case me
+          case self
           when Bool then "bool"
           when Void then "void"
-          when Any
-            if me.todo
-              "__todo__"
-            else
-              "untyped"
-            end
+          when Any then raise
           when Nil then "nil"
           when Top then "top"
           when Bottom then "bot"
@@ -168,9 +177,6 @@ module RBS
           else
             raise "Unexpected base type"
           end
-        end
-
-        def each_type(&blk)
         end
 
         def has_self_type?
@@ -198,101 +204,13 @@ module RBS
         end
       end
 
-      class Bool
-        def sub(s)
-          self
-        end
-
-        def map_type_name(&blk)
-          self
-        end
-
-        def map_type(&blk)
-          self
-        end
-      end
-
-      class Void
-        def sub(s)
-          self
-        end
-
-        def map_type_name(&blk)
-          self
-        end
-
-        def map_type(&blk)
-          self
-        end
-      end
-
       class Any
-        def sub(s)
-          self
-        end
-
-        def map_type_name(&blk)
-          self
-        end
-
-        def map_type(&blk)
-          self
-        end
-      end
-
-      class Nil
-        def sub(s)
-          self
-        end
-
-        def map_type_name(&blk)
-          self
-        end
-
-        def map_type(&blk)
-          self
-        end
-      end
-
-      class Top
-        def sub(s)
-          self
-        end
-
-        def map_type_name(&blk)
-          self
-        end
-
-        def map_type(&blk)
-          self
-        end
-      end
-
-      class Bottom
-        def sub(s)
-          self
-        end
-
-        def map_type_name(&blk)
-          self
-        end
-
-        def map_type(&blk)
-          self
-        end
-      end
-
-      class Self
-        def sub(s)
-          self
-        end
-
-        def map_type_name(&blk)
-          self
-        end
-
-        def map_type(&blk)
-          self
+        def to_s(level = 0)
+          if todo
+            "__todo__"
+          else
+            "untyped"
+          end
         end
       end
 
@@ -300,27 +218,11 @@ module RBS
         def sub(s)
           s.apply(self)
         end
-
-        def map_type_name(&blk)
-          self
-        end
-
-        def map_type(&blk)
-          self
-        end
       end
 
       class Class
         def sub(s)
           s.apply(self)
-        end
-
-        def map_type_name(&blk)
-          self
-        end
-
-        def map_type(&blk)
-          self
         end
       end
     end
@@ -373,17 +275,6 @@ module RBS
         name.to_s
       end
 
-      def each_type(&blk)
-      end
-
-      def map_type_name(&blk)
-        self
-      end
-
-      def map_type(&blk)
-        self
-      end
-
       def has_self_type?
         false
       end
@@ -416,12 +307,6 @@ module RBS
         ClassSingleton.hash ^ name.hash ^ args.hash
       end
 
-      def free_variables(set)
-        decreases self
-        args.each { |arg| arg.free_variables(set) }
-        set
-      end
-
       def sub(s)
         decreases self
         return self if s.empty?
@@ -437,10 +322,6 @@ module RBS
         end
       end
 
-      def each_type(&blk)
-        args.each { |arg| yield arg }
-      end
-
       def map_type_name(&blk)
         decreases self
         new ClassSingleton(
@@ -453,73 +334,13 @@ module RBS
       def map_type(&blk)
         new ClassSingleton(name: name, args: args.map { |ty| yield ty }, location: location)
       end
-
-      def has_self_type?
-        decreases self
-        args.any? { |ty| ty.has_self_type? }
-      end
-
-      def has_classish_type?
-        decreases self
-        args.any? { |ty| ty.has_classish_type? }
-      end
-
-      def with_nonreturn_void?
-        decreases self
-        args.any? do |ty|
-          case ty
-          when Bases::Void
-            # `void` in immediate generics parameter is allowed
-            false
-          else
-            ty.with_nonreturn_void?
-          end
-        end
-      end
     end
 
     class Interface
-      def ==(other)
-        decreases self
-        case other
-        when Interface then name == other.name && args == other.args
-        else
-          false
-        end
-      end
-
-      def eql?(other)
-        self == other
-      end
-
-      def hash
-        decreases self
-        name.hash ^ args.hash
-      end
-
-      def free_variables(set)
-        decreases self
-        args.each { |arg| arg.free_variables(set) }
-        set
-      end
-
       def sub(s)
         decreases self
         return self if s.empty?
         new Interface(name: name, args: args.map { |ty| ty.sub(s) }, location: location)
-      end
-
-      def to_s(level = 0)
-        decreases self
-        if args.empty?
-          name.to_s
-        else
-          "#{name}[#{args.join(", ")}]"
-        end
-      end
-
-      def each_type(&blk)
-        args.each { |arg| yield arg }
       end
 
       def map_type_name(&blk)
@@ -534,73 +355,13 @@ module RBS
       def map_type(&blk)
         new Interface(name: name, args: args.map { |ty| yield ty }, location: location)
       end
-
-      def has_self_type?
-        decreases self
-        args.any? { |ty| ty.has_self_type? }
-      end
-
-      def has_classish_type?
-        decreases self
-        args.any? { |ty| ty.has_classish_type? }
-      end
-
-      def with_nonreturn_void?
-        decreases self
-        args.any? do |ty|
-          case ty
-          when Bases::Void
-            # `void` in immediate generics parameter is allowed
-            false
-          else
-            ty.with_nonreturn_void?
-          end
-        end
-      end
     end
 
     class ClassInstance
-      def ==(other)
-        decreases self
-        case other
-        when ClassInstance then name == other.name && args == other.args
-        else
-          false
-        end
-      end
-
-      def eql?(other)
-        self == other
-      end
-
-      def hash
-        decreases self
-        name.hash ^ args.hash
-      end
-
-      def free_variables(set)
-        decreases self
-        args.each { |arg| arg.free_variables(set) }
-        set
-      end
-
       def sub(s)
         decreases self
         return self if s.empty?
         new ClassInstance(name: name, args: args.map { |ty| ty.sub(s) }, location: location)
-      end
-
-      def to_s(level = 0)
-        decreases self
-        if args.empty?
-          name.to_s
-        else
-          "#{name}[#{args.join(", ")}]"
-        end
-      end
-
-      def each_type(&blk)
-        args.each { |arg| yield arg }
       end
 
       def map_type_name(&blk)
@@ -615,73 +376,13 @@ module RBS
       def map_type(&blk)
         new ClassInstance(name: name, args: args.map { |ty| yield ty }, location: location)
       end
-
-      def has_self_type?
-        decreases self
-        args.any? { |ty| ty.has_self_type? }
-      end
-
-      def has_classish_type?
-        decreases self
-        args.any? { |ty| ty.has_classish_type? }
-      end
-
-      def with_nonreturn_void?
-        decreases self
-        args.any? do |ty|
-          case ty
-          when Bases::Void
-            # `void` in immediate generics parameter is allowed
-            false
-          else
-            ty.with_nonreturn_void?
-          end
-        end
-      end
     end
 
     class Alias
-      def ==(other)
-        decreases self
-        case other
-        when Alias then name == other.name && args == other.args
-        else
-          false
-        end
-      end
-
-      def eql?(other)
-        self == other
-      end
-
-      def hash
-        decreases self
-        name.hash ^ args.hash
-      end
-
-      def free_variables(set)
-        decreases self
-        args.each { |arg| arg.free_variables(set) }
-        set
-      end
-
       def sub(s)
         decreases self
         return self if s.empty?
         new Alias(name: name, args: args.map { |ty| ty.sub(s) }, location: location)
-      end
-
-      def to_s(level = 0)
-        decreases self
-        if args.empty?
-          name.to_s
-        else
-          "#{name}[#{args.join(", ")}]"
-        end
-      end
-
-      def each_type(&blk)
-        args.each { |arg| yield arg }
       end
 
       def map_type_name(&blk)
@@ -695,29 +396,6 @@ module RBS
 
       def map_type(&blk)
         new Alias(name: name, args: args.map { |ty| yield ty }, location: location)
-      end
-
-      def has_self_type?
-        decreases self
-        args.any? { |ty| ty.has_self_type? }
-      end
-
-      def has_classish_type?
-        decreases self
-        args.any? { |ty| ty.has_classish_type? }
-      end
-
-      def with_nonreturn_void?
-        decreases self
-        args.any? do |ty|
-          case ty
-          when Bases::Void
-            # `void` in immediate generics parameter is allowed
-            false
-          else
-            ty.with_nonreturn_void?
-          end
-        end
       end
     end
 
@@ -1804,14 +1482,6 @@ module RBS
         Literal.hash ^ literal.hash
       end
 
-      def free_variables(set)
-        set
-      end
-
-      def sub(s)
-        self
-      end
-
       def to_s(level = 0)
         written(literal)
       end
@@ -1826,17 +1496,6 @@ module RBS
         else
           "false"
         end
-      end
-
-      def each_type(&blk)
-      end
-
-      def map_type_name(&blk)
-        self
-      end
-
-      def map_type(&blk)
-        self
       end
 
       def has_self_type?
