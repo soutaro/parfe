@@ -4406,7 +4406,7 @@ module Parfe
           error("`with` of a `data` with invariants is called on a receiver of the `data` only, and not of `#{receiver_type}`", name_location)
         end
         # A receiver of a union calls one of the methods: the preconditions of all hold before the call, and what any
-        # of them changes is not known after it, as their postconditions are not
+        # of them changes is not known after it, as their postconditions are not, but those of the `pure` methods
         found.each do |member_receiver, member_found|
           member_bound = ::Parfe::TypeChecker::Bound.new(term: receiver_value || @verifier.fresh("receiver".freeze, member_receiver), type: member_receiver)
           check_requires(member_found.method, member_bound, parameter_bounds(member_found.method, arguments, locals, values), called.entry, name_location)
@@ -4437,7 +4437,34 @@ module Parfe
             common = @verifier.common_call(receiver_type, name, variables, changed.locals, receiver_value, name_location)
           end
         end
-        typed.with(locals: changed.locals, value: common ? common.term : nil)
+        if common
+          return typed.with(locals: changed.locals, value: common.term)
+        end
+        # A `pure` method of a class of the union returns what its postconditions say where the object is of the
+        # class: the method that runs is that of the class of the object, or one that overrides it, which keeps them
+        classes = found.filter_map { |member_receiver, member_found| member_receiver.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && pure_call?(member_found.method, member_receiver) ? member_receiver : nil }.freeze
+        plain = found.all? do |_, member_found|
+          declared = member_found.method.overloads.fetch(0).return_type
+          !(declared.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && declared.ownership == :fresh)
+        end
+        unless receiver_value && block.nil? && plain && classes.size == found.size && !called.broken
+          return typed.with(locals: changed.locals)
+        end
+        returned = @verifier.fresh(name.to_s, typed.type)
+        after = changed.locals
+        found.each_with_index do |pair, index|
+          member_receiver, member_found = pair
+          if member_receiver.is_a?(::Parfe::TypeChecker::Types::ClassInstance)
+            terms = postcondition_terms(
+              member_found.method, ::Parfe::TypeChecker::Bound.new(term: receiver_value, type: member_receiver), member_receiver,
+              parameter_bounds(member_found.method, arguments, locals, values), called.entry, changed.locals, returned, types.fetch(index), nil, true, context
+            )
+            terms.each do |term|
+              after = after.assume(::Parfe::TypeChecker::SMT.implication(@verifier.instance_of(member_receiver.name, receiver_value), term))
+            end
+          end
+        end
+        typed.with(locals: after, value: returned)
       end
 
       # `dup` of `Object` gives the copy the objects of the instance variables, and the object of one of `own T` or of
@@ -7617,21 +7644,44 @@ module Parfe
         if read
           return typed.with(locals: current, value: read.read(current, object))
         end
-        node = method.node
-        postconditions = node ? node.contract.filter_map { |clause| clause.is_a?(::Parfe::AST::EnsuresNode) ? clause.formula : nil }.freeze : ([].freeze)
-        # The result of a method with a formula is what its formula is
-        defined = node ? @verifier.result_formula(node, @subtyping.bounded(typed.type)) : nil
-        if defined
-          postconditions = (([defined].freeze) + postconditions).freeze
-        end
-        type_context = method.type_context
-        if postconditions.empty? || type_context.nil?
+        unless postconditions?(method, typed.type)
           return typed.with(locals: current)
         end
         returned = @verifier.fresh(method.name.to_s, typed.type)
         current = created_state(method, returned, typed.type, pre, current)
+        postcondition_terms(method, bound, object_type, parameters, pre, current, returned, typed.type, block, reads, context).each do |term|
+          current = current.assume(term)
+        end
+        typed.with(locals: current, value: returned)
+      end
+
+      # The postconditions of the method, with what its formula says of its result
+      private def postconditions(method, result_type)
+        node = method.node
+        written = node ? node.contract.filter_map { |clause| clause.is_a?(::Parfe::AST::EnsuresNode) ? clause.formula : nil }.freeze : ([].freeze)
+        # The result of a method with a formula is what its formula is
+        defined = node ? @verifier.result_formula(node, @subtyping.bounded(result_type)) : nil
+        defined ? ((([defined].freeze) + written).freeze).freeze : (written).freeze
+      end
+
+      # Whether a call of the method knows something by its postconditions
+      private def postconditions?(method, result_type)
+        !method.type_context.nil? && !postconditions(method, result_type).empty?
+      end
+
+      # What the postconditions of the method say of a call whose value is `returned`: of the state where the method
+      # begins, `pre`, and of the state after it, `post`
+      private def postcondition_terms(
+        method, bound, object_type, parameters, pre, post,
+        returned, result_type, block, reads, context
+      ); parameters.freeze
+        terms = ::Array.new()
+        type_context = method.type_context
+        unless type_context
+          return terms
+        end
         scope = ::Parfe::TypeChecker::SpecScope.new(
-          variables: parameters, receiver: bound, state: pre, post: current, result: ::Parfe::TypeChecker::Bound.new(term: returned, type: @subtyping.bounded(typed.type)),
+          variables: parameters, receiver: bound, state: pre, post: post, result: ::Parfe::TypeChecker::Bound.new(term: returned, type: @subtyping.bounded(result_type)),
           type_context: type_context,
           narrowed: {}.freeze,
           blocks: block_functions(method, block, reads, pre, context)
@@ -7640,7 +7690,7 @@ module Parfe
         owner = @subtyping.ancestors(object_type).find { |ancestor| ancestor.name == method.owner }
         owner_definition = @definitions.class_definition(method.owner)
         arguments_of = owner && owner_definition ? @subtyping.mapping(owner_definition.type_parameters, owner.arguments) : ({}.freeze)
-        postconditions.each do |postcondition|
+        postconditions(method, result_type).each do |postcondition|
           compared = @verifier.block_compared.size
           hashed = @verifier.hash_keys.size
           term = translate_given(postcondition, scope)
@@ -7648,10 +7698,10 @@ module Parfe
           # `extern` says what the entries of a `Hash` are where its keys are compared by identity
           keyed = !extern_method?(method) || @verifier.hash_keys.drop(hashed).all? { |key| hashed_by_identity?(::Parfe::TypeChecker::Types.substitute(key, arguments_of)) }
           if term && keyed && @verifier.block_compared.drop(compared).none? { |left, right| run_equality(left, right) }
-            current = current.assume(term)
+            terms << term
           end
         end
-        typed.with(locals: current, value: returned)
+        terms
       end
 
       # The result of a method that returns `fresh T` is an object that the method created, which was not there before

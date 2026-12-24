@@ -3911,8 +3911,7 @@ class TypeCheckerTest < Minitest::Test
   def test_formula_methods_of_unions_take_arguments
     assert_errors(
       [
-        "43:4: the postcondition `result = scaled(t, 2)` of `other` does not hold, when result = 28884, scaled(t, 2) = 28883",
-        "48:4: the postcondition `t is Leaf ⇒ result = t.n + 1` of `unknown` does not hold, when result = 3, t.n = 0"
+        "33:4: the postcondition `result = scaled(t, 2)` of `other` does not hold, when result = 28884, scaled(t, 2) = 28883"
       ],
       <<~PARFE
         module Trees
@@ -3924,11 +3923,6 @@ class TypeCheckerTest < Minitest::Test
 
           data Leaf(n :: Integer)
             pure def weight(k :: Integer) → Integer ≜ scaled(self, k)
-              n + k
-            end
-
-            pure def plain(k :: Integer) → Integer
-              ensures result = n + k
               n + k
             end
           end
@@ -3948,21 +3942,85 @@ class TypeCheckerTest < Minitest::Test
               ensures result = scaled(left, k)
               left.weight(k)
             end
-
-            pure def plain(k :: Integer) → Integer
-              ensures result = k
-              k
-            end
           end
 
           pure def self.other(t :: t) → Integer
             ensures result = scaled(t, 2)
             t.weight(3)
           end
+        end
+      PARFE
+    )
+  end
 
-          pure def self.unknown(t :: t) → Integer
+  def test_pure_methods_of_unions_return_what_their_classes_say
+    assert_errors(
+      [
+        "50:4: the postcondition `t is Leaf ⇒ result = t.n + 2` of `wrong` does not hold, when result = 2438, t.n = 2437",
+        "55:4: the postcondition `result = 1` of `changed` does not hold, when result = 3",
+        "60:4: the postcondition `t is Leaf ⇒ result = 1` of `made` does not hold, when result = 0"
+      ],
+      <<~PARFE
+        module Trees
+          type t = Leaf | Pair
+
+          data Leaf(n :: Integer)
+            pure def plain(k :: Integer) → Integer
+              ensures result = n + k
+              n + k
+            end
+
+            pure def copy → fresh Array⟨Integer⟩
+              ensures result.size = 1
+              [n].dup
+            end
+          end
+
+          data Pair(left :: t, right :: t)
+            pure def plain(k :: Integer) → Integer
+              ensures result = k
+              k
+            end
+
+            pure def copy → fresh Array⟨Integer⟩
+              ensures result.size = 0
+              new Array⟨Integer⟩()
+            end
+          end
+
+          class Up
+            def touch → Integer
+              ensures result = 1
+              1
+            end
+          end
+
+          class Down
+            def touch → Integer
+              ensures result = 1
+              1
+            end
+          end
+
+          pure def self.known(t :: t) → Integer
             ensures t is Leaf ⇒ result = t.n + 1
+            ensures t is Pair ⇒ result = 1
             t.plain(1)
+          end
+
+          pure def self.wrong(t :: t) → Integer
+            ensures t is Leaf ⇒ result = t.n + 2
+            t.plain(1)
+          end
+
+          def self.changed(c :: Up | Down) → Integer
+            ensures result = 1
+            c.touch
+          end
+
+          pure def self.made(t :: t) → Integer
+            ensures t is Leaf ⇒ result = 1
+            t.copy.size
           end
         end
       PARFE
