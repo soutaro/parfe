@@ -30,7 +30,7 @@ module RBS
       var index = 0
       while index < path.size
         invariant 0 ≤ index ≤ path.size
-        invariant names(namespace) = path.elements.first(index) ∧ namespace.absolute = absolute
+        invariant names(namespace) = path->elements.first(index) ∧ namespace.absolute = absolute
         decreases path.size - index
         namespace = namespace.append(path.fetch(index))
         index += 1

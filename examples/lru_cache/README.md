@@ -44,7 +44,7 @@ Each row is one change of `lru.parfeb`, and "Rejected by" is the clause of the f
 
 | Change | Rejected by |
 | --- | --- |
-| `initialize` takes one key more | `ensures self.capacity′ = capacity ∧ keys′ = [] ∧ values′ = {}` of `initialize` |
+| `initialize` takes one key more | `ensures self->capacity′ = capacity ∧ keys′ = [] ∧ values′ = {}` of `initialize` |
 | `read` does not use the key | `ensures keys′ = (if key ∈ values then used(keys, key) else keys)` of `read` |
 | `write` does not use a key that is there | `ensures keys′ = used(keys, key).last(capacity)` of `write` |
 | `write` leaves the value of a key that is there | `ensures (values′)[key] = value ∧ (values′).keys = members(keys′)` of `write` |

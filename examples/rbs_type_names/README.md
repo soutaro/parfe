@@ -41,7 +41,7 @@ How it differs from RBS:
 - `aliases.key?(name)` is `@aliases[name] != nil`: the contract of `Hash#key?` says that it is true of the keys of `entries`, and a key of a `Hash` can have nil.
 - RBS returns `false` of a cycle, and nil here. The cache and the error of a context that is not normalized are left out. The module of a context is in the names, as RBS looks it up to raise that error, though what a name resolves to here does not depend on it.
 
-The methods end, as their `decreases` say. `resolve_type_name` and `resolve_head_namespace` call themselves with the context around, `decreases context`, a value of a `data` whose field is smaller, and `Names.show` of `main.parfeb` with the namespace. `resolve_namespace0` and `normalize_namespace` call each other: `normalize_namespace` adds an alias that is not visited, so fewer aliases are left, and `resolve_namespace0` calls itself with its namespace or calls `normalize_namespace`, which has 0 where it has 1: `decreases aliases.keys - visited.elements, 1, type_name` and `decreases aliases.keys - visited.elements, 0, type_name`. A body that does not stop at a visited alias recurses forever on a cycle, and is rejected by the `decreases` of `normalize_namespace` too, as by its postcondition.
+The methods end, as their `decreases` say. `resolve_type_name` and `resolve_head_namespace` call themselves with the context around, `decreases context`, a value of a `data` whose field is smaller, and `Names.show` of `main.parfeb` with the namespace. `resolve_namespace0` and `normalize_namespace` call each other: `normalize_namespace` adds an alias that is not visited, so fewer aliases are left, and `resolve_namespace0` calls itself with its namespace or calls `normalize_namespace`, which has 0 where it has 1: `decreases aliases.keys - visited->elements, 1, type_name` and `decreases aliases.keys - visited->elements, 0, type_name`. A body that does not stop at a visited alias recurses forever on a cycle, and is rejected by the `decreases` of `normalize_namespace` too, as by its postcondition.
 
 ```bash
 bundle exec exe/parfe check examples/rbs_type_names/parfe.yml
@@ -56,9 +56,9 @@ Each row is one change of `type_name_resolver.parfeb`, which `parfe check` rejec
 | Change | Rejected by | Tested |
 | --- | --- | --- |
 | looks the first word up at the root before the modules of the context | `ensures result.type_name = found(declared, aliases, context, head, kind)` of `resolve_head_namespace` | |
-| does not follow an alias of the first word | `ensures result.type_name = means_from(declared, aliases, type_name, context, visited.elements)` of `resolve_namespace0` | |
+| does not follow an alias of the first word | `ensures result.type_name = means_from(declared, aliases, type_name, context, visited->elements)` of `resolve_namespace0` | |
 | does not look for an alias at the root | the first postcondition of `resolve_head_namespace` | |
-| does not stop at a visited alias | `ensures result.type_name = (if type_name ∈ visited.elements then nil else means_from(…))` of `normalize_namespace` | |
+| does not stop at a visited alias | `ensures result.type_name = (if type_name ∈ visited->elements then nil else means_from(…))` of `normalize_namespace` | |
 | does not add the alias to the visited ones | the same postcondition | ✓ |
 | answers the alias in place of what its old name means | the first postcondition of `resolve_namespace0` | |
 | resolves the old name in the context of the name, not of the alias | `requires aliases[type_name] = Alias(rhs, context) ∧ type_name ∉ declared` of `normalize_namespace` | |
@@ -69,9 +69,9 @@ Each row is one change of `type_name_resolver.parfeb`, which `parfe check` rejec
 | looks an absolute name of an interface up in the context, as RBS 3.10.0 does | the same postcondition of `resolve0` | |
 | stops at a module of the context that RBS does not declare | `ensures result.type_name = found(declared, aliases, context, name, kind)` of `resolve_type_name` | ✓ |
 | looks the name of an interface up at the root before the modules of the context | the same postcondition of `resolve_type_name` | |
-| does not record a name that a module of the context does not declare | `ensures found_within(declared, aliases, result.names.elements′, context, name, kind)` of `resolve_type_name` | ✓ |
+| does not record a name that a module of the context does not declare | `ensures found_within(declared, aliases, result.names->elements′, context, name, kind)` of `resolve_type_name` | ✓ |
 | does not record the name at the root where it is not declared | the same postcondition of `resolve_type_name` | |
-| does not record an alias of the first word that it goes through | `ensures result.type_name ≠ nil ⇒ … ∧ result.type_name ∈ result.names.elements′` of `resolve_head_namespace` | |
-| does not record the absolute name, which the callers look up | `ensures type_name.absolute ⇒ type_name ∈ result.names.elements′` of `resolve0` | |
-| does not record the name in the module that the namespace means | `ensures means_within(declared, aliases, result.names.elements′, type_name, context, visited.elements)` of `resolve_namespace0` | |
-| does not record the names that the old name of an alias looks up | `ensures type_name ∉ visited.elements ⇒ means_within(…)` of `normalize_namespace` | |
+| does not record an alias of the first word that it goes through | `ensures result.type_name ≠ nil ⇒ … ∧ result.type_name ∈ result.names->elements′` of `resolve_head_namespace` | |
+| does not record the absolute name, which the callers look up | `ensures type_name.absolute ⇒ type_name ∈ result.names->elements′` of `resolve0` | |
+| does not record the name in the module that the namespace means | `ensures means_within(declared, aliases, result.names->elements′, type_name, context, visited->elements)` of `resolve_namespace0` | |
+| does not record the names that the old name of an alias looks up | `ensures type_name ∉ visited->elements ⇒ means_within(…)` of `normalize_namespace` | |

@@ -822,6 +822,10 @@ module Parfe
 
     private def ruby_call(node :: AST::Spec::Call, context :: Context) → fresh String?
       decreases node, 0
+      if node.model
+        error("`#{node.location.text}` is a model, which cannot be checked when the program runs", node.location)
+        return nil
+      end
       let arguments = node.arguments.map { |argument| ruby_formula(argument, context) }
       if arguments.include?(nil)
         return nil

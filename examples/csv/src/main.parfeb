@@ -1,0 +1,25 @@
+import Csv::{Malformed, read, round_trip, table, written}
+
+# Prints what is wrong with a text that is not a table
+begin
+  Csv.decode("pen,\"red\nink,blue\n")
+rescue Malformed => error
+  puts "not a table: #{error.message}"
+end
+
+# Writes a table with commas, quotes, newlines, and empty fields as a text, prints it, and prints what is read of it,
+# which is the table
+let rows = [
+  ["name", "memo"],
+  ["pen, red", "a \"fine\" one"],
+  ["two\nlines", ""],
+  [""],
+  [] :: frozen Array⟨frozen String⟩
+]
+let text = Csv.encode(rows)
+puts text
+assert read(written(table(rows->elements))) = table(rows->elements)
+  by round_trip(table(rows->elements))
+let copy = Csv.decode(text)
+assert table(copy->elements) = table(rows->elements)
+puts copy.inspect

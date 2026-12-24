@@ -16,8 +16,8 @@ What the specification says, and what proves it:
 - `invariant signed_sum(entries) ≥ 0` and `constraint entries ⊑ entries′`: the balance is never negative, and the history only grows, in every method.
 - `raises Overdraft when amount > balance` of `withdraw`: it raises with the condition and only with it, and where it raises it has changed nothing.
 - `pure def recent(count :: Integer where count ≥ 0) → fresh Array⟨Entry⟩ ≜ entries.last(count)`: the refinement of a parameter where it is declared, and the formula of a method that returns an `Array`, the sequence of its elements, which the contract of `Array#last` proves.
-- The three postconditions of `largest_deposit` are proved of `@entries.select { |entry| entry.kind == :deposit }.max_by { |entry| entry.amount }` with the contracts of `select` and `max_by` in the prelude, which call their blocks, as `ensures ∀ x ∈ result.elements. blk(x)`: a call reads the two blocks as the formulas `entry.kind = :deposit` and `entry.amount`.
-- `measure line` says how an entry is printed, as a `text`, and `statement` ensures `[text.text | text ∈ result.elements] = [line(entry) | entry ∈ entries]`, a comprehension on each side. It is proved of `@entries.map` with the contract of `map` in the prelude, `ensures ∀ i ∈ 0...size. result.elements[i] = blk(elements[i])`. The block gives a new string for each entry, so what a call knows of `result.elements[i]` is its text: the text of `sign`, which is `"+"` or `"-"` by the kind, the digits of `entry.amount`, a space, and the text of `entry.memo`, which is `line(entry)`.
+- The three postconditions of `largest_deposit` are proved of `@entries.select { |entry| entry.kind == :deposit }.max_by { |entry| entry.amount }` with the contracts of `select` and `max_by` in the prelude, which call their blocks, as `ensures ∀ x ∈ result->elements. blk(x)`: a call reads the two blocks as the formulas `entry.kind = :deposit` and `entry.amount`.
+- `measure line` says how an entry is printed, as a `text`, and `statement` ensures `[text->text | text ∈ result->elements] = [line(entry) | entry ∈ entries]`, a comprehension on each side. It is proved of `@entries.map` with the contract of `map` in the prelude, `ensures ∀ i ∈ 0...size. result->elements[i] = blk(elements[i])`. The block gives a new string for each entry, so what a call knows of `result->elements[i]` is its text: the text of `sign`, which is `"+"` or `"-"` by the kind, the digits of `entry.amount`, a space, and the text of `entry.memo`, which is `line(entry)`.
 
 `parfe review examples/ledger/parfe.yml` prints what a reviewer reads: the two specifications; what their proofs trust, the methods of the prelude that the bodies call, with their contracts, as `ensures elements′ = elements + [element]` of `Array#<<`; the public methods that say nothing of what they return or change, of which the example has none; and `src/main.parfeb`, whose code has no specification.
 
@@ -50,7 +50,7 @@ Each row is one change of `account.parfeb`, a body that a reviewer of the code w
 | `largest_deposit` takes withdrawals | `ensures result = nil ⇔ ¬(∃ entry ∈ entries. entry.kind = :deposit)`; the two other postconditions do not hold either |
 | `largest_deposit` takes the smallest | `ensures result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount` |
 | `largest_deposit` takes the first | the same postcondition |
-| `statement` drops an entry | `ensures [text.text \| text ∈ result.elements] = [line(entry) \| entry ∈ entries]` |
+| `statement` drops an entry | `ensures [text->text \| text ∈ result->elements] = [line(entry) \| entry ∈ entries]` |
 | `statement` swaps the signs | the same postcondition |
 | `statement` prints the memo before the amount | the same postcondition |
 | `statement` prints no space | the same postcondition |

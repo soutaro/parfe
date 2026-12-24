@@ -1693,6 +1693,9 @@ module Parfe
       if node.name == :[]
         return concat(receiver_doc, "[".freeze, arguments.fetch(0), "]".freeze)
       end
+      if node.model
+        return concat(receiver_doc, "->".freeze, node.name.to_s)
+      end
       arguments.empty? ? concat(receiver_doc, ".".freeze, node.name.to_s) : concat(receiver_doc, ".".freeze, node.name.to_s, list("(".freeze, arguments, ")".freeze))
     end
 

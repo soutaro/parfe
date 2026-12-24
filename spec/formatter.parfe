@@ -35,7 +35,7 @@ module Parfe
 
       # The parts, one after another
       data Concat(parts :: frozen Array⟨doc⟩, hard :: bool)
-        invariant hard ⇔ ∃ part ∈ parts.elements. part.hard
+        invariant hard ⇔ ∃ part ∈ parts->elements. part.hard
       end
 
       # The document, whose lines after its line breaks are indented by `indent` more
@@ -63,7 +63,7 @@ module Parfe
       end
 
       pure def self.text(text :: view String) → Text
-        ensures result.text.text = text.text ∧ ¬result.hard
+        ensures result.text->text = text->text ∧ ¬result.hard
 
       pure def self.line → Line
         ensures result.kind = :space
@@ -75,7 +75,7 @@ module Parfe
         ensures result.kind = :hard
 
       pure def self.concat(parts :: frozen Array⟨doc⟩) → Concat
-        ensures result.parts.elements = parts.elements
+        ensures result.parts->elements = parts->elements
 
       # The document, indented by two spaces more
       pure def self.nest(doc :: Concat) → Nest
@@ -88,7 +88,7 @@ module Parfe
         ensures result.flat = flat ∧ result.broken = broken
 
       pure def self.heredoc(opening :: view String, identifier :: view String, lines :: view Array⟨view String⟩) → Heredoc
-        ensures result.opening.text = opening.text ∧ result.identifier.text = identifier.text
+        ensures result.opening->text = opening->text ∧ result.identifier->text = identifier->text
         ensures result.lines.size = lines.size
 
       # The documents with `separator` between each two

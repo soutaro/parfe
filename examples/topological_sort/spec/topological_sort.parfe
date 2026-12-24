@@ -5,18 +5,18 @@ module TopologicalSort
 
   # A graph: nodes, and edges between them
   data Graph(nodes :: frozen Set⟨Symbol⟩, edges :: frozen Set⟨Edge⟩)
-    invariant ∀ e ∈ edges.elements. e.from ∈ nodes.elements ∧ e.to ∈ nodes.elements
+    invariant ∀ e ∈ edges->elements. e.from ∈ nodes->elements ∧ e.to ∈ nodes->elements
   end
 
   # The nodes of a graph, in an order where each edge goes to a node after the one that it goes from
   data Order(graph :: Graph, nodes :: frozen Array⟨Symbol⟩)
-    invariant permutation(graph.nodes.elements, nodes.elements) ∧
-      forward(graph.edges.elements, nodes.elements)
+    invariant permutation(graph.nodes->elements, nodes->elements) ∧
+      forward(graph.edges->elements, nodes->elements)
   end
 
   # Nodes of a graph, where an edge goes from each to the next, and the last is the first
   data Cycle(graph :: Graph, nodes :: frozen Array⟨Symbol⟩)
-    invariant cycle(graph.edges.elements, nodes.elements)
+    invariant cycle(graph.edges->elements, nodes->elements)
   end
 
   # `order` has each node once, and nothing else

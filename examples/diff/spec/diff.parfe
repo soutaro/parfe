@@ -25,22 +25,22 @@ module Diff
   end
 
   # The texts of lines
-  measure texts(lines :: seq⟨frozen String⟩) → seq⟨text⟩ ≜ [line.text | line ∈ lines]
+  measure texts(lines :: seq⟨frozen String⟩) → seq⟨text⟩ ≜ [line->text | line ∈ lines]
 
   # The lines of edits
   measure lines_of(edits :: seq⟨edit⟩) → seq⟨frozen String⟩ ≜ [edit.line | edit ∈ edits]
 
   # The lines `a` are of the encodings of the lines `b`, so Ruby compares them by their texts
   measure comparable(a :: seq⟨frozen String⟩, b :: seq⟨frozen String⟩) → bool ≜
-    ∀ x ∈ a. ∀ y ∈ b. x.coding = y.coding
+    ∀ x ∈ a. ∀ y ∈ b. x->coding = y->coding
 
   # What edits make of the lines `a`, or nil where they are not of `a`: they keep or delete each line of `a`, in their
   # order, and nothing else
   least function patched(edits :: seq⟨edit⟩, a :: seq⟨text⟩) → seq⟨text⟩?
     | patched([], []) = []
-    | patched(es + [Keep(x)], a + [x.text]) = patched(es, a) + [x.text]
-    | patched(es + [Delete(x)], a + [x.text]) = patched(es, a)
-    | patched(es + [Insert(x)], a) = patched(es, a) + [x.text]
+    | patched(es + [Keep(x)], a + [x->text]) = patched(es, a) + [x->text]
+    | patched(es + [Delete(x)], a + [x->text]) = patched(es, a)
+    | patched(es + [Insert(x)], a) = patched(es, a) + [x->text]
 
   # The number of the lines that edits delete or insert
   measure changes(edits :: seq⟨edit⟩) → Integer ≜ Σ edit ∈ edits. if edit is Keep then 0 else 1
@@ -67,16 +67,16 @@ module Diff
     a :: frozen Array⟨frozen String⟩,
     b :: frozen Array⟨frozen String⟩
   ) → fresh Array⟨edit⟩
-    raises  MixedEncodings ensures ¬comparable(a.elements, b.elements)
-    ensures patched(result.elements, texts(a.elements)) = texts(b.elements)
-    ensures changes(result.elements) = distance(texts(a.elements), texts(b.elements), 0, 0)
+    raises  MixedEncodings ensures ¬comparable(a->elements, b->elements)
+    ensures patched(result->elements, texts(a->elements)) = texts(b->elements)
+    ensures changes(result->elements) = distance(texts(a->elements), texts(b->elements), 0, 0)
 
   # The lines that edits make of `a`
   def self.patch(
     edits :: frozen Array⟨edit⟩,
     a :: frozen Array⟨frozen String⟩
   ) → fresh Array⟨frozen String⟩
-    raises  MixedEncodings ensures ¬comparable(a.elements, lines_of(edits.elements))
-    raises  Conflict ensures patched(edits.elements, texts(a.elements)) = nil
-    ensures texts(result.elements) = patched(edits.elements, texts(a.elements))
+    raises  MixedEncodings ensures ¬comparable(a->elements, lines_of(edits->elements))
+    raises  Conflict ensures patched(edits->elements, texts(a->elements)) = nil
+    ensures texts(result->elements) = patched(edits->elements, texts(a->elements))
 end

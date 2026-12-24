@@ -66,13 +66,18 @@ module Parfe
         @named = new Hash()
       end
 
-      # The name of the function of the term `body` of the element `variable`, which is a name
+      # The name of the function of the term `body` of the element `variable`, which is a name. The comprehensions of a
+      # term are of one function where their sequences are of different types too, as `[r[0] | r ∈ s]`, whose elements
+      # are of one of them.
       def function(variable :: SMT::Name, body :: SMT::term, elements :: Types::ty, ty :: Types::ty) → frozen String
         let written = SMT.substituted(body, variable.name, SMT.named(VARIABLE))
         let term = written.term
         let key = term.to_s.freeze
         let known = @functions[key]
         if known
+          let widened = known.with(elements: Types.union([known.elements, elements]), type: Types.union([known.type, ty]))
+          @functions[key] = widened
+          @named[known.name] = widened
           return known.name
         end
         let found = new Function(name: "map.#{@functions.size}", body: term, elements: elements, type: ty, origins: written.origins)

@@ -24,16 +24,16 @@ module RBS
           while index < types.size
             invariant 0 ≤ index ≤ types.size
             invariant ∀ i ∈ 0...index.
-              types.elements[i].namespace.empty? ∨
-                types.elements[i] ∈ members(children[types.elements[i].namespace])
+              types->elements[i].namespace.empty? ∨
+                types->elements[i] ∈ members(children[types->elements[i].namespace])
             invariant ∀ namespace ∈ children. ¬namespace.empty?
             invariant ∀ namespace ∈ children.
               ∀ name ∈ members(children[namespace]).
-                name ∈ known_types.elements ∧ name.namespace = namespace
+                name ∈ known_types->elements ∧ name.namespace = namespace
             decreases types.size - index
             let name = types.fetch(index)
             let namespace = name.namespace
-            assert name ∈ known_types.elements
+            assert name ∈ known_types->elements
             unless namespace.empty?
               let others = @children[namespace]
               let all = new Children(type_name: name, others: others)
@@ -79,7 +79,7 @@ module RBS
           assert namespace.absolute by rooted_names(clause.namespace)
           var children = all
           while children
-            invariant added(map, children) = added(before.entries, all)
+            invariant added(map, children) = added(before->entries, all)
             invariant ∀ name ∈ members(children). name.namespace = namespace
             invariant ∀ x ∈ map. map[x].absolute?
             decreases children

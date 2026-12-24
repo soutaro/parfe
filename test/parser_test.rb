@@ -932,11 +932,12 @@ end")
 end")
     )
     assert_equal(
-      [:ModifiesNode, { targets: [spec_var(:items), [:Call, { receiver: spec_var(:cart), name: :state }]] }],
+      [:ModifiesNode, { targets: [spec_var(:items), [:Call, { receiver: spec_var(:cart), name: :state, model: true }]] }],
       statement("def move(cart :: Cart) → void
-  modifies items, cart.state
+  modifies items, cart->state
 end")[1][:contract][0]
     )
+    assert_syntax_error("expected the name of a model, but found `(`", "def f(xs :: Array⟨Integer⟩) → void\n  requires xs->(elements) = []\nend")
   end
 
   def test_measure
@@ -1403,6 +1404,11 @@ end")[1][:body][1][:body][0]
     assert_equal(
       [:Call, { receiver: [:Call, { receiver: spec_var(:xs), name: :[], arguments: [spec_var(:i)] }], name: :paid? }],
       formula("xs[i].paid?")
+    )
+    # `xs->elements` is a model, and what is read of it is a method again
+    assert_equal(
+      [:Call, { receiver: [:Call, { receiver: [:Call, { receiver: spec_var(:cart), name: :items }], name: :elements, model: true }], name: :size }],
+      formula("cart.items->elements.size")
     )
     assert_equal [:Call, { name: :sorted, arguments: [spec_var(:xs), binary(:"∧", spec_var(:a), spec_var(:b))] }], formula("sorted(xs, a ∧ b)")
     assert_equal [:Post, { subject: [:Call, { receiver: spec_ivar(:@items), name: :size }] }], formula("@items.size'")

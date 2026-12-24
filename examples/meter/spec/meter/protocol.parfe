@@ -4,7 +4,7 @@ module Meter
   end
 
   # The line that logs in
-  measure login(token :: frozen String) → text ≜ "LOGIN " + token.text + "\n"
+  measure login(token :: frozen String) → text ≜ "LOGIN " + token->text + "\n"
 
   # The line that submits a value
   measure put(value :: Integer) → text ≜ "PUT " + value.to_s + "\n"

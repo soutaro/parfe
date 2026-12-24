@@ -559,7 +559,7 @@ class FormatterTest < Minitest::Test
         model items = @items
 
         def move(cart :: Cart) → void
-          modifies items, cart.state
+          modifies items, cart->state
         end
       end
     PARFE
@@ -568,7 +568,7 @@ class FormatterTest < Minitest::Test
         model items=@items
 
         def move(cart :: Cart) → void
-          modifies items,cart.state
+          modifies items,cart->state
         end
       end
     INPUT
@@ -961,7 +961,7 @@ class FormatterTest < Minitest::Test
     assert_format(<<~PARFE, <<~INPUT)
       class Bag
         def visit(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
-          blk leaves ensures xs.size′ = xs.size ∧ (∀ x ∈ xs.elements. x > 0)
+          blk leaves ensures xs.size′ = xs.size ∧ (∀ x ∈ xs->elements. x > 0)
           requires xs.size > 0
           xs.each { |x| yield x }
         end
@@ -970,7 +970,7 @@ class FormatterTest < Minitest::Test
       class Bag
         def visit(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
           blk   leaves   ensures xs.size′ = xs.size  ∧
-            (∀ x ∈ xs.elements. x > 0)
+            (∀ x ∈ xs->elements. x > 0)
           requires xs.size > 0
           xs.each { |x| yield x }
         end
@@ -985,7 +985,7 @@ class FormatterTest < Minitest::Test
         class Bag⟨T⟩
           pure def each_with_object⟨U⟩(object :: U, items :: Array⟨T⟩, &blk :: λ(T, U) → void) → U
             blk keeps items
-            blk takes items.elements, object
+            blk takes items->elements, object
             ensures result = object
         end
       end
@@ -994,7 +994,7 @@ class FormatterTest < Minitest::Test
         class Bag⟨T⟩
           pure def each_with_object⟨U⟩(object :: U, items :: Array⟨T⟩, &blk :: λ(T, U) → void) → U
             blk keeps items
-            blk   takes items.elements,
+            blk   takes items->elements,
               object
             ensures result = object
         end
@@ -1010,7 +1010,7 @@ class FormatterTest < Minitest::Test
 
           pure def joined(other :: Bag⟨T⟩) → String
             calls to_s, == of elements
-            calls hash of other.elements
+            calls hash of other->elements
             requires other ≠ self
           pure def walk → void
             calls succ, <=> of T
@@ -1025,7 +1025,7 @@ class FormatterTest < Minitest::Test
 
           pure def joined(other :: Bag⟨T⟩) → String
             calls   to_s ,  == of  elements
-            calls  hash  of other.elements
+            calls  hash  of other->elements
             requires other ≠ self
           pure def walk → void
             calls succ,<=> of   T

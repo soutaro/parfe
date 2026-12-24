@@ -39,7 +39,7 @@ module Parfe
     # The ranks of those below `count`, which the calls are of, with the ranks of the calls between two of one rank
     def self.of(count :: Integer where count ≥ 0, calls :: frozen Set⟨Call⟩) → Groups
       ensures result.ranks.size = count
-      ensures descending(calls.elements, result.ranks.elements)
-      ensures marked(calls.elements, result.ranks.elements, result.recursive.elements)
+      ensures descending(calls->elements, result.ranks->elements)
+      ensures marked(calls->elements, result.ranks->elements, result.recursive->elements)
   end
 end

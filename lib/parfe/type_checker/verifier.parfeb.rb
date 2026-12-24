@@ -590,9 +590,26 @@ module Parfe
         node ? node.pure && method.overloads.size == 1 && method_type.block.nil? && value && parameters.requireds.empty? && parameters.optionals.empty? && parameters.rest.nil? && parameters.required_keywords.empty? && parameters.optional_keywords.empty? && parameters.keyword_rest.nil? : false
       end
 
-      # The field that a reader or a field of `data` of the type reads, or the observer of the state of an object. The
-      # type can be a refinement or an alias of a class.
-      def accessor(subject, name, depth = ::Parfe::TypeChecker::Verifier::DEPTH)
+      # The field that a reader or a field of `data` of the type reads, or the observer of the state of an object, as
+      # `xs.size`. The type can be a refinement or an alias of a class.
+      def accessor(subject, name)
+
+        accessor_of(subject, name, false, ::Parfe::TypeChecker::Verifier::DEPTH)
+      end
+
+      # The model of the state of the objects of the type, as `xs->elements`
+      def model_accessor(subject, name)
+
+        accessor_of(subject, name, true, ::Parfe::TypeChecker::Verifier::DEPTH)
+      end
+
+      # What the name alone reads of `self`: a model, or a reader, as `size` in the contracts of `Array`
+      private def own_accessor(subject, name)
+
+        model_accessor(subject, name) || accessor(subject, name)
+      end
+
+      private def accessor_of(subject, name, modelled, depth)
 
 
         if depth <= 0
@@ -601,9 +618,9 @@ module Parfe
         receiver_type =
           case subject
           when ::Parfe::TypeChecker::Types::Refinement
-            return accessor(subject.base, name, depth - 1)
+            return accessor_of(subject.base, name, modelled, depth - 1)
           when ::Parfe::TypeChecker::Types::Alias
-            return accessor(@definitions.expand(subject), name, depth - 1)
+            return accessor_of(@definitions.expand(subject), name, modelled, depth - 1)
           when ::Parfe::TypeChecker::Types::Union
             # The objects of a class that differ in who changes them, as a new array and a frozen one, whose state is
             # read where it is, as the frozen one keeps its state
@@ -611,7 +628,7 @@ module Parfe
             same = first.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && subject.types.all? do |member|
               member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.name == first.name && member.arguments == first.arguments
             end
-            return same && first.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? accessor(first.with(ownership: nil), name, depth - 1) : nil
+            return same && first.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? accessor_of(first.with(ownership: nil), name, modelled, depth - 1) : nil
           when ::Parfe::TypeChecker::Types::Tuple
             # A tuple is a frozen array of its members
             ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Array].freeze, arguments: [::Parfe::TypeChecker::Types.union(subject.types)].freeze, ownership: :frozen)
@@ -623,7 +640,7 @@ module Parfe
         end
         @subtyping.ancestors(receiver_type).each do |ancestor|
           definition = @definitions.class_definition(ancestor.name)
-          declared_model = definition ? definition.models[name] : nil
+          declared_model = definition && modelled ? definition.models[name] : nil
           modeled = declared_model ? declared_model.variable : nil
           declared = declared_model ? declared_model.type : nil
           if definition && declared_model && modeled
@@ -637,17 +654,17 @@ module Parfe
             field_type = ::Parfe::TypeChecker::Types.substitute(found.type, mapping)
             if declared && element_type(declared) && element_type(found.type).nil?
               # A sequence is the elements of the `Array` of the instance variable
-              inner = accessor(field_type, :elements, depth - 1)
+              inner = accessor_of(field_type, :elements, true, depth - 1)
               return inner ? ::Parfe::TypeChecker::Accessor.new(family: family, type: ::Parfe::TypeChecker::Types.substitute(declared, mapping), model: true, inner: inner) : nil
             end
             if declared && map_types(declared) && map_types(found.type).nil?
               # A map is the entries of the `Hash` of the instance variable
-              inner = accessor(field_type, :entries, depth - 1)
+              inner = accessor_of(field_type, :entries, true, depth - 1)
               return inner ? ::Parfe::TypeChecker::Accessor.new(family: family, type: ::Parfe::TypeChecker::Types.substitute(declared, mapping), model: true, inner: inner) : nil
             end
             if declared && set_members(declared) && set_members(found.type).nil?
               # A set is the members of the `Set` of the instance variable
-              inner = accessor(field_type, :elements, depth - 1)
+              inner = accessor_of(field_type, :elements, true, depth - 1)
               return inner ? ::Parfe::TypeChecker::Accessor.new(family: family, type: ::Parfe::TypeChecker::Types.substitute(declared, mapping), model: true, inner: inner) : nil
             end
             return ::Parfe::TypeChecker::Accessor.new(family: family, type: field_type, model: true)
@@ -671,7 +688,7 @@ module Parfe
             end
             return ::Parfe::TypeChecker::Accessor.new(family: state, type: ::Parfe::TypeChecker::Types.substitute(declared, mapping), observer: function, fixed: fixed, model: true)
           end
-          method = definition ? definition.methods[name] : nil
+          method = definition && !modelled ? definition.methods[name] : nil
           attribute = method ? method.attribute : nil
           if definition && method
             if observed?(definition.name) && observer?(method)
@@ -1131,8 +1148,8 @@ module Parfe
           when ::Parfe::AST::Spec::Variable
             variable = scope.variables[node.name]
             receiver = scope.receiver
-            # A name that is not a variable is a reader of `self`, as `size` in the contracts of `Array`
-            reader = variable.nil? && receiver ? accessor(receiver.type, node.name) : nil
+            # A name that is not a variable is a model or a reader of `self`, as `size` in the contracts of `Array`
+            reader = variable.nil? && receiver ? own_accessor(receiver.type, node.name) : nil
             defined = variable.nil? && receiver && reader.nil? ? defined_method(receiver.type, node.name) : nil
             if receiver && reader
               if reader.model
@@ -1185,8 +1202,9 @@ module Parfe
             subject = node.subject
             if subject.is_a?(::Parfe::AST::Spec::Variable) && scope.variables.key?(subject.name)
               receiver = scope.receiver
-              hidden = receiver && (accessor(receiver.type, subject.name) || defined_method(receiver.type, subject.name))
-              hint = hidden ? "`self.#{subject.name}′` for that of `self`" : "`#{subject.name}`, or `′` after what is read of it, as `xs.size′`"
+              modelled = receiver && model_accessor(receiver.type, subject.name)
+              hidden = modelled || (receiver && (accessor(receiver.type, subject.name) || defined_method(receiver.type, subject.name)))
+              hint = hidden ? "`self#{modelled ? "->".freeze : ".".freeze}#{subject.name}′` for that of `self`" : "`#{subject.name}`, or `′` after what is read of it, as `xs.size′`"
               error("`#{subject.name}′` is the variable `#{subject.name}`, which does not change: write #{hint}", node.location)
               return nil
             end
@@ -1336,6 +1354,9 @@ module Parfe
         unless object
           return nil
         end
+        if node.model
+          return model_value(node, receiver, object, scope)
+        end
         elements = element_type(object.type)
         if elements
           return sequence_call(node, object, elements, scope, labels)
@@ -1345,7 +1366,7 @@ module Parfe
           return map_call(node, object, entries, scope, labels)
         end
         if text?(object.type)
-          return text_call(node, object)
+          return text_call(node, object, scope, labels)
         end
         if node.name == :to_s && node.arguments.empty? && @subtyping.subtype?(object.type, ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Integer].freeze, arguments: [].freeze))
           @ghost_reads += 1
@@ -1366,22 +1387,63 @@ module Parfe
         unless found
           common = common_read(object.type, node.name, scope.state, object.term, node.name_location)
           unless common
+            # `.` is of the methods and of the fields, and `->` of the models, whose value is read after the error, so
+            # that all of them are reported
+            if model_accessor(object.type, node.name) || common_model(object.type, node.name, scope.state, object.term)
+              error("`#{node.name}` is a model of `#{object.type}`: write `#{receiver.location.text}->#{node.name}`", node.name_location)
+              return model_value(node, receiver, object, scope)
+            end
             error("`#{node.name}` of `#{object.type}` is not a reader, a field of `data`, or a method with a formula", node.name_location)
             return nil
           end
-          modelled = plain_members(object.type).freeze.any? do |member|
-            member_accessor = accessor(member, node.name)
-            member_accessor ? member_accessor.model : false
-          end
-          if modelled
-            @ghost_reads += 1
-          end
           return common
         end
-        if found.model
-          @ghost_reads += 1
-        end
         ::Parfe::TypeChecker::Bound.new(term: found.read(scope.state, object.term), type: found.type)
+      end
+
+      # `cart->state`, the model of the object, `object`, that `receiver` writes
+      private def model_value(node, receiver, object, scope)
+
+        found = model_accessor(object.type, node.name)
+        read = found ? ::Parfe::TypeChecker::Bound.new(term: found.read(scope.state, object.term), type: found.type) : common_model(object.type, node.name, scope.state, object.term)
+        unless read
+          hint = accessor(object.type, node.name) || defined_method(object.type, node.name) ? ": write `#{receiver.location.text}.#{node.name}`" : "".freeze
+          error("`#{node.name}` is not a model of `#{object.type}`#{hint}", node.name_location)
+          return nil
+        end
+        @ghost_reads += 1
+        read
+      end
+
+      # The model that each class of a union has, of the object in the state, or nil where one does not have it
+      private def common_model(subject, name, locals, object)
+
+        all = plain_members(subject)
+        classes = all.filter_map { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? member : nil }.freeze
+        unless classes.size > 1 && classes.size == all.size
+          return nil
+        end
+        found = ::Array.new()
+        classes.each do |member|
+          read = model_accessor(member, name)
+          unless read
+            return nil
+          end
+          found << ::Parfe::TypeChecker::Bound.new(term: read.read(locals, object), type: read.type)
+        end
+        chosen(classes, found.freeze, object)
+      end
+
+      # The value that is of the class of the object, of those of the classes
+      private def chosen(classes, values, object); classes.freeze; values.freeze
+        term = values.fetch(-1).term
+        index = classes.size - 2
+        while index >= 0
+
+          term = ::Parfe::TypeChecker::SMT.condition(instance_of(classes.fetch(index).name, object), values.fetch(index).term, term)
+          index -= 1
+        end
+        ::Parfe::TypeChecker::Bound.new(term: term, type: ::Parfe::TypeChecker::Types.union(values.map { |each| each.type }))
       end
 
       # A reader, a field of `data`, or a method with a formula without parameters that each class of a union has, as
@@ -1425,15 +1487,7 @@ module Parfe
             found << value
           end
         end
-        reads = found.map { |each| each.term }
-        term = reads.fetch(-1)
-        index = classes.size - 2
-        while index >= 0
-
-          term = ::Parfe::TypeChecker::SMT.condition(instance_of(classes.fetch(index).name, object), reads.fetch(index), term)
-          index -= 1
-        end
-        ::Parfe::TypeChecker::Bound.new(term: term, type: ::Parfe::TypeChecker::Types.union(found.map { |each| each.type }))
+        chosen(classes, found.freeze, object)
       end
 
       # The classes of a union, where each member is one and it has two or more, and nil of another type
@@ -1641,7 +1695,7 @@ module Parfe
         # The text of a frozen string, as one of a literal, is read where it is
         found_type = found ? found.type : nil
         string_type = found_type.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && found_type.name == [:String].freeze ? found_type : ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:String].freeze, arguments: [].freeze)
-        read = accessor(string_type, :text)
+        read = model_accessor(string_type, :text)
         unless found && read
           return nil
         end
@@ -1794,7 +1848,7 @@ module Parfe
         elements = element_type(sequence.type)
         unless elements
           text = domain.location.text
-          hint = accessor(sequence.type, :elements) ? ": write `#{text}.elements`" : "".freeze
+          hint = model_accessor(sequence.type, :elements) ? ": write `#{text}->elements`" : "".freeze
           error("`#{text}` is `#{sequence.type}`, which is not a sequence#{hint}", domain.location)
           return nil
         end
@@ -1854,7 +1908,7 @@ module Parfe
             return nil
           end
           term = ::Parfe::TypeChecker::SMT.apply("seq.nth".freeze, [sequence, position].freeze)
-          @elements[term.to_s] = elements
+          element_of(term, elements)
           ::Parfe::TypeChecker::Bound.new(term: term, type: elements)
         when :first, :last
           argument = node.arguments.size == 1 ? node.arguments[0] : nil
@@ -1876,12 +1930,20 @@ module Parfe
         end
       end
 
+      # Keeps the type of an element `(seq.nth s i)` that a formula reads. The variables of two quantifiers can have the
+      # same name, so an element of them, as `r[0]` of `∀ r ∈ s. r[0] = 1`, can be of two types: it is of one of them.
+      private def element_of(element, ty)
+        written = element.to_s
+        known = ::Parfe::TypeChecker::SMT.bound?(element) ? @elements[written] : nil
+        @elements[written] = known ? ::Parfe::TypeChecker::Types.union([known, ty].freeze) : ty
+      end
+
       # --- Maps
       #
       # A map of the specifications, `map⟨K, V⟩`, is a value that does not change: `{k => v}`, `{}`, `m[k]`, which is
       # nil where `k` is not a key, `k ∈ m`, and `m + {k => v}`, which has `v` for `k`. A map has no nil values: `m[k]`
       # of a key that a map does not have is nil, and `m + {k => nil}` does not have `k`. The entries of a `Hash` are
-      # one, `h.entries`, which is of its state. Z3 reads a map as an array of the values, of nil where it has no key.
+      # one, `h->entries`, which is of its state. Z3 reads a map as an array of the values, of nil where it has no key.
 
       # The types of the keys and of the values of a map, or nil for another type
       def map_types(subject)
@@ -1921,7 +1983,7 @@ module Parfe
           else
             nil
           end
-        reader = array ? accessor(array, :elements) : nil
+        reader = array ? model_accessor(array, :elements) : nil
         reader ? reader.read(scope.state, key.term) : key.term
       end
 
@@ -2119,8 +2181,9 @@ module Parfe
 
       # --- Texts
       #
-      # A text of the specifications, `text`, is a value that does not change: `"a"`, `s + t`, `s.size`, and `n.to_s`,
-      # the digits of an integer. The text of a `String` is one, `memo.text`, which is of its state.
+      # A text of the specifications, `text`, is a value that does not change: `"a"`, `s + t`, `s.size`, `s[i]`,
+      # `s.first(n)`, `s.last(n)`, and `n.to_s`, the digits of an integer. The text of a `String` is one, `memo.text`,
+      # which is of its state.
 
       # Whether the type is of the texts
       def text?(subject)
@@ -2149,7 +2212,7 @@ module Parfe
       def string_text(subject, state, value)
 
         found = plain_members(subject)
-        read = accessor(subject, :text)
+        read = model_accessor(subject, :text)
         unless read && !found.empty? && found.all? { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.name == [:String].freeze }
           return nil
         end
@@ -2168,30 +2231,55 @@ module Parfe
         ::Parfe::TypeChecker::SMT.text(::Parfe::TypeChecker::SMT.apply("str.++".freeze, texts.map { |text| ::Parfe::TypeChecker::SMT.text_of(text) }))
       end
 
-      # `s.size`
-      private def text_call(node, object)
+      # `t.size`, and the parts of a text, which are texts: `t[i]`, the character at `i`, or `""` where `i` is not
+      # within the size, and the first and the last characters, `t.first(n)` and `t.last(n)` of an `n` that is not
+      # negative
+      private def text_call(node, object, scope, labels)
 
         @ghost_reads += 1
-        unless node.name == :size || node.name == :length
-          error("`#{node.name}` is not of a text, which has `size`", node.name_location)
-          return nil
+        characters = ::Parfe::TypeChecker::SMT.text_of(object.term)
+        size = ::Parfe::TypeChecker::SMT.apply("str.len".freeze, [characters].freeze)
+        case node.name
+        when :size, :length
+          unless node.arguments.empty?
+            error("`#{node.name}` of a text takes no arguments", node.name_location)
+            return nil
+          end
+          ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.integer(size), type: ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Integer].freeze, arguments: [].freeze))
+        when :[]
+          index = node.arguments[0]
+          position = index ? number(index, scope, labels) : nil
+          unless position
+            return nil
+          end
+          ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.text(::Parfe::TypeChecker::SMT.apply("str.at".freeze, [characters, position].freeze)), type: text_type)
+        when :first, :last
+          argument = node.arguments.size == 1 ? node.arguments[0] : nil
+          unless argument
+            error("`#{node.name}` of a text takes the number of the characters, as `t.#{node.name}(2)`", node.name_location)
+            return nil
+          end
+          count = number(argument, scope, labels)
+          unless count
+            return nil
+          end
+          # The characters from where `count` of them are left, or from the first when the text has fewer
+          rest = ::Parfe::TypeChecker::SMT.apply("-".freeze, [size, count].freeze)
+          start = node.name == :first ? ::Parfe::TypeChecker::SMT.number(0) : ::Parfe::TypeChecker::SMT.condition(::Parfe::TypeChecker::SMT.apply(">=".freeze, [rest, ::Parfe::TypeChecker::SMT.number(0)].freeze), rest, ::Parfe::TypeChecker::SMT.number(0))
+          ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.text(::Parfe::TypeChecker::SMT.apply("str.substr".freeze, [characters, start, count].freeze)), type: text_type)
+        else
+          error("`#{node.name}` is not of a text, which has `size`, `[i]`, `first(n)`, and `last(n)`", node.name_location)
+          nil
         end
-        unless node.arguments.empty?
-          error("`#{node.name}` of a text takes no arguments", node.name_location)
-          return nil
-        end
-        ::Parfe::TypeChecker::Bound.new(
-          term: ::Parfe::TypeChecker::SMT.integer(::Parfe::TypeChecker::SMT.apply("str.len".freeze, [::Parfe::TypeChecker::SMT.text_of(object.term)].freeze)), type: ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Integer].freeze, arguments: [].freeze)
-        )
       end
 
-      # How the text of a value that is not one is written: `memo.text` of a `String`, and `n.to_s` of an integer
+      # How the text of a value that is not one is written: `memo->text` of a `String`, and `n.to_s` of an integer
       private def text_hint(node, subject)
 
         simple = node.is_a?(::Parfe::AST::Spec::Variable) || node.is_a?(::Parfe::AST::Spec::Call) || node.is_a?(::Parfe::AST::Spec::Post) || node.is_a?(::Parfe::AST::Spec::Result)
         written = simple ? node.location.text : "(#{node.location.text})"
-        if accessor(subject, :text)
-          return ": write `#{written}.text`"
+        if model_accessor(subject, :text)
+          return ": write `#{written}->text`"
         end
         if @subtyping.subtype?(subject, ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Integer].freeze, arguments: [].freeze))
           return ": write `#{written}.to_s`"
@@ -2262,7 +2350,7 @@ module Parfe
           return nil
         end
         ([[left, node.left].freeze, [right, node.right].freeze].freeze).each do |bound, operand|
-          if accessor(bound.type, :text)
+          if model_accessor(bound.type, :text)
             # `+` of two strings is of their texts
             error("`#{operand.location.text}` is `#{bound.type}`, which is not a text#{text_hint(operand, bound.type)}", operand.location)
             return nil
@@ -2390,7 +2478,7 @@ module Parfe
           elements = element_type(sequence.type)
           unless elements
             text = domain.location.text
-            hint = accessor(sequence.type, :elements) ? ": write `#{text}.elements`" : "".freeze
+            hint = model_accessor(sequence.type, :elements) ? ": write `#{text}->elements`" : "".freeze
             error("`#{text}` is `#{sequence.type}`, which is not a sequence, a set, a map, or a range of integers#{hint}", domain.location)
             return nil
           end
@@ -2399,7 +2487,7 @@ module Parfe
           low = ::Parfe::TypeChecker::SMT.number(0)
           high = ::Parfe::TypeChecker::SMT.apply("seq.len".freeze, [terms].freeze)
           element = ::Parfe::TypeChecker::SMT.apply("seq.nth".freeze, [terms, variable].freeze)
-          @elements[element.to_s] = elements
+          element_of(element, elements)
           bound = ::Parfe::TypeChecker::Bound.new(term: element, type: binder_type(binder, elements, "elements".freeze, scope))
         end
         @binding += 1
@@ -2456,7 +2544,7 @@ module Parfe
         elements = element_type(sequence.type)
         unless elements
           text = domain.location.text
-          hint = accessor(sequence.type, :elements) ? ": write `#{text}.elements`" : "".freeze
+          hint = model_accessor(sequence.type, :elements) ? ": write `#{text}->elements`" : "".freeze
           error("`#{text}` is `#{sequence.type}`, which is not a sequence#{hint}", domain.location)
           return nil
         end
@@ -2642,7 +2730,7 @@ module Parfe
         variables = ::Hash.new()
         parameters = ::Array.new()
         definition.node.parameters.each_with_index do |parameter, index|
-          parameter_name = "?r.#{index}".freeze
+          parameter_name = "?r.#{definition.name.join("::".freeze)}.#{index}".freeze
           parameters << parameter_name
           variables[parameter.name] = ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.named(parameter_name), type: @definitions.resolve(parameter.type, context))
         end
@@ -4237,7 +4325,7 @@ module Parfe
           ::Parfe::AST::Spec::Binary.new(operator: :"⇔", left: result_node, right: term, location: term.location)
         elsif array_elements(return_type)
           # The formula of a method that returns an `Array` is the sequence of the elements of the array
-          elements = ::Parfe::AST::Spec::Call.new(receiver: result_node, name: :elements, name_location: term.location, arguments: [].freeze, location: term.location)
+          elements = ::Parfe::AST::Spec::Call.new(receiver: result_node, name: :elements, name_location: term.location, arguments: [].freeze, location: term.location, model: true)
           ::Parfe::AST::Spec::Comparison.new(operands: [elements, term].freeze, operators: [:"="].freeze, location: term.location)
         else
           ::Parfe::AST::Spec::Comparison.new(operands: [result_node, term].freeze, operators: [:"="].freeze, location: term.location)
@@ -4768,7 +4856,7 @@ module Parfe
         shown = wanted.map { |term| sums.replace(term) }.freeze
         (recursion.origins + described.origins + quantifiers.origins + joins.origins + sums.origins).each do |written, original|
           element_type = @elements[original]
-          if element_type
+          if element_type && !@elements.key?(written)
             @elements[written] = element_type
           end
         end
@@ -4979,10 +5067,12 @@ module Parfe
           collect_sets(assertion, sets)
           ::Parfe::TypeChecker::SMT.functions(assertion, used)
         end
-        # The values shown are asked for their numbers and their characters
+        # The values shown are asked for their numbers and their characters, which can be of a sequence that no assertion
+        # reads, as the size of one in a field of a `data`
         shown.each do |term|
           collect_integers(term, integers)
           collect_texts(term, texts)
+          ::Parfe::TypeChecker::SMT.functions(term, used)
         end
         numbered = !integers.empty? || used.key?("int.of".freeze)
         sequenced = !sequences.empty? || used.key?("seq.of".freeze)

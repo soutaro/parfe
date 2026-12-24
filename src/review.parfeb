@@ -29,13 +29,13 @@ module Parfe
     # The methods of the first `count` files that the proofs trust for the reason
     private pure def self.trusted_rows(programs :: frozen Array⟨AST::ProgramNode⟩, count :: Integer, reason :: reason) → fresh Array⟨Declared⟩
       requires 0 ≤ count ≤ programs.size
-      ensures result.elements = trusted_by(programs.elements.first(count), reason)
+      ensures result->elements = trusted_by(programs->elements.first(count), reason)
       decreases count
       if count == 0
         return new Array⟨Declared⟩()
       end
       let rows = trusted_rows(programs, count - 1, reason)
-      assert programs.elements.first(count) = programs.elements.first(count - 1) + [programs.elements[count - 1]]
+      assert programs->elements.first(count) = programs->elements.first(count - 1) + [programs->elements[count - 1]]
       let program = programs.fetch(count - 1)
       rows + rows_in(program.statements, program.statements.body.size, nil, reason)
     end
@@ -43,19 +43,19 @@ module Parfe
     # Those of the first `count` statements, which are in `namespace`
     private pure def self.rows_in(statements :: AST::StatementsNode, count :: Integer, namespace :: Namespace?, reason :: reason) → fresh Array⟨Declared⟩
       requires 0 ≤ count ≤ statements.body.size
-      ensures result.elements = trusted_in(statements.body.elements.first(count), namespace, reason)
+      ensures result->elements = trusted_in(statements.body->elements.first(count), namespace, reason)
       decreases statements, count
       if count == 0
         return new Array⟨Declared⟩()
       end
       let rows = rows_in(statements, count - 1, namespace, reason)
-      assert statements.body.elements.first(count) = statements.body.elements.first(count - 1) + [statements.body.elements[count - 1]]
+      assert statements.body->elements.first(count) = statements.body->elements.first(count - 1) + [statements.body->elements[count - 1]]
       rows + rows_of(statements.body.fetch(count - 1), namespace, reason)
     end
 
     # Those of the statement
     private pure def self.rows_of(node :: AST::node, namespace :: Namespace?, reason :: reason) → fresh Array⟨Declared⟩
-      ensures result.elements = trusted_of(node, namespace, reason)
+      ensures result->elements = trusted_of(node, namespace, reason)
       decreases node, 0
       case node
       when AST::DefNode
@@ -82,11 +82,11 @@ module Parfe
 
     # One of the clauses is `decreases trusted`
     private pure def self.ends_trusted?(clauses :: frozen Array⟨AST::clause⟩) → bool
-      ensures result ⇔ ∃ clause ∈ clauses.elements. trusted_end(clause)
+      ensures result ⇔ ∃ clause ∈ clauses->elements. trusted_end(clause)
       var index = 0
       while index < clauses.size
         invariant 0 ≤ index ≤ clauses.size
-        invariant ∀ i ∈ 0...index. ¬trusted_end(clauses.elements[i])
+        invariant ∀ i ∈ 0...index. ¬trusted_end(clauses->elements[i])
         decreases clauses.size - index
         let clause = clauses.fetch(index)
         if clause.is_a?(AST::DecreasesNode)
@@ -103,14 +103,14 @@ module Parfe
 
     # The loops, each with the method of the files whose body has it
     private pure def self.placed(loops :: frozen Array⟨Location⟩, programs :: frozen Array⟨AST::ProgramNode⟩) → fresh Array⟨Loop⟩
-      ensures [row.location | row ∈ result.elements] = loops.elements
+      ensures [row.location | row ∈ result->elements] = loops->elements
       let rows = new Array⟨Loop⟩()
       var index = 0
       while index < loops.size
         invariant 0 ≤ index ≤ loops.size
-        invariant [row.location | row ∈ rows.elements] = loops.elements.first(index)
+        invariant [row.location | row ∈ rows->elements] = loops->elements.first(index)
         decreases loops.size - index
-        assert loops.elements.first(index + 1) = loops.elements.first(index) + [loops.elements[index]]
+        assert loops->elements.first(index + 1) = loops->elements.first(index) + [loops->elements[index]]
         let location = loops.fetch(index)
         rows << new Loop(location: location, place: place_of(location, programs))
         index += 1
@@ -173,14 +173,14 @@ module Parfe
 
     # The files with code at the top, which no specification says anything of
     private pure def self.files_with_code(programs :: frozen Array⟨AST::ProgramNode⟩) → fresh Array⟨AST::ProgramNode⟩
-      ensures result.elements = with_code(programs.elements)
+      ensures result->elements = with_code(programs->elements)
       let found = new Array⟨AST::ProgramNode⟩()
       var index = 0
       while index < programs.size
         invariant 0 ≤ index ≤ programs.size
-        invariant found.elements = with_code(programs.elements.first(index))
+        invariant found->elements = with_code(programs->elements.first(index))
         decreases programs.size - index
-        assert programs.elements.first(index + 1) = programs.elements.first(index) + [programs.elements[index]]
+        assert programs->elements.first(index + 1) = programs->elements.first(index) + [programs->elements[index]]
         let program = programs.fetch(index)
         if code?(program.statements.body)
           found << program
@@ -191,14 +191,14 @@ module Parfe
     end
 
     private pure def self.code?(statements :: frozen Array⟨AST::node⟩) → bool
-      ensures result ⇔ has_code(statements.elements)
+      ensures result ⇔ has_code(statements->elements)
       var found = false
       var index = 0
       while index < statements.size
         invariant 0 ≤ index ≤ statements.size
-        invariant found ⇔ has_code(statements.elements.first(index))
+        invariant found ⇔ has_code(statements->elements.first(index))
         decreases statements.size - index
-        assert statements.elements.first(index + 1) = statements.elements.first(index) + [statements.elements[index]]
+        assert statements->elements.first(index + 1) = statements->elements.first(index) + [statements->elements[index]]
         unless declaration?(statements.fetch(index))
           found = true
         end

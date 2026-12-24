@@ -7,21 +7,21 @@ end
 let small = new Cache(2)
 small.write(:a, "1")
 small.write(:b, "2")
-assert small.keys = [:a, :b]
+assert small->keys = [:a, :b]
 let a = small.read(:a)
 assert a ≠ nil
-assert small.keys = [:b, :a]
+assert small->keys = [:b, :a]
 small.write(:c, "3")
-assert small.keys = [:a, :c]
-assert :b ∉ members(small.keys)
-assert :b ∉ small.values
+assert small->keys = [:a, :c]
+assert :b ∉ members(small->keys)
+assert :b ∉ small->values
 
 # A block of `fetch` that raises leaves the cache as it was, which the clause of `rescue` knows
 begin
   small.fetch(:d) { raise new Missing("no d") }
 rescue Missing
-  assert small.keys = [:a, :c]
-  assert :c ∈ small.values
+  assert small->keys = [:a, :c]
+  assert :c ∈ small->values
 end
 
 let cache = new Cache(3)

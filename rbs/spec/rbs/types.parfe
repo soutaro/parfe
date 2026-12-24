@@ -257,10 +257,10 @@ module RBS
 
       def free_variables(set :: Set⟨Symbol⟩) → Set⟨Symbol⟩
         modifies set
-        ensures  result = set ∧ set.elements′ = set.elements ∪ {name}
+        ensures  result = set ∧ set->elements′ = set->elements ∪ {name}
 
       pure def sub(s :: Substitution) → t
-        ensures result = (if name ∈ s.mapping then s.mapping[name] else self)
+        ensures result = (if name ∈ s->mapping then s->mapping[name] else self)
 
       # The variable of a name, or those of the names
       pure def self.build(v :: Symbol | view Array⟨Symbol⟩) → Variable | Array⟨Variable⟩
@@ -679,12 +679,12 @@ module RBS
 
         # The function of the parameters, which those that the builder takes after it do not change
         pure def to_function → Function
-          ensures result.required_positionals.elements = required_positionals.elements
-          ensures result.optional_positionals.elements = optional_positionals.elements
+          ensures result.required_positionals->elements = required_positionals->elements
+          ensures result.optional_positionals->elements = optional_positionals->elements
           ensures result.rest_positionals = rest_positionals
-          ensures result.trailing_positionals.elements = trailing_positionals.elements
-          ensures result.required_keywords.entries = required_keywords.entries
-          ensures result.optional_keywords.entries = optional_keywords.entries
+          ensures result.trailing_positionals->elements = trailing_positionals->elements
+          ensures result.required_keywords->entries = required_keywords->entries
+          ensures result.optional_keywords->entries = optional_keywords->entries
           ensures result.rest_keywords = rest_keywords
           ensures result.return_type = return_type ∧ result.forwarding = nil
       end
