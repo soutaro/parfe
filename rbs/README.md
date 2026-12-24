@@ -5,6 +5,7 @@ The [rbs gem](https://github.com/ruby/rbs), ported to Parfe one class at a time.
 ## Layout
 
 - `spec/` and `src/`: the specifications and the bodies, in Parfe. `parfe build rbs/parfe.yml` compiles them to `build/`, which is not committed.
+- `extern/`: the classes of the gem that the port names and does not have, as `RBS::Location`, which the extension of the gem makes.
 - `lib/`: the files that take the place of those of the gem of the same names. Put before `lib` of the gem on the load path, `-Irbs/lib`, `require "rbs"` loads these classes and the rest of the gem. Each requires the compiled class and adds what the callers of the gem expect that Parfe does not write, in plain Ruby that no proof reads: keep it small.
 - `bin/test`: runs the tests of the gem with the files of the gem and with those of the port, and compares the results.
 
@@ -17,6 +18,8 @@ The compiled Ruby needs `Data`, of Ruby 3.2.
 | `RBS::Namespace` | The names of each result, and whether it is absolute; not what `parse` reads and `to_s` writes | Interning, `==` and `hash` that are computed once, the `new(path:, absolute:)` of the gem, `ascend` without a block, `Marshal` |
 | `RBS::TypeName` | The namespace, the name, and the kind of each result; not what `parse` reads and `to_s` writes | Interning, `==` and `hash` that are computed once, `new` without `kind`, `to_json`, `Marshal` |
 | `RBS::Resolver::TypeNameResolver` | What a name resolves to, by rules of the parts of the name, with the aliases of modules, and that it depends only on the names that `resolve_with_dependencies` gives; not when `resolve_namespace` gives `false` and not nil | The contexts and the aliases of the gem, which are arrays, the results as `[type_name, names]`, the cache, `build` |
+| `RBS::AST::Directives` | The fields of `Use`, of its clauses, and of `ResolveTypeNames`, which are values | Nothing |
+| `RBS::Environment::UseMap` | The type name that the clauses of `use` give a name, by rules of its namespace, what each clause adds, and that the type names are absolute; the type names of each namespace of the table | `Table#children` as sets |
 
 A namespace is the one around it and its last name, and not the array of its names, as in the gem: a proof knows the entries of a `Hash` whose keys are compared by identity, as such a `data` is, and type names are the keys of most of the tables of the gem.
 
@@ -30,6 +33,8 @@ What a type name names is read from the first letter of its name, which a formul
 - `TypeNameResolver.new` raises `ArgumentError` for an alias of a declared name, or of the name of an interface or a type alias, which `Environment` does not make.
 - `TypeNameResolver` has no `all_names`, `aliases`, and `cache`, which the signature of the gem has as private.
 - `RBS::Resolver` has `Context`, `Alias`, and `Resolution`, which the port reads in the place of the arrays.
+- The directives are values: they are frozen, with the array of the clauses of `Use`, two with the same fields are equal, and they are not of the class `AST::Directives::Base`, which is there.
+- `UseMap::Table` keeps the type names of a namespace as a list, `Table::Children`, which `children_of` gives. `children` makes the sets of the gem at each call, and a change of them is not one of the table.
 
 ## What is not to be ported
 

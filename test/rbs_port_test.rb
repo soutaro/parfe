@@ -112,6 +112,57 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  # The names that the clauses of `use` give, with the directives and the table as the callers of the gem make them
+  def test_use_map
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~OUTPUT, run_port(<<~'RUBY'))
+      ::Foo:: Set ["::Foo::M", "::Foo::_I"]
+      ::Foo::M:: Set ["::Foo::M::t"]
+      true true true
+      false
+      ::Foo::M ::Foo::M::t ::Foo::M ::Foo::_I nil nil nil
+      ::Foo::_I Top
+      nil
+      ::Foo::N
+    OUTPUT
+      require "rbs/environment/use_map"
+      require "rbs/ast/directives"
+      include RBS
+
+      Use = AST::Directives::Use
+      name = ->(string) { TypeName.parse(string) }
+      table = Environment::UseMap::Table.new
+      table.known_types.merge(%w[::Foo ::Foo::M ::Foo::_I ::Foo::M::t ::Top].map(&name))
+      table.compute_children
+
+      # The type names of each namespace but the root, as the sets of the gem
+      puts table.children.map { |namespace, names| "#{namespace} #{names.class} #{names.map(&:to_s).sort}" }.sort
+
+      # The directives are made with the keywords of the gem, and are equal by their fields
+      use = Use.new(
+        clauses: [
+          Use::SingleClause.new(type_name: name.("Foo::M"), new_name: :FM, location: nil),
+          Use::WildcardClause.new(namespace: Namespace.parse("Foo::"), location: nil)
+        ],
+        location: nil
+      )
+      puts "#{use.frozen?} #{use.clauses.frozen?} #{use == Use.new(clauses: use.clauses.dup, location: nil)}"
+      puts AST::Directives::ResolveTypeNames.new(value: false, location: nil).value
+
+      map = Environment::UseMap.new(table: table)
+      use.clauses.each { |clause| map.build_map(clause) }
+      puts %w[FM FM::t M _I Top ::M Bar::M].map { |string| map.resolve?(name.(string)) || "nil" }.join(" ")
+      puts %w[_I Top].map { |string| map.resolve(name.(string)) }.join(" ")
+
+      # The names that are added to the table after `compute_children` are not in its namespaces
+      table.known_types << name.("::Foo::N")
+      puts map.build_map(use.clauses[1]).resolve?(name.("N")).inspect
+      table.compute_children
+      puts map.build_map(use.clauses[1]).resolve?(name.("N"))
+    RUBY
+  end
+
   private
 
   def run_parfe(command)

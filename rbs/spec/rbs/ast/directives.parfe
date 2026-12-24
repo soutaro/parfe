@@ -1,0 +1,28 @@
+module RBS
+  module AST
+    # What a file of signatures says of itself before its declarations
+    module Directives
+      type t = Use | ResolveTypeNames
+
+      class Base
+      end
+
+      # `use Foo, Foo::Bar as FBar, Foo::Baz::*`, which names the types of other namespaces in the file
+      data Use(clauses :: frozen Array⟨clause⟩, location :: Location?)
+        type clause = SingleClause | WildcardClause
+
+        # `Foo::Bar`, which is `Bar` in the file, or `Foo::Bar as FBar`, which is `FBar`
+        data SingleClause(type_name :: TypeName, new_name :: Symbol?, location :: Location?)
+        end
+
+        # `Foo::Baz::*`, each type of the namespace, by its name
+        data WildcardClause(namespace :: Namespace, location :: Location?)
+        end
+      end
+
+      # `# resolve-type-names: false`, of a file whose type names are written as they are resolved
+      data ResolveTypeNames(value :: bool, location :: Location?)
+      end
+    end
+  end
+end

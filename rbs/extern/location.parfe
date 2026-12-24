@@ -1,0 +1,8 @@
+# The classes of the gem that are not ported, of which the port knows the names only
+extern
+  module RBS
+    # A range of a buffer, which the parser of the extension of the gem makes
+    class Location
+    end
+  end
+end
