@@ -297,6 +297,7 @@ module Parfe
       let @trusted :: own Shared::Table⟨[frozen String, Integer], MethodDefinition⟩
       let @tasks :: own Shared::Log⟨Task⟩
       let @trusted_loops :: own Shared::Log⟨Location⟩
+      let @called_back :: own Shared::Counter
       let @method_calls :: own MethodCalls
       let @dispatched :: Shared::Table⟨[Symbol, bool, frozen Array⟨Symbol⟩], frozen Array⟨MethodDefinition⟩⟩
       let @lemma_calls :: own LemmaCalls
@@ -336,6 +337,8 @@ module Parfe
         @trusted = new Shared::Table⟨[frozen String, Integer], MethodDefinition⟩()
         # The locations of the loops with `decreases trusted`
         @trusted_loops = new Shared::Log⟨Location⟩()
+        # The calls that `calls` of a method of `extern` says, of the methods of the program or too deep to know
+        @called_back = new Shared::Counter()
         # The method bodies, the lemmas, and the measures of the files that are read, which are not checked with them
         @tasks = new Shared::Log⟨Task⟩()
         # The calls of the methods of the program in the bodies of the methods, and the methods that each call can run,
@@ -7455,7 +7458,9 @@ module Parfe
         let reads = pure_call?(method, receiver_type)
         let self_value = current.receiver
         let on_self = receiver.nil? || receiver.is_a?(AST::SelfNode)
-        if frame && needs_invariants?(method, receiver, receiver_type, receiver_value, entry, context)
+        let needed = needs_invariants?(method, receiver, receiver_type, receiver_value, entry, context)
+        let closed = needed && known && !on_self && closed_call?(method, receiver_type, arguments, block, argument_types)
+        if frame && needed && !closed
           # A call of `initialize` is `super` of an `initialize`
           check_invariants(frame, entry, "before calling `#{method.name}`", location, frame.initializer && method.name == :initialize)
         end
@@ -7483,7 +7488,11 @@ module Parfe
           # A method of a class that its constant names is that of the class itself
           let named = (receiver.is_a?(AST::ConstantReadNode) || receiver.is_a?(AST::ConstantPathNode)) && receiver_type.is_a?(Types::ClassSingleton)
           check_call_decreases(method, bound, receiver_type, arguments, values, before, entry, !exact && !named, call || location, context)
+          let count = @called_back.value
           check_callbacks(method, bound, arguments, values, before, entry, call || location, context, inferred, argument_types: argument_types)
+          if frame && closed && @called_back.value != count
+            check_invariants(frame, entry, "before calling `#{method.name}`", location)
+          end
         end
         let pre = entry
         let changes = footprint(method, bound, parameters, pre)
@@ -7530,7 +7539,7 @@ module Parfe
           let classes = members(receiver_type).select { |member| member.is_a?(Types::ClassInstance) }
           let inside = on_self || (!classes.empty? && classes.all? { |member| member.is_a?(Types::ClassInstance) && (member.ownership == :own || sole?(member.ownership)) })
           # A method of a class itself changes no object of the class
-          let receiver_families = method.singleton ? ([] :: frozen Array⟨frozen String⟩) : represented(object_type.name)
+          let receiver_families = method.singleton ? ([] :: frozen Array⟨frozen String⟩) : receiver_changes(method, object_type.name)
           # A shared receiver changes with what it owns, which the `modifies` of the caller says
           if frame && !frame.node.pure && !inside && !owned && !whole && !receiver_families.empty?
             check_object_covered(frame, current, object, method, location)
@@ -7847,6 +7856,16 @@ module Parfe
         let result_families = families.uniq.freeze
         @represented[path] = result_families
         result_families
+      end
+
+      # The fields of the objects that the receiver of the class owns, which the method can change. A method that every
+      # object has from the core, as `puts`, changes no object, and only a method of the program that takes its place
+      # does.
+      private pure def receiver_changes(method :: MethodDefinition, path :: frozen Array⟨Symbol⟩) → frozen Array⟨frozen String⟩
+        unless extern_method?(method) && [[:BasicObject], [:Object], [:Kernel]].include?(method.owner)
+          return represented(path)
+        end
+        dispatched_name(method.name, false, path).flat_map { |found| represented(found.owner) }.uniq
       end
 
       # The fields of the objects that an object of the type owns, of a class, a module, or an interface
@@ -8289,6 +8308,15 @@ module Parfe
       # the program, and those that a method of `extern` or of a `data` that it runs calls in turn, to a depth
       private def callback(name :: Symbol, bound :: Bound, before :: Locals, state :: Locals, call :: Location, context :: Context, depth :: Integer, having = nil :: Symbol?) → void
         let running = callback_methods(name, bound.type, having)
+        unless running.empty? && depth < 3
+          @called_back.count_up
+        end
+        running.each do |found|
+          let node = found.node
+          if node && !node.pure
+            error("the call runs `#{method_label(found)}`, which is not `pure`: what it changes is not known after the call", call)
+          end
+        end
         unless running.empty?
           check_call_decreases(nil, bound, bound.type, [], {}, before, state, false, call, context, running: running)
         end
@@ -9176,6 +9204,24 @@ module Parfe
         reads_self?(method, on_self, frame, context)
       end
 
+      # Whether the only methods of the program that the call can run are those that `calls` of the method says: one of
+      # `extern`, on an object of a class that no class of the program inherits, whose methods it could call, and which is
+      # given no block and no function
+      private pure def closed_call?(method :: MethodDefinition, receiver_type :: Types::ty, arguments :: view Array⟨AST::node⟩, block :: AST::BlockNode?, argument_types :: view Hash⟨Integer, Types::ty⟩) → bool
+        unless extern_method?(method) && !method.singleton && block.nil? && arguments.none? { |argument| argument.is_a?(AST::BlockArgumentNode) }
+          return false
+        end
+        if argument_types.values.any? { |given| members(given).any? { |member| member.is_a?(Types::Function) } }
+          return false
+        end
+        members(receiver_type).all? do |member|
+          member.is_a?(Types::ClassInstance) && related_classes(member.name).all? do |related|
+            let declaration = @definitions.environment.declaration(related)
+            !declaration.nil? && declaration.extern
+          end
+        end
+      end
+
       # What the methods that a call with a block can run do while the block runs: the fields that a call of them can
       # change, as `changed_by` says, and whether one of them needs the invariants of the class
       private pure def during_call(found :: view Array⟨[Types::ty, MethodDefinition]⟩, receiver :: AST::node?, receiver_value :: SMT::term?, locals :: Locals, context :: Context) → During
@@ -9715,7 +9761,7 @@ module Parfe
         end
         let node = method.node
         if node && !node.pure
-          families.concat(represented(definition.name))
+          families.concat(receiver_changes(method, definition.name))
         end
         changed_objects(method, receiver, parameters, Locals.empty(@values)).each do |whole|
           families.concat(owned_families(whole.type))

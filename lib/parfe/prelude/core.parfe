@@ -624,6 +624,9 @@ extern
       ensures size′ ≤ size
     def delete_at(index :: Integer) → T?
       ensures size - 1 ≤ size′ ≤ size
+      ensures 0 ≤ index < size ⇒
+        result = elements[index] ∧ elements′ = elements.first(index) + elements.last(size - index - 1)
+      ensures index ≥ size ⇒ result = nil ∧ elements′ = elements
     def insert(index :: Integer, *added :: Array⟨T⟩) → self
       requires index ≤ size
       ensures size′ ≥ size
