@@ -21,6 +21,17 @@ module RBS
         then TypeName(namespace.outer, namespace.last, :class)
         else nil
 
+    # The namespace of the names of a namespace from the root, `::Foo::Bar::` of `Foo::Bar::` and of itself
+    measure rooted(namespace :: Namespace) → Namespace ≜
+      if namespace.outer = nil ∨ namespace.last = nil
+        then Namespace(nil, nil, true)
+        else rooted(namespace.outer).append(namespace.last)
+      decreases namespace
+
+    # It is absolute, with the names of the namespace
+    lemma rooted_names(namespace :: Namespace)
+      ensures rooted(namespace).absolute ∧ names(rooted(namespace)) = names(namespace)
+
     # A namespace is its names and whether it is absolute, as it is in RBS
     lemma same(a :: Namespace, b :: Namespace)
       requires names(a) = names(b) ∧ a.absolute = b.absolute
@@ -53,15 +64,13 @@ module RBS
       ensures ¬other.absolute ⇒
         names(result) = names(self) + names(other) ∧ result.absolute = absolute
 
-    pure def append(component :: Symbol) → Namespace
-      ensures result = Namespace(self, component, absolute)
+    pure def append(component :: Symbol) → Namespace ≜ Namespace(self, component, absolute)
 
     # The namespace without its last name. An empty one stops the program.
     pure def parent → Namespace
       ensures result = outer
 
-    pure def absolute! → Namespace
-      ensures names(result) = names(self) ∧ result.absolute
+    pure def absolute! → Namespace ≜ rooted(self)
 
     pure def relative! → Namespace
       ensures names(result) = names(self) ∧ ¬result.absolute

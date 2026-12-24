@@ -864,6 +864,49 @@ class BuilderTest < Minitest::Test
     end
   end
 
+  # A class of `extern` can be in a module of the program, as a class of a gem that the program does not have yet: the
+  # module that the `extern` writes around it, for the name only, is that of the program, which has implementations
+  def test_extern_in_a_module_of_the_program
+    files = {
+      "parfe.yml" => CONFIG,
+      "extern/till.parfe" => <<~PARFE,
+        extern
+          module Shop
+            class Till
+              def initialize → void
+              pure def total → Integer
+            end
+          end
+        end
+      PARFE
+      "spec/shop/report.parfe" => <<~PARFE,
+        module Shop
+          class Report
+            def self.line(till :: Till) → String
+          end
+        end
+      PARFE
+      "src/shop/report.parfeb" => <<~'PARFE'
+        module Shop
+          class Report
+            def self.line(till)
+              "total: #{till.total}"
+            end
+          end
+        end
+      PARFE
+    }
+    build(files) do |project, result|
+      assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+      assert_equal "total: 3\n", run_ruby(project, <<~RUBY)
+        class Shop::Till
+          def total = 3
+        end
+        puts Shop::Report.line(Shop::Till.new)
+      RUBY
+    end
+  end
+
   # The prelude declares libraries of Ruby's standard library, which `loader.rb` requires where a program uses them
   def test_libraries_of_the_prelude
     files = {
