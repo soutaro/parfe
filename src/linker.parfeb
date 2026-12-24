@@ -729,7 +729,7 @@ module Parfe
         when AST::ExternNode
           error("`extern` is written in a specification, a `.parfe` file", node.location)
           nil
-        when AST::MixNode, AST::ImplementsNode
+        when AST::MixNode, AST::ImplementsNode, AST::SelfTypeNode
           if @declared[namespace].nil?
             return node
           end

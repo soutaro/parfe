@@ -732,7 +732,15 @@ module Parfe
             check_mixin(statement, current_context)
           when ::Parfe::AST::ConstantDeclarationNode
             check_declared(statement.type, type_context(current_context), true, true)
-          when ::Parfe::AST::SelfTypeNode, ::Parfe::AST::ExternNode, ::Parfe::AST::ModelNode, ::Parfe::AST::ModelValueNode
+          when ::Parfe::AST::SelfTypeNode
+            class_name = current_context.class_name
+            opened = class_name ? @definitions.class_definition(class_name) : nil
+            if opened && opened.kind == :module
+              check_declared(statement.type, type_context(current_context), true, true)
+            else
+              error("#{misplaced(statement)}#{class_name ? "".freeze : ", not at the top of a file".freeze}", statement.location)
+            end
+          when ::Parfe::AST::ExternNode, ::Parfe::AST::ModelNode, ::Parfe::AST::ModelValueNode
             nil
           when ::Parfe::AST::MeasureNode
             measure_definition = @definitions.resolve_measure(statement.name, current_context.scopes)
@@ -967,6 +975,10 @@ module Parfe
         end
         definition.mixins.each { |mixin| ancestors << mixin.type }
         ancestors.concat(definition.implements)
+        mixer = definition.mixer
+        if mixer
+          ancestors << mixer
+        end
         ancestors.each do |ancestor|
           misplaced_variables(ancestor, :out, variances, [].freeze).uniq.each do |name, _position|
             only = variances.fetch(name) == :out ? "give values of it only".freeze : "take values of it only".freeze
@@ -1692,7 +1704,7 @@ module Parfe
         value = typed.value
         if value
           # The facts are asked of the members that are not of the expected type only
-          questioned = members(typed.type).reject { |member| subtype?(member, expected) }
+          questioned = @subtyping.opened(typed.type).reject { |member| subtype?(member, expected) }
           refined = refine(typed.type, value, typed.locals, questioned.freeze)
           if subtype?(refined, expected)
             return typed.with(type: refined)
@@ -1802,14 +1814,16 @@ module Parfe
       end
 
       # The members of the type that the value can be, as the facts say of the members of `questioned`, or of all of
-      # them without it
+      # them without it. A module that says the type of its objects by `self :: T` is the members of `T`, where the
+      # value is not of one of them.
       private def refine(subject, value, locals, questioned = nil); questioned.freeze
 
-        all = members(subject)
+        all = @subtyping.opened(subject)
         if all.size < 2 || locals.facts.empty?
           return subject
         end
-        ::Parfe::TypeChecker::Types.union(all.select { |member| (questioned && !questioned.include?(member)) || @verifier.possible?(locals.facts, @verifier.type_fact(value, member)) })
+        possible = all.select { |member| (questioned && !questioned.include?(member)) || @verifier.possible?(locals.facts, @verifier.type_fact(value, member)) }
+        possible.size == all.size ? subject : ::Parfe::TypeChecker::Types.union(possible)
       end
 
       # The value of a variable or a literal, which the checker knows without checking the node
@@ -2702,6 +2716,7 @@ module Parfe
         reader = target.is_a?(::Parfe::AST::CallTargetNode) ? target.name : :[]
         writer = target.is_a?(::Parfe::AST::CallTargetNode) ? :"#{target.name}=" : :[]=
         receiver_value = receiver.value
+        receiver_type = receiving(receiver_type, reader)
         # The facts can show that the receiver is not the members without the method
         if receiver_value && members(receiver_type).any? { |member| lookup(member, reader).nil? }
           receiver_type = refine(receiver_type, receiver_value, current)
@@ -2719,6 +2734,7 @@ module Parfe
           end
         end
         reported = @diagnostics.size
+        written_type = receiving(receiver_type, writer)
         read = call_method(receiver_type, reader, arguments, types, nil, receiver_node, target.location, target.location, current, context, nil, receiver_value, values)
         if read.type.is_a?(::Parfe::TypeChecker::Types::Invalid) || @diagnostics.size > reported
           # The method that writes has the errors of the one that reads, of the receiver and of the indexes
@@ -2731,7 +2747,7 @@ module Parfe
             condition = value_condition(read)
             writing, keeping = node.operator == :"||" ? [condition.falsy, condition.truthy].freeze : [condition.truthy, condition.falsy].freeze
             written = call_method(
-              receiver_type, writer, arguments + [node.value].freeze, types + [nil].freeze, nil, receiver_node, target.location, node.location, writing,
+              written_type, writer, arguments + [node.value].freeze, types + [nil].freeze, nil, receiver_node, target.location, node.location, writing,
               context, nil, receiver_value, values
             )
             kept = node.operator == :"||" ? truthy_part(read.type) : falsy_part(read.type)
@@ -2740,7 +2756,7 @@ module Parfe
             applied = operator_value(read.type, node, read.locals, context, read.value)
             applied_value = applied.value
             written = call_method(
-              receiver_type, writer, arguments + [node.value].freeze, types + [applied.type].freeze, nil, receiver_node, target.location, node.location,
+              written_type, writer, arguments + [node.value].freeze, types + [applied.type].freeze, nil, receiver_node, target.location, node.location,
               applied.locals, context, nil, receiver_value, values
             )
             ::Parfe::TypeChecker::Typed.new(type: applied.type, locals: written.locals, value: optional ? nil : applied_value)
@@ -3002,8 +3018,8 @@ module Parfe
           if variable
             return variable
           end
-          superclass = current.superclass
-          current = superclass.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? @definitions.class_definition(superclass.name) : nil
+          superclass = current.source
+          current = superclass ? @definitions.class_definition(superclass.name) : nil
         end
         nil
       end
@@ -3140,8 +3156,11 @@ module Parfe
           receiver = value.receiver
           self_type = context.self_type
           if (receiver.nil? || receiver.is_a?(::Parfe::AST::SelfNode)) && self_type.is_a?(::Parfe::TypeChecker::Types::ClassInstance)
-            found = lookup(self_type, value.name)
-            if found && needs_invariants?(found.method, receiver, self_type, nil, locals, context)
+            running = members(receiving(self_type, value.name)).any? do |member|
+              found = lookup(member, value.name)
+              !found.nil? && needs_invariants?(found.method, receiver, member, nil, locals, context)
+            end
+            if running
               return value.name
             end
           end
@@ -3343,6 +3362,8 @@ module Parfe
           subject_value = typed.value
         end
         variable = subject_node.is_a?(::Parfe::AST::LocalVariableReadNode) ? subject_node.name : nil
+        # The facts narrow `self`, which is not a variable, and is one object as a variable is one value
+        settled = !variable.nil? || subject_node.is_a?(::Parfe::AST::SelfNode)
         remaining = subject
         joined = nil
         node.conditions.each do |clause|
@@ -3360,15 +3381,18 @@ module Parfe
             if subject_node && function?(checked)
               trust_function(when_condition.location, context)
             end
-            if checked.is_a?(::Parfe::TypeChecker::Types::ClassSingleton) && subject
-              narrowed << intersect(subject, ::Parfe::TypeChecker::Types::ClassInstance.new(name: checked.name, arguments: [].freeze))
+            tested = tested_class(when_condition, checked, context)
+            if tested && subject
+              narrowed << intersect(subject, tested)
             elsif when_condition.is_a?(::Parfe::AST::NilNode) && subject
               narrowed << intersect(subject, nil_type)
             end
             tests << (subject_value ? when_test(when_condition, checked, subject_value, context) : nil)
           end
-          if variable && narrowed.size == clause.conditions.size && !narrowed.empty?
-            branch = branch.narrow(variable, ::Parfe::TypeChecker::Types.union(narrowed))
+          if settled && narrowed.size == clause.conditions.size && !narrowed.empty?
+            if variable
+              branch = branch.narrow(variable, ::Parfe::TypeChecker::Types.union(narrowed))
+            end
             current_remaining = remaining
             if current_remaining
               remaining = clause.conditions.reduce(current_remaining) { |rest, when_condition| subtract_class(rest, when_condition, context) }
@@ -3391,7 +3415,7 @@ module Parfe
         else_clause = node.else_clause
         else_locals = variable && remaining ? current.narrow(variable, remaining) : current
         # The `when`s cover every member of the subject, and the case without `else` does not return nil
-        exhaustive = variable && remaining.is_a?(::Parfe::TypeChecker::Types::Bottom)
+        exhaustive = settled && remaining.is_a?(::Parfe::TypeChecker::Types::Bottom)
         else_typed =
           if else_clause
             statements(else_clause.statements, else_locals, context, expected)
@@ -3411,7 +3435,10 @@ module Parfe
       # where `x === subject` does not, as of a class that its constant names, and not of another value of a class, as
       # `self` of a class method, which can be a class that inherits the class of its type. It is nil of another value,
       # as an integer, whose `===` is `==`, which takes a float of the same value too.
+      #
+      # `self.class` is so too: an object of the class of `self` is what the type of `self` says.
       private def when_test(condition, checked, value, context)
+
         case condition
         when ::Parfe::AST::NilNode, ::Parfe::AST::TrueNode, ::Parfe::AST::FalseNode, ::Parfe::AST::SymbolNode
           constant = simple_value(condition, ::Parfe::TypeChecker::Locals.empty(@values))
@@ -3420,10 +3447,27 @@ module Parfe
           path = class_constant(condition, context)
           if path
             ::Parfe::TypeChecker::WhenTest.new(fact: @verifier.instance_of(path, value), exact: true)
-          elsif checked.is_a?(::Parfe::TypeChecker::Types::ClassSingleton)
-            ::Parfe::TypeChecker::WhenTest.new(fact: @verifier.instance_of(checked.name, value), exact: false)
+          else
+            tested = tested_class(condition, checked, context)
+            tested ? ::Parfe::TypeChecker::WhenTest.new(fact: @verifier.type_fact(value, tested), exact: false) : nil
           end
         end
+      end
+
+      # The class whose instances the value of the node, of the type `checked`, is a test of, in `when` and `is_a?`: a
+      # class, or `self.class` of the class or the module of `self`, whose class can be one that inherits it or mixes it
+      # in. It is nil of another value.
+      private def tested_class(node, checked, context)
+        if checked.is_a?(::Parfe::TypeChecker::Types::ClassSingleton)
+          return ::Parfe::TypeChecker::Types::ClassInstance.new(name: checked.name, arguments: [].freeze)
+        end
+        self_type = context.self_type
+        unless node.is_a?(::Parfe::AST::CallNode) && node.name == :class && node.arguments.empty? && self_type.is_a?(::Parfe::TypeChecker::Types::ClassInstance)
+          return nil
+        end
+        running = members(receiving(self_type, :class)).map { |member| lookup(member, :class) }
+        of_self = node.receiver.nil? || node.receiver.is_a?(::Parfe::AST::SelfNode)
+        of_self && running.all? { |found| found ? found.method.owner == [:Object].freeze : false } ? ::Parfe::TypeChecker::Types::ClassInstance.new(name: self_type.name, arguments: [].freeze) : nil
       end
 
       # The type without the instances of the class of `when C`, and without nil of `when nil`
@@ -3946,10 +3990,12 @@ module Parfe
             argument = node.arguments[0]
             if (node.name == :is_a? || node.name == :kind_of? || node.name == :instance_of?) && node.arguments.size == 1 && argument
               checked = synthesize(argument, typed.locals, context).type
-              if checked.is_a?(::Parfe::TypeChecker::Types::ClassSingleton)
-                instance_type = ::Parfe::TypeChecker::Types::ClassInstance.new(name: checked.name, arguments: [].freeze)
-                # An object of a class that inherits the class is not an instance of it
-                falsy = node.name == :instance_of? ? base.falsy : base.falsy.narrow(receiver.name, subtract(local.current, instance_type))
+              instance_type = tested_class(argument, checked, context)
+              if instance_type
+                # An object of a class that inherits the class is not an instance of it, and `self` of a class method, or
+                # another value of a class, can be a class that inherits the class of its type
+                exact = node.name != :instance_of? && !class_constant(argument, context).nil?
+                falsy = exact ? base.falsy.narrow(receiver.name, subtract(local.current, instance_type)) : base.falsy
                 return ::Parfe::TypeChecker::Condition.new(type: typed.type, truthy: base.truthy.narrow(receiver.name, intersect(local.current, instance_type)), falsy: falsy)
               end
             end
@@ -4026,7 +4072,8 @@ module Parfe
       # class can be of a module or an interface that the class does not have, as a subclass has it. A test of the
       # class of an object does not say who changes the object: what a member is narrowed to is only read, of the
       # representation, new, or frozen as the member is. A value of a type parameter that is of `target` is what its
-      # upper bound gives, and without a bound, as a value of `unknown`, it can be an object that is only read.
+      # upper bound gives, and without a bound, as a value of `unknown`, it can be an object that is only read. A value of
+      # a `data` is of no module that the `data` does not have, as no class inherits it.
       private def intersect(subject, target)
 
         if subject.is_a?(::Parfe::TypeChecker::Types::Unknown)
@@ -4038,13 +4085,19 @@ module Parfe
             member
           elsif subtype?(tested, member)
             tested
+          elsif member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && target.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && (@definitions.apart?(member.name, target.name) || @definitions.apart?(target.name, member.name))
+            nil
           elsif member.is_a?(::Parfe::TypeChecker::Types::Variable)
             bound = @subtyping.upper_bound(member)
             bound ? intersect(bound, target) : read_only(target)
-          elsif (mixed_in?(member) && named?(target)) || (mixed_in?(target) && named?(member))
-            tested
           else
-            nil
+            # An object of a module is of the type that the module says by `self :: T`
+            mixer = member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? @subtyping.mixer(member) : nil
+            if mixer
+              intersect(mixer, target)
+            elsif (mixed_in?(member) && named?(target)) || (mixed_in?(target) && named?(member))
+              tested
+            end
           end
         end)
       end
@@ -4088,12 +4141,21 @@ module Parfe
         end
       end
 
-      # The members that are not `target`
+      # The members that are not `target`. A module that says the type of its objects by `self :: T` is the members of
+      # `T` that are left, where one is not.
       private def subtract(subject, target)
         if subject.is_a?(::Parfe::TypeChecker::Types::Unknown)
           return subject
         end
-        ::Parfe::TypeChecker::Types.union(members(subject).reject { |member| subtype?(member, owned_as(target, member)) })
+        ::Parfe::TypeChecker::Types.union(members(subject).filter_map do |member|
+          if subtype?(member, owned_as(target, member))
+            nil
+          else
+            opened = @subtyping.opened(member)
+            left = opened.reject { |inner| subtype?(inner, owned_as(target, inner)) }
+            left.size == opened.size ? member : ::Parfe::TypeChecker::Types.union(left)
+          end
+        end)
       end
 
       # --- Calls
@@ -4115,8 +4177,8 @@ module Parfe
         receiver_value = nil
         block_called = false
         if receiver.nil? && !current.unassigned.empty?
-          found = lookup(receiver_type, node.name)
-          if found && !extern_method?(found.method)
+          found = members(receiving(receiver_type, node.name)).filter_map { |member| lookup(member, node.name) }
+          if found.any? { |running| !extern_method?(running.method) }
             check_initialized(current, "`#{node.name}` is called on `self`", node.name_location)
           end
         end
@@ -4163,9 +4225,17 @@ module Parfe
           receiver_type = subtract(receiver_type, nil_type)
         end
         # The facts can show that the receiver is not the members without the method
-        known_receiver = receiver_value
-        if known_receiver && members(receiver_type).any? { |member| lookup(member, node.name).nil? }
-          receiver_type = refine(receiver_type, known_receiver, current)
+        self_value = receiver ? nil : current.receiver
+        questioned = receiver_value || (self_value ? ::Parfe::TypeChecker::SMT.named(self_value) : nil)
+        having = receiving(receiver_type, node.name)
+        # What a call without a receiver reads of `self` is of its class, where it is one of some
+        known_receiver = having == receiver_type ? receiver_value : questioned
+        # `self` is not narrowed as a variable is: the facts tell which class of `self :: T` it is of, where the classes
+        # have methods of their own
+        owners = having == receiver_type ? 0 : members(having).map { |member| lookup(member, node.name)&.method&.owner }.uniq.size
+        receiver_type = having
+        if questioned && (owners > 1 || members(receiver_type).any? { |member| lookup(member, node.name).nil? })
+          receiver_type = refine(receiver_type, questioned, current)
         end
         block = node.block
         # A method that changes the object of an instance variable of `unique T` in place has it until it returns:
@@ -4204,6 +4274,20 @@ module Parfe
         # and not another new object
         returned_variable = origin && new?(result_type) && returns_self?(receiver_type, node.name) ? origin : nil
         ::Parfe::TypeChecker::Typed.new(type: result_type, locals: called.locals, value: optional ? nil : called.value, variable: returned_variable)
+      end
+
+      # The type of a receiver whose method of the name is called: a module that does not have the method, and says the
+      # type of its objects by `self :: T`, is `T`, whose method they have
+      private def receiving(subject, name, depth = ::Parfe::TypeChecker::Checker::DEPTH)
+
+        all = members(subject)
+        if depth <= 0 || all.none? { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && lookup(member, name).nil? && @subtyping.mixer(member) }
+          return subject
+        end
+        ::Parfe::TypeChecker::Types.union(all.map do |member|
+          mixer = member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && lookup(member, name).nil? ? @subtyping.mixer(member) : nil
+          mixer ? receiving(mixer, name, depth - 1) : member
+        end)
       end
 
       # Whether the type of a method of the receiver says that it returns the receiver
@@ -4805,7 +4889,11 @@ module Parfe
         elsif missing.any? { |member| member.is_a?(::Parfe::TypeChecker::Types::Void) }
           error("`#{name}` is called on the value of a `void` method", location)
         elsif missing.size == 1 || missing.size == members(receiver_type).size
-          error("`#{name}` is not a method of `#{missing.size == 1 ? missing.fetch(0) : receiver_type}`", location)
+          # A module has no methods of `Object`, unless it says that its objects have them
+          only = missing.fetch(0)
+          bare = missing.size == 1 && only.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && @definitions.class_definition(only.name)&.kind == :module && @subtyping.mixer(only, true).nil?
+          hint = bare && lookup(class_type(:Object), name) ? ": a module says what the objects that mix it in are, as `self :: Object`".freeze : "".freeze
+          error("`#{name}` is not a method of `#{missing.size == 1 ? only : receiver_type}`#{hint}", location)
         else
           shown = missing.take(3).map { |member| "`#{member}`" }.join(", ".freeze)
           more = missing.size > 3 ? ", and #{missing.size - 3} more" : "".freeze
@@ -5800,7 +5888,11 @@ module Parfe
       # Whether `self` is an object of the module, which a protected method of it is called in
       private def protected_caller?(owner, context)
         self_type = context.self_type
-        self_type.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && @subtyping.ancestors(self_type).any? { |ancestor| ancestor.name == owner }
+        if self_type.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && @subtyping.ancestors(self_type).any? { |ancestor| ancestor.name == owner }
+          return true
+        end
+        opened = @subtyping.opened(self_type)
+        !opened.empty? && opened.all? { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && @subtyping.ancestors(member).any? { |ancestor| ancestor.name == owner } }
       end
 
       # `call` of a function value
@@ -6472,6 +6564,11 @@ module Parfe
         mixed = resolve(node.type, context)
         unless definition && mixed.is_a?(::Parfe::TypeChecker::Types::ClassInstance)
           return
+        end
+        mixer = @subtyping.mixer(mixed, true)
+        if mixer && !subtype?(definition.self_type, mixer)
+          hint = definition.kind == :module ? ": write `self :: #{mixer}`" : "".freeze
+          error("`#{mixed}` is mixed in by the objects of `#{mixer}`, which `#{definition.self_type}` is not#{hint}", node.location)
         end
         ancestors = @subtyping.ancestors(definition.self_type)
         brought = @subtyping.ancestors(mixed).map { |ancestor| ancestor.name }
@@ -7455,8 +7552,8 @@ module Parfe
         end
       end
 
-      # The invariants of the classes of the program that inherit the class, each with its class: an object of the class
-      # can be one of theirs
+      # The invariants of the classes of the program that inherit the class, or that mix the module in, each with its class:
+      # an object of the class can be one of theirs
       private def subclass_invariants(definition)
         known = @subclass_invariants[definition.name]
         if known
@@ -7464,7 +7561,7 @@ module Parfe
         end
         found = ::Array.new()
         @definitions.class_definitions.freeze.each do |other|
-          if inherits?(other, definition.name)
+          if other.name != definition.name && @subtyping.ancestors(other.self_type).any? { |ancestor| ancestor.name == definition.name }
             other.invariants.each { |invariant_definition| found << [invariant_definition, other].freeze }
           end
         end
@@ -10005,7 +10102,7 @@ module Parfe
       end
 
       # The instance variables of the objects of the class, each with its field: those that the class declares, and those
-      # of its superclasses, whose methods the objects have
+      # of its superclasses, whose methods the objects have, or, of a module that says `self :: T`, those of `T`
       private def instance_fields(definition)
         fields = ::Array.new()
         seen = ::Array.new()
@@ -10022,8 +10119,8 @@ module Parfe
               fields << ::Parfe::TypeChecker::InstanceField.new(name: name, variable: variable, family: family)
             end
           end
-          superclass = here.superclass
-          current = superclass.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? @definitions.class_definition(superclass.name) : nil
+          superclass = here.source
+          current = superclass ? @definitions.class_definition(superclass.name) : nil
         end
         fields.dup
       end

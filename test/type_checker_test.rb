@@ -26790,6 +26790,612 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # `self :: T` of a module says what the objects that mix it in are, which `mix` checks: in its methods `self` is a `T`,
+  # which `case self` and `is_a?` narrow, with its methods and its fields, and `decreases self` is of its values
+  def test_self_types_of_modules
+    assert_errors([], <<~PARFE)
+      type tree = Leaf | Row | Column
+      type cells = Row | Column
+
+      module Walking
+        self :: tree
+
+        def itself → tree
+          self
+        end
+
+        def leaves → Integer
+          decreases self, 1
+          case self
+          when Leaf
+            1
+          when Row, Column
+            leaves_below
+          end
+        end
+
+        def leaf? → bool ≜ self is Leaf
+          is_a?(Leaf)
+        end
+
+        def only_leaf → Leaf?
+          is_a?(Leaf) ? self : nil
+        end
+
+        def label → view String
+          inspect
+        end
+      end
+
+      module Nesting
+        self :: cells
+
+        def leaves_below → Integer
+          decreases self, 0
+          var total = 0
+          children.each { |child| total += child.leaves }
+          total
+        end
+
+        def count → Integer
+          ensures result = children.size
+          children.size
+        end
+      end
+
+      data Leaf(value :: Integer)
+        mix Walking
+      end
+
+      data Row(children :: frozen Array⟨tree⟩)
+        mix Walking
+        mix Nesting
+      end
+
+      data Column(children :: frozen Array⟨tree⟩, width :: Integer)
+        mix Walking
+        mix Nesting
+      end
+
+      class Reader
+        def value(node :: Walking) → Integer
+          case node
+          when Leaf
+            node.value
+          when Row
+            node.count
+          when Column
+            node.width
+          end
+        end
+
+        def tree_of(node :: Nesting) → tree
+          node
+        end
+
+        def one(node :: Walking) → Integer
+          ensures node.leaf? ⇒ result = 1
+          node.is_a?(Leaf) ? 1 : 2
+        end
+      end
+    PARFE
+  end
+
+  def test_errors_in_modules_with_self_types
+    assert_errors(
+      [
+        "8:4: expected `Row`, but `Walking`",
+        "14:6: `children` is not a method of `Leaf`",
+        "32:4: `missing` is not a method of `Leaf | Row`",
+        "22:4: `decreases self` of `again` does not decrease at the call `again`",
+        "27:4: `decreases self` of `through` does not decrease at the call `back`"
+      ],
+      <<~PARFE
+        type tree = Leaf | Row
+
+        module Walking
+          self :: tree
+
+          # A `Leaf` mixes it in too
+          def row → Row
+            self
+          end
+
+          def below → Integer
+            case self
+            when Leaf
+              children.size
+            when Row
+              children.size
+            end
+          end
+
+          def again → Integer
+            decreases self
+            again
+          end
+
+          def through → Integer
+            decreases self
+            back
+          end
+
+          def unknown_method → void
+            # Neither has it
+            missing
+          end
+        end
+
+        data Leaf(value :: Integer)
+          mix Walking
+
+          def back → Integer
+            0
+          end
+        end
+
+        data Row(children :: frozen Array⟨tree⟩)
+          mix Walking
+
+          def back → Integer
+            decreases self
+            children.empty? ? 0 : children.fetch(0).through
+          end
+        end
+      PARFE
+    )
+  end
+
+  # What mixes the module in is of its type: a class, a module that says it too, and the type arguments
+  def test_what_mixes_a_module_with_a_self_type
+    assert_errors(
+      [
+        "22:2: `Counted` is mixed in by the objects of `Base`, which `Other` is not",
+        "26:2: `Counted` is mixed in by the objects of `Base`, which `Loose` is not: write `self :: Base`",
+        "35:2: `Counted` is mixed in by the objects of `Base`, which `Changed` is not",
+        "51:2: `Second⟨String⟩` is mixed in by the objects of `Array⟨String⟩`, which `Numbers` is not",
+        "69:2: `Listed⟨Integer⟩` is mixed in by the objects of `Each⟨Integer⟩`, which `NotEach` is not"
+      ],
+      <<~PARFE
+        class Base
+          overridable def size → Integer
+            1
+          end
+        end
+
+        module Counted
+          self :: Base
+        end
+
+        class Right < Base
+          mix Counted
+        end
+
+        module Nested
+          self :: Right
+          mix Counted
+        end
+
+        class Other
+          # Not a `Base`
+          mix Counted
+        end
+
+        module Loose
+          mix Counted
+        end
+
+        # A class that redefines a method of its superclass is not a subtype of it
+        class Changed < Base
+          redefine def size → String
+            "none".dup
+          end
+
+          mix Counted
+        end
+
+        module Second⟨T⟩
+          self :: Array⟨T⟩
+
+          def second → T?
+            self[1]
+          end
+        end
+
+        class Strings < Array⟨String⟩
+          mix Second⟨String⟩
+        end
+
+        class Numbers < Array⟨Integer⟩
+          mix Second⟨String⟩
+        end
+
+        interface Each⟨out T⟩
+          abstract def each(&blk :: λ(T) → void) → void
+        end
+
+        module Listed⟨T⟩
+          self :: Each⟨T⟩
+
+          def list → fresh Array⟨T⟩
+            let found = new Array⟨T⟩()
+            each { |x| found << x }
+            found
+          end
+        end
+
+        class NotEach
+          mix Listed⟨Integer⟩
+        end
+
+        class Two
+          implements Each⟨Integer⟩
+          mix Listed⟨Integer⟩
+
+          def each(&blk :: λ(Integer) → void) → void
+            yield 1
+            yield 2
+          end
+        end
+      PARFE
+    )
+  end
+
+  # `self ::` is of a module, once, and of the types of objects that can mix the module in, but not of itself
+  def test_self_types_of_modules_that_are_not_supported
+    message = "`self ::` takes the classes, the modules, and the interfaces of the objects that mix the module in"
+    assert_errors(
+      [
+        "3:2: `self ::` is already written of `Twice`",
+        "7:10: #{message}, not `T`",
+        "11:10: #{message}, not `nil`",
+        "15:10: #{message}, not `frozen Array⟨Integer⟩`",
+        "19:10: #{message}, not `{ n :: Integer where n > 0 }`",
+        "25:10: the objects that mix `First` in are of `First` itself",
+        "29:10: the objects that mix `Last` in are of `Last` itself",
+        "33:2: `self ::` is written in the body of a module",
+        "37:2: `self ::` is written in the body of a module",
+        "40:0: `self ::` is written in the body of a module, not at the top of a file",
+        "43:7: `T` is `out`, but `Kept` is a `Array⟨T⟩`, which does not give values of it only"
+      ],
+      <<~PARFE
+        module Twice
+          self :: Integer
+          self :: String
+        end
+
+        module Parameter⟨T⟩
+          self :: T
+        end
+
+        module Optional
+          self :: Integer?
+        end
+
+        module Frozen
+          self :: frozen Array⟨Integer⟩
+        end
+
+        module Refined
+          self :: { n :: Integer where n > 0 }
+        end
+
+        type last = Last | Integer
+
+        module First
+          self :: last
+        end
+
+        module Last
+          self :: First
+        end
+
+        class Whole
+          self :: Object
+        end
+
+        data Point(x :: Integer)
+          self :: Object
+        end
+
+        self :: Object
+
+        # A `Kept⟨Integer⟩` would be an `Array⟨Integer?⟩`
+        module Kept⟨out T⟩
+          self :: Array⟨T⟩
+        end
+      PARFE
+    )
+  end
+
+  # The contracts of a module read and change what its objects have from the type of `self ::`, as those of a class
+  # do of its superclass
+  def test_state_of_self_types
+    errors = check(<<~PARFE)
+      class Counter
+        var @count :: Integer
+        let @log :: own Array⟨Integer⟩
+        model count :: Integer
+        model count = @count
+
+        def initialize → void
+          @count = 0
+          @log = new Array⟨Integer⟩()
+        end
+
+        def now → Integer ≜ count
+          @count
+        end
+
+        def bump → void
+          modifies count
+          ensures count′ = count + 1
+          @count += 1
+        end
+
+        def note → void
+          modifies @log
+          @log << 1
+        end
+
+        protected def secret → Integer
+          1
+        end
+      end
+
+      module Doubling
+        self :: Counter
+
+        def twice → void
+          modifies count
+          ensures count′ = count + 2
+          bump
+          self.bump
+        end
+
+        def noted → void
+          modifies self
+          note
+        end
+
+        def silent → void
+          bump
+        end
+
+        def quiet → void
+          note
+        end
+
+        def wrong → void
+          modifies count
+          ensures now′ = now + 1
+          twice
+        end
+
+        def assigned → void
+          modifies count
+          @count = 1
+        end
+
+        def revealed(other :: Counter) → Integer
+          other.secret
+        end
+      end
+
+      class Pair < Counter
+        mix Doubling
+      end
+
+      class Reader
+        def after_twice(pair :: Pair) → Integer
+          modifies pair
+          ensures result = pair.now + 2
+          pair.twice
+          pair.now
+        end
+
+        def after_noted(pair :: Pair) → Integer
+          modifies pair
+          ensures result = pair.now
+          pair.noted
+          pair.now
+        end
+
+        def other(doubling :: Doubling, counter :: Counter) → Integer
+          modifies doubling
+          ensures result = counter.now
+          doubling.bump
+          counter.now
+        end
+
+        def read(doubling :: view Doubling) → Integer
+          doubling.bump
+          doubling.now
+        end
+      end
+    PARFE
+    assert_equal(
+      [
+        "48:4: `bump` modifies `@count`: add `modifies @count` to `silent`",
+        "52:4: `note` changes what `self` owns: add `modifies @log` to `quiet`",
+        "58:4: the postcondition `now′ = now + 1` of `wrong` does not hold",
+        "63:4: `@count` is not declared in the class",
+        "87:4: the postcondition `result = pair.now` of `after_noted` does not hold",
+        "94:4: the postcondition `result = counter.now` of `other` does not hold",
+        "98:13: `bump` changes its receiver, and cannot be called on `view Counter`, which is only read"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  # `when self.class` and `is_a?(self.class)` say that the value is of the class or the module of `self`, whose fields it
+  # has, and nothing where they do not hold, as the class of `self` can be one that inherits it
+  def test_tests_of_the_class_of_self
+    assert_errors(
+      [
+        "28:34: expected `Integer`, but `Base | Integer`",
+        "32:28: expected `Integer`, but `Base | Integer`"
+      ],
+      <<~PARFE
+        module Named
+          self :: Alias | Interface
+
+          def ==(other :: unknown) → bool
+            case other
+            when self.class
+              other.name == name
+            else
+              false
+            end
+          end
+
+          def same?(other :: Alias | Interface | nil) → bool
+            other.is_a?(self.class) && other.name == name
+          end
+        end
+
+        data Alias(name :: Symbol)
+          mix Named
+        end
+
+        data Interface(name :: Symbol)
+          mix Named
+        end
+
+        class Base
+          def count(value :: Base | Integer) → Integer
+            value.is_a?(self.class) ? 0 : value
+          end
+
+          def self.count(value :: Base | Integer) → Integer
+            value.is_a?(self) ? 0 : value
+          end
+        end
+      PARFE
+    )
+  end
+
+  # No class inherits a `data`, so a value of one is of no module that the `data` does not mix in, once one does
+  def test_data_that_do_not_mix_a_module_in
+    assert_errors(
+      [
+        "17:4: the postcondition `result = false` of `row?` does not hold, when result = true",
+        "57:24: expected `Leaf`, but `Leaf | Row`"
+      ],
+      <<~PARFE
+        type tree = Leaf | Row | Empty
+
+        measure same(left :: tree, right :: tree) → bool ≜ (left is Leaf ⇒ left = right) ∧ (left is Empty ⇒ right is Row)
+
+        module Fixed
+          self :: tree
+
+          # `Empty` does not mix it in
+          def moved → tree
+            ensures same(self, result)
+            self
+          end
+
+          def row? → bool
+            ensures result = false
+            # A `Row` does
+            is_a?(Row)
+          end
+
+          def size → Integer
+            case self
+            when Leaf
+              1
+            when Row
+              2
+            end
+          end
+        end
+
+        # Its objects are not known yet
+        module Planned
+          self :: tree
+
+          def leaf → Leaf | Row
+            is_a?(Empty) ? new Leaf() : self
+          end
+        end
+
+        data Leaf()
+          mix Fixed
+        end
+
+        data Row()
+          mix Fixed
+        end
+
+        data Empty()
+        end
+
+        class Reader
+          def full(tree :: tree) → Leaf | Row
+            tree.is_a?(Fixed) ? tree : new Leaf()
+          end
+
+          def leaf(tree :: tree) → Leaf
+            # A `Row` is `Fixed` too
+            tree.is_a?(Fixed) ? tree : new Leaf()
+          end
+        end
+      PARFE
+    )
+  end
+
+  # A method of a module begins a call with the invariants of the classes that mix the module in, whose methods the call
+  # can run
+  def test_invariants_of_classes_that_mix_a_module_in
+    assert_errors(
+      ["14:4: the invariant `@ready ⇒ part = 0` of `Machine` does not hold before calling `step`, when @ready = true, part = 5"],
+      <<~PARFE
+        module Stepping
+          var @part :: Integer?
+          model part :: Integer?
+          model part = @part
+
+          overridable def step → void
+            modifies self
+          end
+
+          def run → void
+            modifies self
+            ensures part′ = 0
+            @part = 5
+            step
+            @part = 0
+          end
+        end
+
+        class Machine
+          mix Stepping
+          var @ready :: bool
+          invariant @ready ⇒ part = 0
+
+          def initialize → void
+            @ready = false
+          end
+
+          def start → void
+            modifies self
+            run
+            @ready = true
+          end
+
+          override def step → void
+            modifies self
+            if @ready
+              assert part = 0
+            end
+          end
+        end
+      PARFE
+    )
+  end
+
   def test_methods_of_modules_that_override
     errors = check(<<~'PARFE')
       class Base

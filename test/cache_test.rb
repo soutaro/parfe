@@ -418,7 +418,7 @@ class CacheTest < Minitest::Test
     definitions = ::Parfe::TypeChecker::Definitions.build(environment, [core, source])
     # A class is a `data`, which is written with all its fields
     [
-      [definitions, [:@linkage, :@alias_types, :@diagnostics, :@differences, :@supertype_names, :@subtype_names, :@memos, :@differences_checked]],
+      [definitions, [:@linkage, :@alias_types, :@diagnostics, :@differences, :@self_types, :@supertype_names, :@subtype_names, :@memos, :@differences_checked]],
       [environment, [:@diagnostics, :@implementation, :@implementation_sources]]
     ].each do |subject, left|
       contents = subject.contents
