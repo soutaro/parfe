@@ -175,6 +175,9 @@ module Parfe
       # The classes of the core whose frozen objects keep their states
       FREEZABLE = [[:Array].freeze, [:Hash].freeze, [:String].freeze, [:Set].freeze].freeze
 
+      # The collections of the specifications, whose values do not change
+      COLLECTIONS = [[:seq].freeze, [:set].freeze, [:map].freeze].freeze
+
       # The functions of the sets and of the maps, which a query defines with the arrays
       SET_FUNCTIONS = ["set.union".freeze, "set.inter".freeze, "set.minus".freeze, "set.subset".freeze, "map.keys".freeze, "map.without".freeze].freeze
 
@@ -1212,7 +1215,7 @@ module Parfe
               return nil
             end
             return ::Parfe::TypeChecker::Bound.new(
-              term: ::Parfe::TypeChecker::SMT.condition(test, then_branch.term, else_branch.term), type: ::Parfe::TypeChecker::Types.union([then_branch.type, else_branch.type].freeze)
+              term: ::Parfe::TypeChecker::SMT.condition(test, then_branch.term, else_branch.term), type: branches_type(then_branch.type, else_branch.type)
             )
           when ::Parfe::AST::Spec::Sequence
             sequence_literal(node, scope, labels)
@@ -1642,6 +1645,16 @@ module Parfe
 
       def sequence_type(elements)
         ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:seq].freeze, arguments: [elements].freeze)
+      end
+
+      # The type of `if` of terms of the types. Two sequences, sets, or maps are one of the elements of both, as
+      # `if x = y then [] else [x]` is a sequence of the type of `x`, as they do not change.
+      private def branches_type(left, right)
+        if left.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && right.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && left.name == right.name && ::Parfe::TypeChecker::Verifier::COLLECTIONS.include?(left.name)
+          joined = left.arguments.each_with_index.map { |argument, index| ::Parfe::TypeChecker::Types.union([argument, right.arguments.fetch(index)].freeze) }
+          return ::Parfe::TypeChecker::Types::ClassInstance.new(name: left.name, arguments: joined)
+        end
+        ::Parfe::TypeChecker::Types.union([left, right].freeze)
       end
 
       # The sequence of the values, in their order
