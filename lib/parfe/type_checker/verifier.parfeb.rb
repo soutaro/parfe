@@ -157,6 +157,8 @@ module Parfe
 
 
 
+      # The types of the values of the hashes whose keys, in their order, the formulas read
+
 
 
 
@@ -178,8 +180,11 @@ module Parfe
       # The collections of the specifications, whose values do not change
       COLLECTIONS = [[:seq].freeze, [:set].freeze, [:map].freeze].freeze
 
+      # The function of the keys of a `Hash` in their order
+      ORDERED_KEYS = "Hash#keys".freeze
+
       # The functions of the sets and of the maps, which a query defines with the arrays
-      SET_FUNCTIONS = ["set.union".freeze, "set.inter".freeze, "set.minus".freeze, "set.subset".freeze, "map.keys".freeze, "map.without".freeze].freeze
+      SET_FUNCTIONS = ["set.union".freeze, "set.inter".freeze, "set.minus".freeze, "set.subset".freeze, "map.keys".freeze, "map.without".freeze, "seq.minus".freeze].freeze
 
       def initialize(definitions, subtyping, values, diagnostics, solver)
         @definitions = definitions
@@ -230,6 +235,7 @@ module Parfe
         # The types of the keys of the `Hash`es whose entries the formulas read, and of the members of the `Set`s: the
         # contracts of the prelude that read them say what Ruby does where the keys are compared by identity
         @hash_keys = ::Array.new()
+        @hash_values = ::Array.new()
         # The number of the quantifiers around the formula that is read, which names the variable of the next one
         @binding = 0
         # The functions of the comprehensions that the formulas read
@@ -652,6 +658,12 @@ module Parfe
             end
             mapping = @subtyping.mapping(definition.type_parameters, ancestor.arguments)
             field_type = ::Parfe::TypeChecker::Types.substitute(found.type, mapping)
+            member = declared_model.member
+            if declared && member
+              # `model keys = @values->keys` is the model of the object of the instance variable
+              inner = accessor_of(field_type, member, true, depth - 1)
+              return inner ? ::Parfe::TypeChecker::Accessor.new(family: family, type: ::Parfe::TypeChecker::Types.substitute(declared, mapping), model: true, inner: inner) : nil
+            end
             if declared && element_type(declared) && element_type(found.type).nil?
               # A sequence is the elements of the `Array` of the instance variable
               inner = accessor_of(field_type, :elements, true, depth - 1)
@@ -685,6 +697,11 @@ module Parfe
             end
             if (definition.name == [:Hash].freeze && name == :entries) || (definition.name == [:Set].freeze && name == :elements)
               @hash_keys << keys
+            end
+            if definition.name == [:Hash].freeze && name == :keys
+              # A key whose value is nil is one of the keys, and not of the entries, which the contracts read
+              @hash_keys << keys
+              @hash_values << (ancestor.arguments[1] || ::Parfe::TypeChecker::Types::Unknown.new())
             end
             return ::Parfe::TypeChecker::Accessor.new(family: state, type: ::Parfe::TypeChecker::Types.substitute(declared, mapping), observer: function, fixed: fixed, model: true)
           end
@@ -2057,8 +2074,8 @@ module Parfe
         ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.set(::Parfe::TypeChecker::SMT.apply(function, [left_set, right_set].freeze)), type: set_type(ty))
       end
 
-      # `s - t` of sets, and `m - s`, the map without the keys of the set. It is `:number` of another value, which is
-      # an integer.
+      # `s - t` of sets, `m - s`, the map without the keys of the set, and `q - s`, the sequence without the members of
+      # the set. It is `:number` of another value, which is an integer.
       private def removal(node, scope, labels)
 
         left = value(node.left, scope, labels)
@@ -2067,7 +2084,8 @@ module Parfe
         end
         entries = map_types(left.type)
         removed = set_members(left.type)
-        unless entries || removed
+        elements = element_type(left.type)
+        unless entries || removed || elements
           return :number
         end
         right = value(node.right, scope, labels)
@@ -2080,6 +2098,9 @@ module Parfe
         if entries
           key_type, value_type = entries
           return ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.map(::Parfe::TypeChecker::SMT.apply("map.without".freeze, [::Parfe::TypeChecker::SMT.map_of(left.term), right_set].freeze)), type: map_type(key_type, value_type))
+        end
+        if elements
+          return ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.sequence(::Parfe::TypeChecker::SMT.apply(::Parfe::TypeChecker::Removals::FUNCTION, [::Parfe::TypeChecker::SMT.sequence_of(left.term), right_set].freeze)), type: sequence_type(elements))
         end
         ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.set(::Parfe::TypeChecker::SMT.apply("set.minus".freeze, [::Parfe::TypeChecker::SMT.set_of(left.term), right_set].freeze)), type: set_type(removed || ::Parfe::TypeChecker::Types::Unknown.new()))
       end
@@ -2490,7 +2511,7 @@ module Parfe
       ::Parfe::TypeChecker::Verifier::Recursing = ::Data.define(:group, :state); class ::Parfe::TypeChecker::Verifier::Recursing; def initialize(group:, state:) = super(group: group.freeze, state: state)
       end
 
-      attr_reader :ghost_reads, :compared, :block_compared, :hash_keys
+      attr_reader :ghost_reads, :compared, :block_compared, :hash_keys, :hash_values
 
       # Reports the errors of the declaration of a measure, with any values of the types of its parameters, and of its
       # `decreases`
@@ -4764,7 +4785,7 @@ module Parfe
         # The measures that call themselves are functions, with what they are of the calls of the query, except those
         # of a group whose calls are proved to end
         recursion = @recursions.expand(given + quantified_refinements(given), @ending, shallow ? 1 : ::Parfe::TypeChecker::Recursions::ROUNDS, goal)
-        stated = recursion.assertions
+        stated = recursion.assertions + ::Parfe::TypeChecker::Removals.facts(recursion.assertions)
         # The comprehensions are functions of their sequences, with what they are of the sequences of the query, which
         # is written with quantifiers
         described = @maps.describe(stated)
@@ -4811,7 +4832,7 @@ module Parfe
         # The observers say what they are of the states that the assertions observe only: each version of the state of
         # a class has a state of each object that the query knows, and what they say of a state that no term observes
         # changes no answer, as its observers can be any values that they say
-        expanded = expanded_assertions + observer_facts(observed_states(expanded_assertions))
+        expanded = expanded_assertions + observer_facts(observed_states(expanded_assertions), functions_of(expanded_assertions))
         expanded += data_facts(expanded)
         ::Parfe::TypeChecker::Verifier::Prepared.new(assertions: expanded, wanted: wanted, shown: shown, sums: sums.functions, whole: recursion.whole && quantifiers.whole?, left: recursion.left)
       end
@@ -5091,6 +5112,9 @@ module Parfe
           commands << "(define-fun map.without ((m (Array Value Value)) (s (Array Value Bool))) (Array Value Value) " \
                       "(lambda ((k Value)) (ite (select s k) v.nil (select m k))))".freeze
         end
+        if functions.key?(::Parfe::TypeChecker::Removals::FUNCTION)
+          commands << "(declare-fun #{::Parfe::TypeChecker::Removals::FUNCTION} ((Seq Value) (Array Value Bool)) (Seq Value))"
+        end
         if functions.key?("int.text".freeze)
           # The digits of an integer, as `to_s` writes them: `str.from_int` is of the numbers that are not negative
           commands << "(define-fun int.text ((n Int)) String (ite (>= n 0) (str.from_int n) (str.++ \"-\" (str.from_int (- n)))))".freeze
@@ -5271,9 +5295,18 @@ module Parfe
         terms.size == others.size && terms.each_with_index.all? { |term, index| term.equal?(others.fetch(index)) }
       end
 
+      # The functions that the terms apply
+      private def functions_of(terms)
+        applied = ::Hash.new()
+        terms.dup.freeze.each { |term| ::Parfe::TypeChecker::SMT.functions(term, applied) }
+        applied.dup
+      end
+
       # The postconditions of the observers about the states of the objects in the assertions: `size ≥ 0`, and
       # `empty? ⇔ size = 0` of an `Array`
-      private def observer_facts(applications)
+      # What `size` and `empty?` of a `Hash` say of the order of its keys is left out where the terms `read` it nowhere:
+      # they say the same of each other and of the entries without it.
+      private def observer_facts(applications, read)
 
         facts = ::Array.new()
         applications.dup.freeze.each do |application|
@@ -5297,7 +5330,7 @@ module Parfe
                     term = formula(clause.formula, scope, ::Parfe::Shared::Table.new())
                     if @diagnostics.size > count
                       @diagnostics.truncate(count)
-                    elsif term
+                    elsif term && (read.key?(::Parfe::TypeChecker::Verifier::ORDERED_KEYS) || !functions_of([term].freeze).key?(::Parfe::TypeChecker::Verifier::ORDERED_KEYS))
                       facts << term
                     end
                   end

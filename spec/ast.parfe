@@ -710,12 +710,14 @@ module Parfe
     )
     end
 
-    # `model state = @state` in a class body: the instance variable whose value the model is
+    # `model state = @state` in a class body: the instance variable whose value the model is, or `model keys =
+    # @values->keys`, whose `member` is the model of the object in the instance variable, of a class of `extern`
     data ModelValueNode(
       name :: Symbol,
       name_location :: Location,
       variable :: Symbol,
       variable_location :: Location,
+      member :: Symbol?,
       location :: Location
     )
     end

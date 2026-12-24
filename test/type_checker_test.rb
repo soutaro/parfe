@@ -21122,6 +21122,168 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # The keys of a hash in their order, which are known where the keys are compared by identity and no value is nil
+  def test_ordered_keys_of_hashes
+    assert_errors(
+      [
+        "30:4: cannot prove `values->keys = [:b, :a]`",
+        "36:4: the postcondition `(values->keys′).size = values->keys.size - 1` of `wrong_delete` does not hold, when (values->keys′).size = 1, values->keys.size = 1",
+        "44:4: cannot prove `values->keys = [key]`",
+        "53:4: cannot prove `values->keys = [path, other]`",
+        "62:4: cannot prove `values->keys = [:a, :a]`",
+        "69:4: cannot prove `values->keys = [:a]`"
+      ],
+      <<~PARFE
+        class Hashes
+          def self.write(values :: Hash⟨Symbol, Integer⟩) → void
+            requires values->keys = [:a, :b]
+            requires values->entries = {:a => 1, :b => 2}
+            modifies values
+            values[:c] = 3
+            assert values->keys = [:a, :b, :c] ∧ values.size = 3
+            values[:a] = 4
+            assert values->keys = [:a, :b, :c]
+            values.delete(:a)
+            assert values->keys = [:b, :c]
+            values[:a] = 5
+            assert values->keys = [:b, :c, :a]
+            let first = values.shift
+            assert first ≠ nil ∧ first->elements = [:b, 2]
+            assert values->keys = [:c, :a] ∧ values->entries = {:c => 3, :a => 5}
+            let copy = values.dup
+            assert copy->keys = values->keys
+            let list = values.values
+            assert list->elements = [3, 5]
+            values.clear
+            assert values->keys = [] ∧ values.empty?
+          end
+
+          def self.wrong(values :: Hash⟨Symbol, Integer⟩) → void
+            requires values->keys = [:a, :b]
+            requires values->entries = {:a => 1, :b => 2}
+            modifies values
+            values[:a] = 3
+            assert values->keys = [:b, :a]
+          end
+
+          def self.wrong_delete(values :: Hash⟨Symbol, Integer⟩, key :: Symbol) → void
+            modifies values
+            ensures (values->keys′).size = values->keys.size - 1
+            values.delete(key)
+          end
+
+          # A string is found by its contents, and a key is a copy of it
+          def self.strings(values :: Hash⟨String, Integer⟩, key :: String) → void
+            requires values->keys = []
+            modifies values
+            values[key] = 1
+            assert values->keys = [key]
+          end
+
+          # An array too
+          def self.paths(values :: Hash⟨frozen Array⟨Symbol⟩, Integer⟩, path :: frozen Array⟨Symbol⟩, other :: frozen Array⟨Symbol⟩) → void
+            requires values->keys = [] ∧ path ≠ other
+            modifies values
+            values[path] = 1
+            values[other] = 1
+            assert values->keys = [path, other]
+          end
+
+          # A key whose value is nil is one of the keys, and not of the entries
+          def self.nils(values :: Hash⟨Symbol, Integer?⟩) → void
+            requires values->keys = []
+            modifies values
+            values[:a] = nil
+            values[:a] = nil
+            assert values->keys = [:a, :a]
+          end
+
+          def self.anything⟨V⟩(values :: Hash⟨Symbol, V⟩, value :: V) → void
+            requires values->keys = []
+            modifies values
+            values[:a] = value
+            assert values->keys = [:a]
+          end
+        end
+      PARFE
+    )
+  end
+
+  # `s - d` is the elements of a sequence that are not members of a set
+  def test_removals_from_sequences
+    assert_errors(
+      [
+        "9:6: the proof of `wrong` does not show `(s + [x]) - {x} = s`",
+        "11:51: `t` is `seq⟨Symbol⟩`, which is not a set",
+        "13:6: the proof of `wrong_member` does not show `s - {1} = s`"
+      ],
+      <<~PARFE
+        lemma parts: ∀ s, t :: seq⟨Symbol⟩, d :: set⟨Symbol⟩. (s + t) - d = (s - d) + (t - d)
+        end
+        lemma written: ∀ x, y, z :: Symbol. x ≠ y ∧ y ≠ z ∧ x ≠ z ⇒ [x, y, z, y] - {y} = [x, z] ∧ [x, y, z] - ∅ = [x, y, z]
+        end
+        lemma shorter: ∀ s :: seq⟨Symbol⟩, d :: set⟨Symbol⟩. (s - d).size ≤ s.size ∧ [] - d = []
+        end
+        lemma numbers: ∀ s :: seq⟨Integer⟩, n :: Integer. n > 3 ⇒ (s + [n]) - {n} = s - {n} ∧ (s + [n]) - {3} = s - {3} + [n]
+        end
+        lemma wrong: ∀ s :: seq⟨Symbol⟩, x :: Symbol. (s + [x]) - {x} = s
+        end
+        lemma wrong_kind: ∀ s, t :: seq⟨Symbol⟩. s - t = s
+        end
+        lemma wrong_member: ∀ s :: seq⟨Symbol⟩. s - {1} = s
+        end
+      PARFE
+    )
+  end
+
+  # `model keys = @values->keys` is a model of the object in the instance variable
+  def test_models_of_models
+    assert_errors(
+      [
+        "11:16: `@values->keys` is the model `keys`, and is not another model",
+        "15:18: `@values->keys` is the model `keys`, and is not another model",
+        "12:8: `@values->entries` is another model of the class, which is written without `->entries`",
+        "14:8: the model `numbers` is `seq⟨Integer⟩`, and `@values->keys` is `seq⟨Symbol⟩`",
+        "16:8: `size` is not a model of `own Hash⟨Symbol, Integer⟩`, of a class of `extern`",
+        "18:8: the keys of `@names` are not known for the model `names`: a hash finds keys of `String` by `eql?` and `hash`, which do not compare them by identity",
+        "20:8: the keys of `@notes` are not known for the model `notes`: a value of `Integer | nil` can be nil"
+      ],
+      <<~PARFE
+        class Table
+          let @values :: own Hash⟨Symbol, Integer⟩
+          let @names :: own Hash⟨String, Integer⟩
+          let @notes :: own Hash⟨Symbol, Integer?⟩
+          let @list :: own Array⟨Integer⟩
+          model keys :: seq⟨Symbol⟩
+          model keys = @values->keys
+          model values :: map⟨Symbol, Integer⟩
+          model values = @values
+          model again :: seq⟨Symbol⟩
+          model again = @values->keys
+          model entries :: map⟨Symbol, Integer⟩
+          model entries = @values->entries
+          model numbers :: seq⟨Integer⟩
+          model numbers = @values->keys
+          model size :: Integer
+          model size = @values->size
+          model names :: seq⟨String⟩
+          model names = @names->keys
+          model notes :: seq⟨Symbol⟩
+          model notes = @notes->keys
+          model list :: seq⟨Integer⟩
+          model list = @list->elements
+
+          def initialize → void
+            @values = new Hash⟨Symbol, Integer⟩()
+            @names = new Hash⟨String, Integer⟩()
+            @notes = new Hash⟨Symbol, Integer?⟩()
+            @list = new Array⟨Integer⟩()
+          end
+        end
+      PARFE
+    )
+  end
+
   def test_map_models_of_arrays
     errors = check(<<~PARFE)
       class Registry

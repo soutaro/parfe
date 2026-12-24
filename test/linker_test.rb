@@ -137,6 +137,47 @@ class LinkerTest < Minitest::Test
     )
   end
 
+  # The entries and the keys of one hash are two models, and an implementation names the instance variable of either
+  def test_two_models_of_a_hash
+    specification = <<~PARFE
+      class Table
+        model keys :: seq⟨Symbol⟩
+        model values :: map⟨Symbol, Integer⟩
+
+        def initialize → void
+          ensures keys′ = [] ∧ values′ = {}
+
+        def add(key :: Symbol, value :: Integer) → void
+          requires key ∉ values
+          modifies keys, values
+          ensures  keys′ = keys + [key] ∧ values′ = values + {key => value}
+      end
+    PARFE
+    implementation = <<~PARFE
+      class Table
+        var @values :: own Hash⟨Symbol, Integer⟩
+        model keys = @values->keys
+        model values = @values
+
+        def initialize
+          @values = new Hash⟨Symbol, Integer⟩()
+        end
+
+        def add(key, value)
+          modifies @values
+          @values[key] = value
+        end
+      end
+    PARFE
+    main = "let table = new Table()\ntable.add(:a, 1)\ntable.add(:b, 2)\nassert table->keys = [:a, :b]\n"
+    assert_equal [], check({ "table.parfe" => specification, "table.parfeb" => implementation, "main.parfeb" => main })
+    implementation = implementation.sub("    modifies @values\n", "")
+    [["modifies keys, values", []], ["modifies values", []], ["modifies keys", []]].each do |modifies, errors|
+      changed = specification.sub("modifies keys, values", modifies)
+      assert_equal errors, check({ "table.parfe" => changed, "table.parfeb" => implementation, "main.parfeb" => main })
+    end
+  end
+
   # The callers read the models of the specification, and not the instance variables
   def test_models_of_callers
     assert_equal [], check(files(main: "let account = new Account\naccount.deposit(10)\nassert account->funds = 10\n"))

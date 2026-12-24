@@ -685,10 +685,15 @@ extern
     # only by the object, and not a large integer or a value of a `data` by its value, as the contracts do. A key that
     # is looked up is only read, `view K`, so a hash of `frozen String` keys is looked up with any string.
     model entries :: map⟨K, V⟩
+    # The keys in the order of `each` and of `keys`: a key that is added is the last, and one that is there keeps its
+    # place where it is given another value. The contracts that read it are known of a hash as those of `entries` are,
+    # and whose values are not nil, as a key whose value is nil is one of `keys` and not of `entries`.
+    model keys :: seq⟨K⟩
 
     # An empty hash that changes, as a literal is frozen
     def initialize → void
       ensures entries′ = {}
+      ensures keys′ = []
     # Calls `==` of an object that is not a hash and has `to_hash`, with the hash
     pure def ==(other :: unknown) → bool
       calls hash, eql? of entries.keys
@@ -701,10 +706,12 @@ extern
       calls hash, eql? of key
       ensures size ≤ size′ ≤ size + 1 ∧ size′ ≥ 1
       ensures entries′ = entries + {key => value}
+      ensures keys′ = (if key ∈ entries then keys else keys + [key])
     def store(key :: K, value :: V) → V
       calls hash, eql? of key
       ensures size ≤ size′ ≤ size + 1 ∧ size′ ≥ 1
       ensures entries′ = entries + {key => value}
+      ensures keys′ = (if key ∈ entries then keys else keys + [key])
     pure def fetch(key :: view K) → V
       calls hash, eql? of key
       ensures result = entries[key]
@@ -721,23 +728,37 @@ extern
       calls hash, eql? of key
       ensures size - 1 ≤ size′ ≤ size
       ensures result = entries[key] ∧ entries′ = entries + {key => nil}
+      ensures keys′ = keys - {key}
+    # The first key with its value, which the hash is without after it
+    def shift → [K, V]?
+      ensures size - 1 ≤ size′ ≤ size
+      ensures result = nil ⇔ keys = []
+      ensures result ≠ nil ⇒ result->elements = [keys[0], entries[keys[0]]]
+      ensures keys ≠ [] ⇒ keys′ = keys.last(keys.size - 1) ∧
+        entries′ = entries - {keys[0]}
     def clear → self
       ensures size′ = 0
       ensures entries′ = {}
+      ensures keys′ = []
     # A key of `entries` is one of the result, without which `entries` does not have it: the keys that are frozen arrays
     # of symbols are compared by their elements, which `found = key` would not say
     pure def keys → fresh Array⟨K⟩
       ensures ∀ key ∈ entries. ∃ found ∈ result->elements. key ∉ entries + {found => nil}
+      ensures result->elements = keys
     pure def values → fresh Array⟨V⟩
       ensures ∀ value ∈ result->elements. value ≠ nil ⇒ ∃ key ∈ entries. entries[key] = value
       ensures ∀ key ∈ entries. entries[key] ∈ result->elements
+      ensures result.size = keys.size
+      ensures ∀ i ∈ 0...keys.size. result->elements[i] = entries[keys[i]]
     pure def size → Integer
       ensures result ≥ 0
+      ensures result = keys.size
     pure def length → Integer
       ensures result = size
     pure def empty? → bool
       ensures result ⇔ size = 0
       ensures result ⇒ entries = {}
+      ensures result ⇔ keys = []
     pure def any?(&blk :: λ([K, V]) → unknown) → bool
     pure def all?(&blk :: λ([K, V]) → unknown) → bool
     pure def count(&blk :: λ([K, V]) → unknown) → Integer
@@ -761,6 +782,7 @@ extern
       ensures ∀ key ∈ other->entries. (entries′)[key] = other->entries[key]
     pure def dup → fresh Hash⟨K, V⟩
       ensures result->entries = entries
+      ensures result->keys = keys
     pure def to_a → fresh Array⟨[K, V]⟩
     pure def to_h → Hash⟨K, V⟩
   end

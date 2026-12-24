@@ -4202,7 +4202,7 @@ module Parfe
     end
 
     # `invariant φ` in a class body
-    # `model state :: :open | :ordered` and `model state = @state`
+    # `model state :: :open | :ordered`, `model state = @state`, and `model keys = @values->keys`
     private def parse_model
 
 
@@ -4225,9 +4225,19 @@ module Parfe
         raise expected("the instance variable whose value the model is".freeze)
       end
       variable = advance(:expr_end)
+      member = nil
+      if peek.type == :"->"
+        advance(:spec)
+        part = peek
+        unless part.type == :identifier || (::Parfe::Lexer::KEYWORDS.include?(part.value) && part.value.match?(/\A[a-z]/))
+          raise expected("the name of a model".freeze)
+        end
+        advance(:expr_end)
+        member = part.value.to_sym
+      end
       ::Parfe::AST::ModelValueNode.new(
         name: name.value.to_sym, name_location: name.location, variable: variable.value.to_sym, variable_location: variable.location,
-        location: location_from(start)
+        member: member, location: location_from(start)
       )
     end
 

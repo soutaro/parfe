@@ -463,10 +463,15 @@ module Parfe
             model_type = declared_model.type
             mapped = hash.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && hash.name == [:Hash].freeze && model_type && @verifier.map_types(model_type)
             setted = hash.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && hash.name == [:Set].freeze && model_type && @verifier.set_members(model_type)
-            keys = hash.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && (mapped || setted) ? hash.arguments[0] : nil
+            ordered = hash.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && hash.name == [:Hash].freeze && declared_model.member == :keys
+            keys = hash.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && (mapped || setted || ordered) ? hash.arguments[0] : nil
+            values = ordered && hash.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? hash.arguments[1] : nil
+            if values && can_be_nil?(values)
+              error("the keys of `#{name}` are not known for the model `#{declared_model.name}`: a value of `#{values}` can be nil", declared_model.location)
+            end
             if keys && !hashed_by_identity?(keys) && !(mapped && ::Parfe::TypeChecker::Types.content_key(keys))
-              what = mapped ? "entries".freeze : "members".freeze
-              error("the #{what} of `#{name}` are not known for the model `#{declared_model.name}`: #{mapped ? "a hash".freeze : "a set".freeze} finds #{mapped ? "keys".freeze : "members".freeze} of `#{keys}` by `eql?` and `hash`, which do not compare them by identity", declared_model.location)
+              what = mapped ? "entries".freeze : ordered ? "keys".freeze : "members".freeze
+              error("the #{what} of `#{name}` are not known for the model `#{declared_model.name}`: #{setted ? "a set".freeze : "a hash".freeze} finds #{setted ? "members".freeze : "keys".freeze} of `#{keys}` by `eql?` and `hash`, which do not compare them by identity", declared_model.location)
             end
           end
         end
@@ -4242,6 +4247,24 @@ module Parfe
         end
       end
 
+      # Whether a value of the type can be nil, as one of a type parameter can
+      private def can_be_nil?(subject)
+        members(subject).any? do |member|
+          case member
+          when ::Parfe::TypeChecker::Types::Nil, ::Parfe::TypeChecker::Types::Unknown, ::Parfe::TypeChecker::Types::Variable
+            true
+          when ::Parfe::TypeChecker::Types::Refinement
+            @definitions.nilable?(member.base)
+          when ::Parfe::TypeChecker::Types::ClassInstance
+            [[:Object].freeze, [:BasicObject].freeze, [:Kernel].freeze, [:NilClass].freeze].freeze.include?(member.name)
+          when ::Parfe::TypeChecker::Types::Interface
+            true
+          else
+            false
+          end
+        end
+      end
+
       # Whether a class of the type, or one that inherits it or implements it, has its own `eql?` or `hash`
       private def own_hashing?(member)
         paths =
@@ -7776,10 +7799,14 @@ module Parfe
         postconditions.each do |postcondition|
           compared = @verifier.block_compared.size
           hashed = @verifier.hash_keys.size
+          valued = @verifier.hash_values.size
           term = translate_given(postcondition, scope)
           # The formula of a block says what the block gives where `=` is `==` of what it compares, and a contract of
-          # `extern` says what the entries of a `Hash` are where its keys are compared by identity
-          keyed = !extern_method?(method) || @verifier.hash_keys.drop(hashed).all? { |key| hashed_by_identity?(::Parfe::TypeChecker::Types.substitute(key, arguments_of)) }
+          # `extern` says what the entries of a `Hash` are where its keys are compared by identity, and what its keys
+          # are where its values are not nil
+          keyed = !extern_method?(method) ||
+            (@verifier.hash_keys.drop(hashed).all? { |key| hashed_by_identity?(::Parfe::TypeChecker::Types.substitute(key, arguments_of)) } &&
+              @verifier.hash_values.drop(valued).all? { |item| !can_be_nil?(::Parfe::TypeChecker::Types.substitute(item, arguments_of)) })
           if term && keyed && @verifier.block_compared.drop(compared).none? { |left, right| run_equality(left, right) }
             current = current.assume(term)
           end

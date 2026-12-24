@@ -557,6 +557,7 @@ class FormatterTest < Minitest::Test
       class Cart
         model items :: Array⟨String⟩
         model items = @items
+        model keys = @values->keys
 
         def move(cart :: Cart) → void
           modifies items, cart->state
@@ -566,6 +567,7 @@ class FormatterTest < Minitest::Test
       class Cart
         model  items  ::  Array⟨String⟩
         model items=@items
+        model keys=@values->keys
 
         def move(cart :: Cart) → void
           modifies items,cart->state
