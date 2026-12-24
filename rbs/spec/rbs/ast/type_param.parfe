@@ -1,0 +1,106 @@
+module RBS
+  module AST
+    # A type parameter of a class, a module, an interface, a type alias, or a method, as `unchecked out T < Bound = Default`
+    data TypeParam(
+      name :: Symbol,
+      variance :: :invariant | :covariant | :contravariant,
+      upper_bound_type :: Types::t?,
+      lower_bound_type :: Types::t?,
+      default_type :: Types::t?,
+      location :: Location?,
+      unchecked = false :: bool
+    )
+      # The upper bound, where it is the type of the objects of a class, of a class, or of an interface
+      def upper_bound → Types::ClassInstance | Types::ClassSingleton | Types::Interface | nil
+        ensures result ≠ nil ⇒ result = upper_bound_type
+        ensures result = nil ⇔
+          ¬(upper_bound_type is Types::ClassInstance ∨
+            upper_bound_type is Types::ClassSingleton ∨
+            upper_bound_type is Types::Interface)
+
+      # The lower bound, where it is the type of the objects of a class, of a class, or of an interface
+      def lower_bound → Types::ClassInstance | Types::ClassSingleton | Types::Interface | nil
+        ensures result ≠ nil ⇒ result = lower_bound_type
+        ensures result = nil ⇔
+          ¬(lower_bound_type is Types::ClassInstance ∨
+            lower_bound_type is Types::ClassSingleton ∨
+            lower_bound_type is Types::Interface)
+
+      # Whether the variance of the parameter is not checked
+      def unchecked? → bool ≜ unchecked
+
+      # The parameter whose variance is not checked, or is
+      def unchecked!(value = true :: bool) → TypeParam
+        ensures result = TypeParam(
+          name,
+          variance,
+          upper_bound_type,
+          lower_bound_type,
+          default_type,
+          location,
+          value
+        )
+
+      # Two parameters are equal wherever they are written
+      override def ==(other :: unknown) → bool
+
+      override def eql?(other :: unknown) → bool
+
+      override def hash → Integer
+
+      # The parameter with what the block gives for its bounds and its default type
+      def map_type(&blk :: λ(Types::t) → Types::t) → TypeParam
+        ensures result.name = name ∧
+          result.variance = variance ∧
+          result.location = location ∧
+          result.unchecked = unchecked
+        ensures (result.upper_bound_type = nil ⇔ upper_bound_type = nil) ∧
+          (result.lower_bound_type = nil ⇔ lower_bound_type = nil) ∧
+          (result.default_type = nil ⇔ default_type = nil)
+
+      override def to_s → view String
+
+      # Makes the types that are written as the names of the parameters, in their bounds and their default types, the
+      # type variables of the names
+      def self.resolve_variables(params :: Array⟨TypeParam⟩) → void
+        modifies params
+        ensures  params.size′ = params.size
+        ensures  [param.name | param ∈ params->elements′] = [param.name | param ∈ params->elements]
+
+      # The type with the type variables of the names for the types that are written as the names
+      def self.subst_var(vars :: view Set⟨Symbol⟩, ty :: Types::t) → Types::t
+
+      # The parameters with the new names, in their bounds and their default types too
+      def self.rename(
+        params :: view Array⟨TypeParam⟩,
+        new_names: :: view Array⟨Symbol⟩
+      ) → fresh Array⟨TypeParam⟩
+        ensures result.size = params.size
+        ensures ∀ i ∈ 0...params.size.
+          result->elements[i].name = new_names->elements[i] ∧
+            result->elements[i].variance = params->elements[i].variance ∧
+            result->elements[i].unchecked = params->elements[i].unchecked
+
+      # The substitution of the arguments for the parameters, with the default types of those without an argument, and
+      # `untyped` for a parameter without an argument and a default type, or nil where there are no parameters
+      def self.application(
+        params :: view Array⟨TypeParam⟩,
+        args :: view Array⟨Types::t⟩
+      ) → Substitution?
+        ensures result = nil ⇔ params.size = 0
+
+      # The arguments with the default types of the parameters without an argument, or the arguments themselves where
+      # they are too few or too many
+      def self.normalize_args(
+        params :: view Array⟨TypeParam⟩,
+        args :: view Array⟨Types::t⟩
+      ) → view Array⟨Types::t⟩
+        ensures result.size = args.size ∨ result.size = params.size
+
+      # The parameters whose default types have a type variable of a parameter with a default type, or nil where there
+      # is none
+      def self.validate(type_params :: view Array⟨TypeParam⟩) → Array⟨TypeParam⟩?
+        ensures result ≠ nil ⇒ result.size > 0
+    end
+  end
+end
