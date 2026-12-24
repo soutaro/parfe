@@ -3,6 +3,8 @@ extern
   module RBS
     # A range of a buffer, which the parser of the extension of the gem makes
     class Location
+      # The characters of the buffer from `start_pos` to `end_pos`
+      def initialize(buffer :: Buffer, start_pos :: Integer, end_pos :: Integer) → void
     end
   end
 end

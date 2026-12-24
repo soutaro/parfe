@@ -1,0 +1,122 @@
+# shareable_constant_value: literal
+
+module RBS
+  # The text of a file, or lines of the text of another buffer, its parent
+  class Buffer
+    # A line, counted from 1, and a column of it, counted from 0
+    type loc = [Integer, Integer]
+
+    # The number of the buffers that the lines of a buffer are taken through
+    type level = { n :: Integer where n ≥ 0 }
+
+    # The lines of a text, in their order, with the ranges of their characters. `bounds` has the offsets in characters
+    # where each line begins and ends, without the end of the line, one line after another, and none of them is before
+    # one before it.
+    data Lines(bounds :: frozen Array⟨Integer⟩, ranges :: frozen Array⟨Range⟨Integer⟩⟩)
+      invariant bounds.size = 2 * ranges.size
+      invariant ∀ i ∈ 0...bounds.size. ∀ j ∈ 0...i. bounds.elements[j] ≤ bounds.elements[i]
+
+      # The lines of the text, with an empty line after the end of a last line
+      pure def self.of(content :: view String) → Lines
+
+      pure def size → Integer ≜ ranges.size
+
+      # Where the line of the index, counted from 0, begins
+      pure def start_of(index :: Integer) → Integer ≜ bounds.elements[2 * index]
+        requires 0 ≤ index
+
+      # Where the line of the index, counted from 0, ends
+      pure def end_of(index :: Integer) → Integer ≜ bounds.elements[2 * index + 1]
+        requires 0 ≤ index
+
+      # The end of the last line
+      pure def last_position → Integer ≜ if size = 0 then 0 else end_of(size - 1)
+
+      # The number of the first line, counted from 1, that does not end before the position, which is one more than
+      # the lines where each of them does
+      pure def line(pos :: Integer) → Integer
+        ensures 1 ≤ result ≤ size + 1
+        ensures ∀ i ∈ 0...result - 1. end_of(i) < pos
+        ensures result ≤ size ⇒ pos ≤ end_of(result - 1)
+
+      # The position of the column of the line, or the end of the last line of a line after it
+      pure def position(line :: Integer, column :: Integer) → Integer
+        ensures 1 ≤ line ≤ size ⇒ result = start_of(line - 1) + column
+        ensures line > size ⇒ result = last_position
+    end
+
+    # A buffer without a parent is of the depth 0, and a buffer of lines of another is deeper than it
+    invariant parent_buffer = nil ⇒ depth = 0
+    invariant parent_buffer ≠ nil ⇒ parent_buffer.depth < depth
+
+    # A buffer of the text with the name, or of lines of the first of `parent`, which are its text in the ranges of the
+    # second, with its name
+    def initialize(
+      name: nil :: unknown,
+      content: :: String,
+      parent: nil :: [Buffer, Array⟨Range⟨Integer⟩⟩]?
+    ) → void
+
+    pure def name → unknown
+
+    pure def content → String
+
+    pure def parent → [Buffer, Array⟨Range⟨Integer⟩⟩]?
+
+    # The first of `parent`: the buffer that the lines are of
+    pure def parent_buffer → Buffer?
+
+    pure def depth → level
+
+    # The lines of the content, which are read where they are first asked for, and kept: the content does not change
+    # after it
+    trusted pure def line_table → Lines
+
+    # The lines of the content, without their ends
+    pure def lines → fresh Array⟨String⟩
+
+    pure def line_count → Integer
+
+    # The characters of each line, without its end
+    pure def ranges → frozen Array⟨Range⟨Integer⟩⟩
+
+    # The line and the column of the position, as `line` of `line_table`
+    pure def pos_to_loc(pos :: Integer) → loc
+
+    # The position of the line and the column, as `position` of `line_table`
+    pure def loc_to_pos(loc :: loc) → Integer
+
+    pure def last_position → Integer
+
+    override pure def inspect → fresh String
+
+    # The offset in characters of an offset in bytes of the content of the top buffer, which keeps the offsets that it
+    # has counted, to count from them: the content does not change after it
+    trusted pure def character_offset(byte_offset :: Integer) → Integer
+
+    # The location in the top buffer of the bytes from the start of `location` to its end, or to that of `loc2`
+    pure def rbs_location(location :: Prism::Location, loc2 = nil :: Prism::Location?) → Location
+
+    # A buffer of lines of the buffer, which are its characters in the ranges, or its bytes in those of the hint
+    pure def sub_buffer(
+      lines: :: Array⟨Range⟨Integer⟩⟩,
+      byte_lines_hint: nil :: Array⟨Range⟨Integer⟩⟩?
+    ) → Buffer
+
+    # The position in the parent of a position, or nil of one after the last
+    pure def parent_position(position :: Integer) → Integer?
+
+    # The position in the top buffer of a position, which is the position itself of a buffer without a parent, or nil
+    # of one after the last of a buffer on the way
+    pure def absolute_position(position :: Integer) → Integer?
+      ensures depth = 0 ⇒ result = position
+
+    # The buffer that has no parent, through the parents
+    pure def top_buffer → Buffer
+      ensures result.depth = 0
+      ensures depth = 0 ⇒ result = self
+
+    # A buffer of the name and the content, without the parent
+    pure def detach → Buffer
+  end
+end

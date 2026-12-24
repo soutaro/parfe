@@ -1,0 +1,275 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Buffer
+    class Lines
+      def self.of(content)
+        return new Lines(bounds: [0, 0], ranges: [0...0]) if content.empty?
+
+        let lines = content.lines.freeze
+        let bounds = new Array⟨Integer⟩
+        var offset = 0
+        var index = 0
+        while index < lines.size
+          invariant 0 ≤ index ≤ lines.size ∧ bounds.size = 2 * index
+          invariant ∀ i ∈ 0...bounds.size. bounds.elements[i] ≤ offset
+          invariant ∀ i ∈ 0...bounds.size. ∀ j ∈ 0...i. bounds.elements[j] ≤ bounds.elements[i]
+          decreases lines.size - index
+          let line = lines.fetch(index)
+          bounds << offset
+          bounds << offset + line.chomp.size
+          offset += line.size
+          index += 1
+        end
+        if content.end_with?("\n")
+          bounds << offset
+          bounds << offset
+          assert ∀ i ∈ 0...bounds.size. bounds.elements[i] ≤ offset
+          return ranged(bounds, index + 1)
+        end
+        ranged(bounds, index)
+      end
+
+      # The lines of the bounds, with the ranges of their characters
+      private pure def self.ranged(bounds :: frozen Array⟨Integer⟩, size :: Integer) → Lines
+        requires bounds.size = 2 * size
+        requires ∀ i ∈ 0...bounds.size. ∀ j ∈ 0...i. bounds.elements[j] ≤ bounds.elements[i]
+        let ranges = new Array⟨Range⟨Integer⟩⟩
+        var index = 0
+        while index < size
+          invariant 0 ≤ index ∧ ranges.size = index
+          invariant size ≥ 0 ⇒ index ≤ size
+          decreases size - index
+          ranges << (bounds.fetch(2 * index)...bounds.fetch(2 * index + 1))
+          index += 1
+        end
+        new Lines(bounds: bounds, ranges: ranges)
+      end
+
+      def size
+        ranges.size
+      end
+
+      def start_of(index)
+        bounds.fetch(2 * index)
+      end
+
+      def end_of(index)
+        bounds.fetch(2 * index + 1)
+      end
+
+      def last_position
+        if bounds.empty?
+          0
+        else
+          bounds.fetch(bounds.size - 1)
+        end
+      end
+
+      def line(pos)
+        # The first of the bounds that is not before the position is of the first line that does not end before it
+        let bound = bounds.bsearch_index { |bound| pos <= bound }
+        if bound
+          bound / 2 + 1
+        else
+          ranges.size + 1
+        end
+      end
+
+      def position(line, column)
+        let start = bounds[2 * (line - 1)]
+        if start
+          start + column
+        else
+          last_position
+        end
+      end
+    end
+
+    let @name :: unknown
+    let @content :: String
+    let @parent :: [Buffer, Array⟨Range⟨Integer⟩⟩]?
+    let @parent_buffer :: Buffer?
+    let @depth :: level
+    var @table :: Lines?
+    var @offsets :: own Offsets?
+
+    attr_reader :name, :content, :parent, :parent_buffer, :depth
+
+    def initialize(name: nil, content:, parent: nil)
+      @content = content
+      if name
+        @name = name
+        @parent = nil
+        @parent_buffer = nil
+        @depth = 0
+      elsif parent
+        let outer, _ranges = parent
+        @name = outer.name
+        @parent = parent
+        @parent_buffer = outer
+        @depth = outer.depth + 1
+      else
+        @name = nil
+        @parent = nil
+        @parent_buffer = nil
+        @depth = 0
+      end
+    end
+
+    def line_table
+      modifies @table
+      @table ||= Lines.of(@content)
+    end
+
+    def lines
+      let table = line_table
+      let lines = new Array⟨String⟩
+      var index = 0
+      while index < table.size
+        invariant 0 ≤ index
+        decreases table.size - index
+        lines << (@content[table.ranges.fetch(index)] || raise)
+        index += 1
+      end
+      lines
+    end
+
+    def line_count
+      line_table.size
+    end
+
+    def ranges
+      line_table.ranges
+    end
+
+    def pos_to_loc(pos)
+      let table = line_table
+      let line = table.line(pos)
+      if line <= table.size
+        [line, pos - table.start_of(line - 1)]
+      else
+        [line, 0]
+      end
+    end
+
+    def loc_to_pos(loc)
+      let line, column = loc
+      line_table.position(line, column)
+    end
+
+    def last_position
+      line_table.last_position
+    end
+
+    def inspect
+      "#<RBS::Buffer:#{__id__} @name=#{@name}, @content=#{@content.bytesize} bytes, @lines=#{line_count} lines,>"
+    end
+
+    def character_offset(byte_offset)
+      modifies  @offsets
+      decreases depth
+      return top_buffer.character_offset(byte_offset) if @depth > 0
+
+      let offsets = (@offsets ||= new Offsets)
+      offsets.character_offset(@content, byte_offset)
+    end
+
+    def rbs_location(location, loc2 = nil)
+      let top = top_buffer
+      let last = loc2 || location
+      new Location(top, character_offset(location.start_offset), character_offset(last.end_offset))
+    end
+
+    def sub_buffer(lines:, byte_lines_hint: nil)
+      let buf = "".dup
+      if byte_lines_hint
+        byte_lines_hint.each_with_index do |range, index|
+          let first = range.begin || raise
+          let last = range.end || raise
+          let slice = @content.byteslice(first, last - first) || raise
+          raise "Line #{index + 1} cannot contain newline character." if slice.include?("\n")
+          buf << slice
+          buf << "\n"
+        end
+      else
+        lines.each_with_index do |range, index|
+          let first = range.begin || raise
+          let last = range.end || raise
+          let slice = @content[first...last] || raise
+          raise "Line #{index + 1} cannot contain newline character." if slice.include?("\n")
+          buf << slice
+          buf << "\n"
+        end
+      end
+      buf.chomp!
+      new Buffer(content: buf, parent: [self, lines])
+    end
+
+    def parent_position(position)
+      let parent = @parent
+      raise "#parent_position is unavailable with buffer without parent" unless parent
+      return nil unless position <= last_position
+
+      let line, column = pos_to_loc(position)
+      let _outer, ranges = parent
+      let range = ranges[line - 1] || raise
+      (range.begin || raise) + column
+    end
+
+    def absolute_position(position)
+      decreases depth
+      let outer = @parent_buffer
+      if outer
+        let pos = parent_position(position)
+        return nil unless pos
+        outer.absolute_position(pos)
+      else
+        position
+      end
+    end
+
+    def top_buffer
+      decreases depth
+      let outer = @parent_buffer
+      if outer
+        outer.top_buffer
+      else
+        self
+      end
+    end
+
+    def detach
+      new Buffer(name: @name, content: @content)
+    end
+
+    # The offsets in bytes of a content whose offsets in characters are known, in their order, from 0, which is 0
+    class Offsets
+      let @bytes :: own Array⟨Integer⟩
+      let @characters :: own Array⟨Integer⟩
+
+      def initialize → void
+        @bytes = [0].dup
+        @characters = [0].dup
+      end
+
+      # The offset in characters of the offset in bytes, counted from the nearest offset before it that is known, and
+      # kept where it is after the last
+      def character_offset(content :: String, byte_offset :: Integer) → Integer
+        let index = @bytes.bsearch_index { |known| known > byte_offset }
+        let lo = index ? index - 1 : @bytes.size - 1
+        let base_byte = @bytes.fetch(lo)
+        let base_character = @characters.fetch(lo)
+        let delta = byte_offset - base_byte
+        return base_character if delta == 0
+
+        let offset = base_character + (content.byteslice(base_byte, delta) || raise).length
+        if base_byte == @bytes.fetch(-1)
+          @bytes << byte_offset
+          @characters << offset
+        end
+        offset
+      end
+    end
+  end
+end

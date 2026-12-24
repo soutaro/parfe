@@ -1,0 +1,10 @@
+# The classes of Prism that the port is given, which the gem requires
+extern
+  module Prism
+    # A range of the bytes of a source
+    class Location
+      pure def start_offset → Integer
+      pure def end_offset → Integer
+    end
+  end
+end

@@ -163,6 +163,46 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  # The lines of a buffer, and the positions of a buffer of lines of another, as the gem gives them
+  def test_buffer
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~OUTPUT, run_port(<<~'RUBY'))
+      [0...3, 4...7, 9...10, 11...11] ["abc", "déf", "x", ""] 4 11
+      [[1, 0], [1, 3], [2, 0], [3, -1], [3, 0], [4, 0], [5, 0]]
+      [0, 5, 11, 11, 9]
+      "bc\\néf" a.rbs 1 [1, 6, nil] [1, 6, nil] true
+      [0, 5, 6, 11] [0, 5, 6, 11]
+      #<RBS::Buffer @name=a.rbs, @content=6 bytes, @lines=2 lines,>
+      RuntimeError: Line 1 cannot contain newline character.
+    OUTPUT
+      require "rbs/buffer"
+
+      buffer = RBS::Buffer.new(name: "a.rbs", content: "abc\ndéf\r\nx\n")
+      puts "#{buffer.ranges} #{buffer.lines} #{buffer.line_count} #{buffer.last_position}"
+      # A position after the end of a line is of the next line, and one after the last line of a line after it
+      p [0, 3, 4, 8, 9, 11, 12].map { |pos| buffer.pos_to_loc(pos) }
+      p [[1, 0], [2, 1], [4, 0], [5, 3], [0, -2]].map { |loc| buffer.loc_to_pos(loc) }
+
+      # A buffer of lines of the buffer, whose positions are those of the buffer
+      sub = buffer.sub_buffer(lines: [1...3, 5...7])
+      positions = [0, 4, 6]
+      puts "#{sub.content.inspect} #{sub.name} #{sub.depth} #{positions.map { |pos| sub.parent_position(pos) }} " \
+           "#{positions.map { |pos| sub.absolute_position(pos) }} #{sub.top_buffer.equal?(buffer) && sub.parent[0].equal?(buffer)}"
+
+      # The offsets in characters of the offsets in bytes of the top buffer, in any order
+      offsets = [0, 5, 7, 12]
+      puts "#{offsets.reverse.map { |offset| sub.character_offset(offset) }.reverse} #{offsets.map { |offset| buffer.character_offset(offset) }}"
+
+      puts sub.detach.inspect.sub(/:\d+ /, " ")
+      begin
+        buffer.sub_buffer(lines: [2..5])
+      rescue => error
+        puts "#{error.class}: #{error.message}"
+      end
+    RUBY
+  end
+
   private
 
   def run_parfe(command)
