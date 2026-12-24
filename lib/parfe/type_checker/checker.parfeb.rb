@@ -8290,12 +8290,10 @@ module Parfe
           definition = @definitions.class_definition(related)
           if definition
             definition.instance_variables.each do |name, variable|
-              ::Parfe::TypeChecker::Types.names(variable.type).each do |owned_path|
-                if owns?(variable.type, owned_path)
-                  # The object can be of a class that inherits the class of the type
-                  families.concat(object_families(owned_path))
-                  families.concat(represented(owned_path, depth - 1))
-                end
+              owned_classes(variable.type).each do |owned_path|
+                # The object can be of a class that inherits the class of the type
+                families.concat(object_families(owned_path))
+                families.concat(represented(owned_path, depth - 1))
               end
             end
           end
@@ -8407,11 +8405,11 @@ module Parfe
         end
       end
 
-      # Whether the type has `own` of the class
-      private def owns?(subject, path)
-        spelled(subject).any? do |member|
-          member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.name == path && (member.ownership == :own || member.ownership == :unique)
-        end
+      # The classes that the type has `own` or `unique` of
+      private def owned_classes(subject)
+        (spelled(subject).flat_map do |member|
+          member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && (member.ownership == :own || member.ownership == :unique) ? [member.name].freeze : ([].freeze)
+        end).freeze
       end
 
       # The types that the type is written with, those of the type arguments, the tuples, the records, and the type
@@ -9583,7 +9581,7 @@ module Parfe
           true
         when ::Parfe::AST::LocalVariableReadNode
           local = locals.get(argument.name)
-          !local.nil? && paths.none? { |path| owns?(local.current, path) }
+          !local.nil? && owned_classes(local.current).none? { |path| paths.include?(path) }
         else
           false
         end
@@ -9612,13 +9610,13 @@ module Parfe
         definition = frame.entry.receiver ? @definitions.class_definition(frame.method.owner) : nil
         if definition
           instance_fields(definition).each do |field|
-            if paths.any? { |path| owns?(field.variable.type, path) }
+            if owned_classes(field.variable.type).any? { |path| paths.include?(path) }
               names << field.name
             end
           end
         end
         frame.entry.variables.each do |name, local|
-          if paths.any? { |path| owns?(local.declared, path) }
+          if owned_classes(local.declared).any? { |path| paths.include?(path) }
             names << name
           end
         end

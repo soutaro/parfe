@@ -6110,6 +6110,67 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # What an object owns is found behind a type alias, a refinement, and a record too
+  def test_objects_owned_by_type_aliases
+    assert_errors(
+      ["50:4: cannot prove `mall.shop.counter.count = before`"],
+      <<~PARFE
+        type held = own Counter
+
+        class Counter
+          var @count :: Integer
+          attr_reader :count
+
+          def initialize → void
+            @count = 0
+          end
+
+          def bump → void
+            modifies @count
+            @count = @count + 1
+          end
+        end
+
+        class Shop
+          let @counter :: held
+          attr_reader :counter
+
+          def initialize → void
+            @counter = new Counter
+          end
+
+          def bump → void
+            modifies @counter
+            @counter.bump
+          end
+        end
+
+        class Mall
+          let @shop :: own Shop
+          attr_reader :shop
+
+          def initialize → void
+            @shop = new Shop
+          end
+
+          def work → void
+            modifies @shop
+            @shop.bump
+          end
+        end
+
+        module Main
+          def self.work(mall :: Mall) → void
+            modifies mall
+            let before = mall.shop.counter.count
+            mall.work
+            assert mall.shop.counter.count = before
+          end
+        end
+      PARFE
+    )
+  end
+
   # An override, and a method that implements one of an interface, changes what the object owns only where the method
   # that it takes the place of says `modifies self`, or names it, as the callers of that method read
   def test_overrides_that_modify_what_self_owns
