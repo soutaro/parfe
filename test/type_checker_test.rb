@@ -3906,6 +3906,69 @@ class TypeCheckerTest < Minitest::Test
   # The contracts read the members of a tuple as the elements of the frozen array that it is: a tuple literal has
   # them, and `let a, b = pair` names them, of a tuple that is not nil. What `fetch` gives of a tuple is not known to
   # be one, as its size is not.
+  # A method with a formula that each class of a union has, with the same parameters, is the one of the class of the
+  # object, in the code and in the contracts
+  def test_formula_methods_of_unions_take_arguments
+    assert_errors(
+      [
+        "43:4: the postcondition `result = scaled(t, 2)` of `other` does not hold, when result = 28884, scaled(t, 2) = 28883",
+        "48:4: the postcondition `t is Leaf ⇒ result = t.n + 1` of `unknown` does not hold, when result = 3, t.n = 0"
+      ],
+      <<~PARFE
+        module Trees
+          type t = Leaf | Pair
+
+          measure scaled(t :: t, k :: Integer) → Integer ≜
+            if t is Leaf then t.n + k else if t is Pair then scaled(t.left, k) + scaled(t.right, k) else 0
+            decreases t
+
+          data Leaf(n :: Integer)
+            pure def weight(k :: Integer) → Integer ≜ scaled(self, k)
+              n + k
+            end
+
+            pure def plain(k :: Integer) → Integer
+              ensures result = n + k
+              n + k
+            end
+          end
+
+          data Pair(left :: t, right :: t)
+            pure def weight(k :: Integer) → Integer ≜ scaled(self, k)
+              decreases self
+              left.weight(k) + right.weight(k)
+            end
+
+            pure def left_weight(k :: Integer) → Integer
+              ensures result = left.weight(k)
+              scaled_left(k)
+            end
+
+            private pure def scaled_left(k :: Integer) → Integer
+              ensures result = scaled(left, k)
+              left.weight(k)
+            end
+
+            pure def plain(k :: Integer) → Integer
+              ensures result = k
+              k
+            end
+          end
+
+          pure def self.other(t :: t) → Integer
+            ensures result = scaled(t, 2)
+            t.weight(3)
+          end
+
+          pure def self.unknown(t :: t) → Integer
+            ensures t is Leaf ⇒ result = t.n + 1
+            t.plain(1)
+          end
+        end
+      PARFE
+    )
+  end
+
   def test_tuples_have_their_members
     assert_errors(
       [
@@ -5334,6 +5397,10 @@ class TypeCheckerTest < Minitest::Test
           let group = found ? found[1] : nil
           let escaped = text.gsub(/\\(.)/) { |escape| escape.upcase } + [code].pack("U")
           [text.scrub, group || "", escaped].map { |part| part.to_i(16) }.inject(0) { |sum, value| sum + value }
+        end
+
+        pure def self.mixed(name :: Symbol, code :: Integer) → Integer
+          name.hash ^ code
         end
 
         def self.tables(table :: Hash⟨Symbol, Integer⟩, other :: Hash⟨Symbol, Integer⟩) → Integer

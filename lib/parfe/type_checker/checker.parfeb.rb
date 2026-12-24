@@ -4421,7 +4421,22 @@ module Parfe
           )
         end
         # A reader that each class has, as a field of `data`, gives the value of the class of the object
-        common = receiver_value && arguments.empty? && block.nil? ? @verifier.common_read(receiver_type, name, changed.locals, receiver_value, name_location) : nil
+        common = nil
+        if receiver_value && block.nil?
+          if arguments.empty?
+            common = @verifier.common_read(receiver_type, name, changed.locals, receiver_value, name_location)
+          elsif found.all? { |_, member_found| member_found.method.overloads.fetch(0).parameters == method.overloads.fetch(0).parameters }
+            # A method with a formula that each class has, with the same parameters, gives the value of the class of
+            # the object too
+            variables = ::Hash.new()
+            found.each do |member_receiver, member_found|
+              if member_receiver.is_a?(::Parfe::TypeChecker::Types::ClassInstance)
+                variables[member_receiver.name] = parameter_bounds(member_found.method, arguments, locals, values)
+              end
+            end
+            common = @verifier.common_call(receiver_type, name, variables, changed.locals, receiver_value, name_location)
+          end
+        end
         typed.with(locals: changed.locals, value: common ? common.term : nil)
       end
 

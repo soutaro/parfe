@@ -182,6 +182,7 @@ extern
     pure def >=(other :: Float) → bool
     pure def &(other :: Integer) → Integer
     pure def |(other :: Integer) → Integer
+    pure def ^(other :: Integer) → Integer
     pure def <<(count :: Integer) → Integer
     pure def >>(count :: Integer) → Integer
     pure def to_s → fresh String
