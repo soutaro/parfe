@@ -231,20 +231,23 @@ module Parfe
         ) -> self
       end
 
-      # `xs.size`, `o.paid?`, `xs[i]` (`:[]`), and `signed(entry)` of a measure, whose `receiver` is nil
+      # `xs.size`, `o.paid?`, `xs[i]` (`:[]`), and `signed(entry)` of a measure, whose `receiver` is nil. `model` is of
+      # `xs->elements`, a model of the state of the object, which is not a method.
       class Call < ::Data
         attr_reader receiver: node?
         attr_reader name: Symbol
         attr_reader name_location: Location
         attr_reader arguments: Array[node]
         attr_reader location: Location
+        attr_reader model: bool
 
         def self.new: (
           ?receiver: node?,
           name: Symbol,
           name_location: Location,
           arguments: Array[node],
-          location: Location
+          location: Location,
+          ?model: bool
         ) -> Call
 
         def with: (
@@ -252,7 +255,8 @@ module Parfe
           ?name: Symbol,
           ?name_location: Location,
           ?arguments: Array[node],
-          ?location: Location
+          ?location: Location,
+          ?model: bool
         ) -> self
       end
 

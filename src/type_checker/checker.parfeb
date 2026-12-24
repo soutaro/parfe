@@ -1653,13 +1653,13 @@ module Parfe
         if size && observed
           current = current.assume(SMT.equality(observed.read(current, SMT.named(name)), @verifier.integer_value(size)))
         end
-        let contents = elements && fresh_type.is_a?(Types::ClassInstance) ? @verifier.accessor(fresh_type, :elements) : nil
+        let contents = elements && fresh_type.is_a?(Types::ClassInstance) ? @verifier.model_accessor(fresh_type, :elements) : nil
         if elements && contents
           current = current.assume(SMT.equality(contents.read(current, SMT.named(name)), @verifier.sequence_value(elements)))
         end
         # The entries of a hash whose keys are compared by identity
         let keyed = entries && fresh_type.is_a?(Types::ClassInstance) && hashed_by_identity?(fresh_type.arguments[0] || unknown_type)
-        let mapped = keyed ? @verifier.accessor(fresh_type, :entries) : nil
+        let mapped = keyed ? @verifier.model_accessor(fresh_type, :entries) : nil
         if entries && keyed && mapped
           current = current.assume(SMT.equality(mapped.read(current, SMT.named(name)), @verifier.map_value(entries)))
         end
@@ -1755,7 +1755,7 @@ module Parfe
         let ty = new Types::Tuple(types: types)
         let value = SMT.named(@values.fresh("tuple", ty))
         # The tuple is frozen with its members, which are its elements
-        let contents = @verifier.accessor(ty, :elements)
+        let contents = @verifier.model_accessor(ty, :elements)
         if elements && contents
           current = current.assume(SMT.equality(contents.read(current, value), @verifier.sequence_value(elements)))
         end
@@ -2070,7 +2070,7 @@ module Parfe
       private def string_literal(node :: AST::StringNode, locals :: Locals) → Typed
         let string_type = class_type(:String)
         let text = @verifier.text_value(node.value)
-        let written = text ? @verifier.accessor(string_type, :text) : nil
+        let written = text ? @verifier.model_accessor(string_type, :text) : nil
         unless text && written
           let literal = new Typed(type: string_type, locals: locals)
           return freeze_call(node, string_type, nil, literal, node.location, nil) || literal
@@ -2110,7 +2110,7 @@ module Parfe
           end
           texts << text
         end
-        let written = @verifier.accessor(string.type, :text)
+        let written = @verifier.model_accessor(string.type, :text)
         unless value && written
           return string
         end
@@ -2418,7 +2418,7 @@ module Parfe
         let value = typed.value
         # The variables of a tuple that can be nil are nil of it
         let nilable = members(typed.type).any? { |member| member.is_a?(Types::Nil) }
-        let contents = tuple.is_a?(Types::Tuple) && !nilable ? @verifier.accessor(tuple, :elements) : nil
+        let contents = tuple.is_a?(Types::Tuple) && !nilable ? @verifier.model_accessor(tuple, :elements) : nil
         unless tuple.is_a?(Types::Tuple) && value && contents && node.rights.empty?
           return locals
         end
@@ -4161,7 +4161,7 @@ module Parfe
           return nil
         end
         let only = types[0]
-        let reader = only ? @verifier.accessor(only, :elements) : nil
+        let reader = only ? @verifier.model_accessor(only, :elements) : nil
         reader ? reader.read(locals, array) : nil
       end
 
@@ -6789,7 +6789,10 @@ module Parfe
                   whole = true
                 end
               when AST::Spec::Call
-                error("`#{target.location.text}` is not a model of a parameter", target.location)
+                let object = target.receiver
+                let arrow = model_target(target.with(model: true), definition.name, locals).is_a?(AST::Spec::InstanceVariable)
+                let hint = arrow && object ? ": write `#{object.location.text}->#{target.name}`" : ""
+                error("`#{target.location.text}` is not a model of a parameter#{hint}", target.location)
               when AST::Spec::InstanceVariable
                 let receiver = target.receiver
                 case receiver
@@ -6858,7 +6861,7 @@ module Parfe
       end
 
       # The target of `modifies` with a model as its instance variable: `state` is `@state` of the class at `owner`, and
-      # `cart.state` is `cart.@state`. `names` gives the types of the parameters: the state of the method, or the values
+      # `cart->state` is `cart.@state`. `names` gives the types of the parameters: the state of the method, or the values
       # of its parameters.
       private pure def model_target(target :: AST::Spec::node, owner :: view Array⟨Symbol⟩, names :: Locals | frozen Hash⟨Symbol, Bound⟩ | frozen Array⟨Symbol⟩) → AST::Spec::node
         case target
@@ -6867,7 +6870,7 @@ module Parfe
           variable ? new AST::Spec::InstanceVariable(receiver: nil, name: variable, location: target.location) : target
         when AST::Spec::Call
           let receiver = target.receiver
-          let receiver_type = receiver.is_a?(AST::Spec::Variable) ? name_type(names, receiver.name) : nil
+          let receiver_type = target.model && receiver.is_a?(AST::Spec::Variable) ? name_type(names, receiver.name) : nil
           let variable = receiver_type.is_a?(Types::ClassInstance) ? @definitions.model_variable(receiver_type.name, target.name) : nil
           variable && receiver.is_a?(AST::Spec::Variable) ? new AST::Spec::InstanceVariable(receiver: receiver, name: variable, location: target.location) : target
         else
@@ -8618,12 +8621,12 @@ module Parfe
         Types.substitute(subject, @subtyping.mapping(definition.type_parameters, owner ? owner.arguments : []))
       end
 
-      # The arguments of a call that the rest parameter of the method takes, where `calls m of objects.elements` names
+      # The arguments of a call that the rest parameter of the method takes, where `calls m of objects->elements` names
       # its elements: those after the parameters before it, and those of a splat, which can be of any parameter
       private pure def rest_arguments(method :: MethodDefinition, target :: AST::Spec::node?, arguments :: view Array⟨AST::node⟩, values :: view Hash⟨Integer | Symbol, SMT::term⟩, argument_types :: view Hash⟨Integer, Types::ty⟩) → fresh Array⟨[Types::ty, SMT::term, SMT::term?]⟩ | nil
         let node = method.node
         let rest = node && node.parameters ? node.parameters.rest : nil
-        let variable = target.is_a?(AST::Spec::Call) && target.name == :elements && target.arguments.empty? ? target.receiver : nil
+        let variable = target.is_a?(AST::Spec::Call) && target.model && target.name == :elements ? target.receiver : nil
         unless rest.is_a?(AST::RestParameterNode) && variable.is_a?(AST::Spec::Variable) && variable.name == rest.name
           return nil
         end

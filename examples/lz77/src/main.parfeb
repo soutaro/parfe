@@ -12,5 +12,5 @@ let shown = tokens.map do |token|
   end
 end
 puts "#{text.bytesize} bytes, #{tokens.size} tokens: #{shown.join}"
-assert decoded(tokens.elements) = bytes.elements by parsed(bytes.elements)
+assert decoded(tokens->elements) = bytes->elements by parsed(bytes->elements)
 puts LZ77.decompress(tokens).pack("C*")

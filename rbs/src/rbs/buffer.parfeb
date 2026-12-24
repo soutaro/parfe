@@ -12,13 +12,13 @@ module RBS
         var index = 0
         while index < lines.size
           invariant 0 ≤ index ≤ lines.size ∧ bounds.size = 2 * index
-          invariant offset = (Σ line ∈ lines.elements.first(index). line.size)
-          invariant index > 0 ⇒ bounds.elements[0] = 0
-          invariant ∀ i ∈ 0...bounds.size. bounds.elements[i] ≤ offset
-          invariant ∀ i ∈ 0...bounds.size. ∀ j ∈ 0...i. bounds.elements[j] ≤ bounds.elements[i]
+          invariant offset = (Σ line ∈ lines->elements.first(index). line.size)
+          invariant index > 0 ⇒ bounds->elements[0] = 0
+          invariant ∀ i ∈ 0...bounds.size. bounds->elements[i] ≤ offset
+          invariant ∀ i ∈ 0...bounds.size. ∀ j ∈ 0...i. bounds->elements[j] ≤ bounds->elements[i]
           decreases lines.size - index
           let line = lines.fetch(index)
-          assert lines.elements.first(index + 1) = lines.elements.first(index) + [line]
+          assert lines->elements.first(index + 1) = lines->elements.first(index) + [line]
           bounds << offset
           bounds << offset + line.chomp.size
           offset += line.size
@@ -27,7 +27,7 @@ module RBS
         if content.end_with?("\n")
           bounds << offset
           bounds << offset
-          assert ∀ i ∈ 0...bounds.size. bounds.elements[i] ≤ offset
+          assert ∀ i ∈ 0...bounds.size. bounds->elements[i] ≤ offset
           return ranged(bounds, index + 1)
         end
         ranged(bounds, index)
@@ -36,7 +36,7 @@ module RBS
       # The lines of the bounds, with the ranges of their characters
       private pure def self.ranged(bounds :: frozen Array⟨Integer⟩, size :: Integer) → Lines
         requires bounds.size = 2 * size
-        requires ∀ i ∈ 0...bounds.size. ∀ j ∈ 0...i. bounds.elements[j] ≤ bounds.elements[i]
+        requires ∀ i ∈ 0...bounds.size. ∀ j ∈ 0...i. bounds->elements[j] ≤ bounds->elements[i]
         ensures  result.bounds = bounds ∧ result.size = size
         let ranges = new Array⟨Range⟨Integer⟩⟩
         var index = 0
@@ -248,8 +248,8 @@ module RBS
       let @bytes :: own Array⟨Integer⟩
       let @characters :: own Array⟨Integer⟩
 
-      invariant @bytes.size ≥ 1 ∧ @bytes.elements[0] = 0
-      invariant ∀ i ∈ 0...@bytes.size. ∀ j ∈ 0...i. @bytes.elements[j] < @bytes.elements[i]
+      invariant @bytes.size ≥ 1 ∧ @bytes->elements[0] = 0
+      invariant ∀ i ∈ 0...@bytes.size. ∀ j ∈ 0...i. @bytes->elements[j] < @bytes->elements[i]
 
       def initialize → void
         @bytes = [0].dup
@@ -259,8 +259,8 @@ module RBS
       # The index of the last of the known offsets in bytes that is not after the offset, which is not negative
       private pure def nearest(byte_offset :: Integer) → Integer
         requires byte_offset ≥ 0
-        ensures  0 ≤ result < @bytes.size ∧ @bytes.elements[result] ≤ byte_offset
-        ensures  result + 1 < @bytes.size ⇒ byte_offset < @bytes.elements[result + 1]
+        ensures  0 ≤ result < @bytes.size ∧ @bytes->elements[result] ≤ byte_offset
+        ensures  result + 1 < @bytes.size ⇒ byte_offset < @bytes->elements[result + 1]
         let index = @bytes.bsearch_index { |known| known > byte_offset }
         if index
           index - 1
@@ -283,7 +283,7 @@ module RBS
         raise unless slice
         let offset = base_character + slice.length
         if base_byte == @bytes.fetch(@bytes.size - 1)
-          assert ∀ i ∈ 0...@bytes.size. @bytes.elements[i] < byte_offset
+          assert ∀ i ∈ 0...@bytes.size. @bytes->elements[i] < byte_offset
           @characters << offset
           @bytes << byte_offset
           return offset

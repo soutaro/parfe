@@ -34,10 +34,10 @@ module Parfe
     # The files in an order where each is after the files that it needs, or a cycle of the files, which no such order
     # has
     def self.sort(files :: frozen Set⟨Integer⟩, needs :: frozen Set⟨Need⟩) → Order | Cycle
-      requires ∀ n ∈ needs.elements. n.file ∈ files.elements ∧ n.needed ∈ files.elements
+      requires ∀ n ∈ needs->elements. n.file ∈ files->elements ∧ n.needed ∈ files->elements
       ensures  result is Order ⇒
-        permutation(files.elements, result.files.elements) ∧
-          forward(needs.elements, result.files.elements)
-      ensures  result is Cycle ⇒ cycle(needs.elements, result.files.elements)
+        permutation(files->elements, result.files->elements) ∧
+          forward(needs->elements, result.files->elements)
+      ensures  result is Cycle ⇒ cycle(needs->elements, result.files->elements)
   end
 end

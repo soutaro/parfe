@@ -14,7 +14,7 @@ module RBS
     # one before it.
     data Lines(bounds :: frozen Array⟨Integer⟩, ranges :: frozen Array⟨Range⟨Integer⟩⟩)
       invariant bounds.size = 2 * ranges.size
-      invariant ∀ i ∈ 0...bounds.size. ∀ j ∈ 0...i. bounds.elements[j] ≤ bounds.elements[i]
+      invariant ∀ i ∈ 0...bounds.size. ∀ j ∈ 0...i. bounds->elements[j] ≤ bounds->elements[i]
 
       # The lines of the text, with an empty line after the end of a last line: one line at least, the first of them
       # from 0
@@ -26,11 +26,11 @@ module RBS
       pure def size → Integer ≜ ranges.size
 
       # Where the line of the index, counted from 0, begins
-      pure def start_of(index :: Integer) → Integer ≜ bounds.elements[2 * index]
+      pure def start_of(index :: Integer) → Integer ≜ bounds->elements[2 * index]
         requires 0 ≤ index
 
       # Where the line of the index, counted from 0, ends
-      pure def end_of(index :: Integer) → Integer ≜ bounds.elements[2 * index + 1]
+      pure def end_of(index :: Integer) → Integer ≜ bounds->elements[2 * index + 1]
         requires 0 ≤ index
 
       # The end of the last line
@@ -40,18 +40,18 @@ module RBS
       # the first that does not end before the position, and the column is from where it begins; where each line ends
       # before the position, it is the line after the last, and the column is 0.
       pure def loc(pos :: Integer) → loc
-        ensures 1 ≤ result.elements[0] ≤ size + 1
-        ensures ∀ i ∈ 0...result.elements[0] - 1. end_of(i) < pos
-        ensures result.elements[0] ≤ size ⇒ pos ≤ end_of(result.elements[0] - 1)
-        ensures result.elements[0] ≤ size ⇒
-          result.elements[1] = pos - start_of(result.elements[0] - 1)
-        ensures result.elements[0] > size ⇒ result.elements[1] = 0
+        ensures 1 ≤ result->elements[0] ≤ size + 1
+        ensures ∀ i ∈ 0...result->elements[0] - 1. end_of(i) < pos
+        ensures result->elements[0] ≤ size ⇒ pos ≤ end_of(result->elements[0] - 1)
+        ensures result->elements[0] ≤ size ⇒
+          result->elements[1] = pos - start_of(result->elements[0] - 1)
+        ensures result->elements[0] > size ⇒ result->elements[1] = 0
 
       # The position of the column of the line, or the end of the last line of a line after it
       pure def pos(loc :: loc) → Integer
-        ensures 1 ≤ loc.elements[0] ≤ size ⇒
-          result = start_of(loc.elements[0] - 1) + loc.elements[1]
-        ensures loc.elements[0] > size ⇒ result = last_position
+        ensures 1 ≤ loc->elements[0] ≤ size ⇒
+          result = start_of(loc->elements[0] - 1) + loc->elements[1]
+        ensures loc->elements[0] > size ⇒ result = last_position
     end
 
     # A buffer without a parent is of the depth 0, and a buffer of lines of another is deeper than it

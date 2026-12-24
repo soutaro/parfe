@@ -22,7 +22,7 @@ class ExamplesTest < Minitest::Test
   WITHDRAWN = "the postcondition `entries′ = entries + [Entry(:withdrawal, amount, memo)]` of `withdraw` does not hold"
   RECENT = "`recent` does not return `entries.last(count)`"
   LARGEST = "the postcondition `result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount` of `largest_deposit` does not hold"
-  STATEMENT = "the postcondition `[text.text | text ∈ result.elements] = [line(entry) | entry ∈ entries]` of `statement` does not hold"
+  STATEMENT = "the postcondition `[text->text | text ∈ result->elements] = [line(entry) | entry ∈ entries]` of `statement` does not hold"
 
   # The changes of `src/ledger/account.parfeb` that the README of `examples/ledger` lists
   LEDGER_CHANGES = [
@@ -152,8 +152,8 @@ class ExamplesTest < Minitest::Test
       name: "does not add the alias to the visited ones",
       from: "        added << type_name\n",
       to: "",
-      error: "the postcondition `result.type_name = (if type_name ∈ visited.elements then nil else means_from(declared, aliases, rhs, " \
-        "context, visited.elements ∪ {type_name}))` of `normalize_namespace` does not hold"
+      error: "the postcondition `result.type_name = (if type_name ∈ visited->elements then nil else means_from(declared, aliases, rhs, " \
+        "context, visited->elements ∪ {type_name}))` of `normalize_namespace` does not hold"
     ),
     Change.new(
       name: "takes a declared relative name as itself",
@@ -171,12 +171,12 @@ class ExamplesTest < Minitest::Test
       name: "does not record a name that a module of the context does not declare",
       from: "            return resolve_type_name(name, kind, context.outer, looked)\n",
       to: "            return resolve_type_name(name, kind, context.outer, names)\n",
-      error: "the postcondition `found_within(declared, aliases, result.names.elements′, context, name, kind)` of `resolve_type_name` " \
+      error: "the postcondition `found_within(declared, aliases, result.names->elements′, context, name, kind)` of `resolve_type_name` " \
         "does not hold"
     )
   ]
 
-  LEADS = "the loop invariant `leads(bytes.elements, i, choice, length - 1)` does not hold at the end of the loop"
+  LEADS = "the loop invariant `leads(bytes->elements, i, choice, length - 1)` does not hold at the end of the loop"
 
   # The changes of the bodies that write a table, of those of `src/csv.parfeb` that the README of `examples/csv` lists: a
   # change of `decode` takes Z3 to its limits
@@ -185,31 +185,31 @@ class ExamplesTest < Minitest::Test
       name: "quoted writes a quote once",
       from: "      out << \"\\\"\" if found == :quote\n",
       to: "",
-      error: "the loop invariant `out.text = doubled(cell.text.first(i))` does not hold at the end of the loop"
+      error: "the loop invariant `out->text = doubled(cell->text.first(i))` does not hold at the end of the loop"
     ),
     Change.new(
       name: "quoted writes nothing of an empty field",
       from: "if bare && !cell.empty?",
       to: "if bare",
-      error: "the postcondition `result.text = field(cell.text)` of `quoted` does not hold"
+      error: "the postcondition `result->text = field(cell->text)` of `quoted` does not hold"
     ),
     Change.new(
       name: "mark takes a carriage return for another character",
       from: "    return :return if same?(c, \"\\r\")\n",
       to: "",
-      error: "the postcondition `result = :return ⇔ c.text = \"\\r\"` of `mark` does not hold"
+      error: "the postcondition `result = :return ⇔ c->text = \"\\r\"` of `mark` does not hold"
     ),
     Change.new(
       name: "line writes a comma before the first field too",
       from: "out << \",\" if i > 0",
       to: "out << \",\"",
-      error: "the loop invariant `out.text = fields(texts(row.elements.first(i)))` does not hold at the end of the loop"
+      error: "the loop invariant `out->text = fields(texts(row->elements.first(i)))` does not hold at the end of the loop"
     ),
     Change.new(
       name: "encode leaves out the last newline",
       from: "out << \"\\n\"",
       to: "out << \"\\n\" if i < rows.size - 1",
-      error: "the loop invariant `out.text = written(table(rows.elements.first(i)))` does not hold at the end of the loop"
+      error: "the loop invariant `out->text = written(table(rows->elements.first(i)))` does not hold at the end of the loop"
     )
   ]
 
@@ -219,7 +219,7 @@ class ExamplesTest < Minitest::Test
       name: "same? compares the byte after the one it should",
       from: "bytes.fetch(i + k - distance)",
       to: "bytes.fetch(i + k - distance + 1)",
-      error: "the postcondition `result ⇔ repeats(bytes.elements, i, distance, i + length)` of `same?` does not hold"
+      error: "the postcondition `result ⇔ repeats(bytes->elements, i, distance, i + length)` of `same?` does not hold"
     ),
     Change.new(
       name: "find looks before the first byte",
@@ -249,28 +249,28 @@ class ExamplesTest < Minitest::Test
       name: "find skips the nearest distance",
       from: "var distance = 1",
       to: "var distance = 2",
-      error: "the loop invariant `copyable(bytes.elements, i, length, 1) ⇔ copyable(bytes.elements, i, length, distance)` does not hold " \
+      error: "the loop invariant `copyable(bytes->elements, i, length, 1) ⇔ copyable(bytes->elements, i, length, distance)` does not hold " \
         "before the loop"
     ),
     Change.new(
       name: "compress counts a copy as one byte",
       from: "position += token.length",
       to: "position += 1",
-      error: "the loop invariant `tokens.elements + parse(bytes.elements, position) = parse(bytes.elements, 0)` does not hold at the " \
+      error: "the loop invariant `tokens->elements + parse(bytes->elements, position) = parse(bytes->elements, 0)` does not hold at the " \
         "end of the loop"
     ),
     Change.new(
       name: "decompress copies from a byte nearer",
       from: "bytes << bytes.fetch(bytes.size - distance)",
       to: "bytes << bytes.fetch(bytes.size - distance + 1)",
-      error: "the loop invariant `copied(bytes.elements, distance, left) = decoded(tokens.elements.first(i + 1))` does not hold at the " \
+      error: "the loop invariant `copied(bytes->elements, distance, left) = decoded(tokens->elements.first(i + 1))` does not hold at the " \
         "end of the loop"
     ),
     Change.new(
       name: "decompress copies a byte too few",
       from: "while left > 0",
       to: "while left > 1",
-      error: "cannot prove `decoded(tokens.elements.first(i + 1)) = bytes.elements`"
+      error: "cannot prove `decoded(tokens->elements.first(i + 1)) = bytes->elements`"
     )
   ]
 
@@ -287,34 +287,34 @@ class ExamplesTest < Minitest::Test
       name: "member gives nil of a set of one member",
       from: "return nil if members.empty?",
       to: "return nil if members.size < 2",
-      error: "the postcondition `result = nil ⇒ (∀ v ∈ set.elements. false)` of `member` does not hold"
+      error: "the postcondition `result = nil ⇒ (∀ v ∈ set->elements. false)` of `member` does not hold"
     ),
     Change.new(
       name: "incoming takes an edge from a node that is sorted",
       from: "return edge if edge.to == node && remaining.include?(edge.from)",
       to: "return edge if edge.to == node",
-      error: "the postcondition `result ≠ nil ⇒ result ∈ edges.elements ∧ result.to = node ∧ result.from ∈ remaining.elements` of " \
+      error: "the postcondition `result ≠ nil ⇒ result ∈ edges->elements ∧ result.to = node ∧ result.from ∈ remaining->elements` of " \
         "`incoming` does not hold"
     ),
     Change.new(
       name: "incoming does not look at the last edge",
       from: "while i < list.size\n",
       to: "while i < list.size - 1\n",
-      error: "the postcondition `result = nil ⇒ (∀ e ∈ edges.elements. e.to = node ⇒ e.from ∉ remaining.elements)` of `incoming` " \
+      error: "the postcondition `result = nil ⇒ (∀ e ∈ edges->elements. e.to = node ⇒ e.from ∉ remaining->elements)` of `incoming` " \
         "does not hold"
     ),
     Change.new(
       name: "next_node takes a node that an edge goes to",
       from: "return last if edge.nil?",
       to: "return last",
-      error: "the postcondition `result is Symbol ⇒ result ∈ remaining.elements′ ∧ (∀ e ∈ graph.edges.elements. e.to = result ⇒ " \
-        "e.from ∉ remaining.elements′)` of `next_node` does not hold"
+      error: "the postcondition `result is Symbol ⇒ result ∈ remaining->elements′ ∧ (∀ e ∈ graph.edges->elements. e.to = result ⇒ " \
+        "e.from ∉ remaining->elements′)` of `next_node` does not hold"
     ),
     Change.new(
       name: "next_node goes along the edge",
       from: "let before = edge.from",
       to: "let before = edge.to",
-      error: "the precondition `0 ≤ seen < walk.size ∧ Edge(walk.elements[seen], walk.elements[walk.size - 1]) ∈ graph.edges.elements` " \
+      error: "the precondition `0 ≤ seen < walk.size ∧ Edge(walk->elements[seen], walk->elements[walk.size - 1]) ∈ graph.edges->elements` " \
         "of `closed` does not hold"
     ),
     Change.new(
@@ -327,17 +327,17 @@ class ExamplesTest < Minitest::Test
       name: "closed stops a node early",
       from: "while i >= seen",
       to: "while i > seen",
-      error: "the invariant `cycle(graph.edges.elements, nodes.elements)` of `TopologicalSort::Cycle` does not hold of the value that " \
+      error: "the invariant `cycle(graph.edges->elements, nodes->elements)` of `TopologicalSort::Cycle` does not hold of the value that " \
         "`new` makes"
     )
   ]
 
   PUT = "@socket.write(\"PUT \#{value}\\n\")"
-  SUBMITTED = "the postcondition `socket.history′ = socket.history + accepted(put(value))` of `submit` does not hold"
-  SENT = "the postcondition `socket.history + [Event(:sent, put(value))] ⊑ socket.history′` of `submit` does not hold when it raises " \
+  SUBMITTED = "the postcondition `socket->history′ = socket->history + accepted(put(value))` of `submit` does not hold"
+  SENT = "the postcondition `socket->history + [Event(:sent, put(value))] ⊑ socket->history′` of `submit` does not hold when it raises " \
     "`Meter::Refused`"
-  LOGGED_IN = "the precondition `accepted(login(token)) ⊑ connection.history` of `initialize` does not hold"
-  SUBMITTED_FROM = "the postcondition `socket.history′ = socket.history + submitted(values.elements, i)` of `submit_from` does not hold"
+  LOGGED_IN = "the precondition `accepted(login(token)) ⊑ connection->history` of `initialize` does not hold"
+  SUBMITTED_FROM = "the postcondition `socket->history′ = socket->history + submitted(values->elements, i)` of `submit_from` does not hold"
   CLOSED = "raise new EOFError(\"the server closed the connection\") if reply.nil?"
   REFUSED = "raise new Refused(reply.chomp) unless reply == \"OK\\n\""
 
@@ -351,7 +351,7 @@ class ExamplesTest < Minitest::Test
       name: "submit prints another line to the socket",
       from: PUT,
       to: "#{PUT}\n      @socket.puts(\"LOGOUT\")",
-      error: "the invariant `accepted(login(token)) ⊑ socket.history` does not hold when `submit` raises `IOError`"
+      error: "the invariant `accepted(login(token)) ⊑ socket->history` does not hold when `submit` raises `IOError`"
     ),
     Change.new(
       name: "submit does not wait for the answer",
@@ -395,7 +395,7 @@ class ExamplesTest < Minitest::Test
       name: "submit_all leaves out the first value",
       from: "submit_from(values, 0)",
       to: "submit_from(values, 1)",
-      error: "the postcondition `socket.history′ = socket.history + submitted(values.elements, 0)` of `submit_all` does not hold"
+      error: "the postcondition `socket->history′ = socket->history + submitted(values->elements, 0)` of `submit_all` does not hold"
     ),
     Change.new(name: "submit_all leaves out the last value", from: "if i < values.size", to: "if i < values.size - 1", error: SUBMITTED_FROM),
     Change.new(
@@ -413,34 +413,34 @@ class ExamplesTest < Minitest::Test
       name: "diff stops at the end of a",
       from: "while i < a.size || j < b.size",
       to: "while i < a.size",
-      error: "the postcondition `patched(result.elements, words(a.elements)) = words(b.elements)` of `shortest` does not hold"
+      error: "the postcondition `patched(result->elements, words(a->elements)) = words(b->elements)` of `shortest` does not hold"
     ),
     Change.new(
       name: "diff does not keep the first line",
       from: "if i < a.size && j < b.size && same?(a, i, b, j)",
       to: "if i < a.size && j < b.size && i > 0 && same?(a, i, b, j)",
-      error: "the precondition `i < a.size ∧ j < b.size ⇒ words(a.elements)[i] ≠ words(b.elements)[j]` of `delete?` does not hold"
+      error: "the precondition `i < a.size ∧ j < b.size ⇒ words(a->elements)[i] ≠ words(b->elements)[j]` of `delete?` does not hold"
     ),
     Change.new(
       name: "delete? always deletes",
       from: "    x <= i + 1\n",
       to: "    true\n",
-      error: "the postcondition `result ⇒ i < a.size ∧ distance(words(a.elements), words(b.elements), i + 1, j) = left - 1` of `delete?` does not hold"
+      error: "the postcondition `result ⇒ i < a.size ∧ distance(words(a->elements), words(b->elements), i + 1, j) = left - 1` of `delete?` does not hold"
     ),
     Change.new(
       name: "delete? takes the insertion where both are of the fewest",
       from: <<~BODY.gsub(/^/, "    "),
-        assert distance(words(a.elements), words(b.elements), i + 1, i + 1 - k) ≤ left - 1 ⇔ x ≤ i + 1
-          by enough(words(a.elements), words(b.elements), left - 1, k, x, i + 1)
+        assert distance(words(a->elements), words(b->elements), i + 1, i + 1 - k) ≤ left - 1 ⇔ x ≤ i + 1
+          by enough(words(a->elements), words(b->elements), left - 1, k, x, i + 1)
         x <= i + 1
       BODY
       to: <<~BODY.gsub(/^/, "    "),
         let other = k - 2
         let y = fronts.fetch(left - 1).fetch(other + b.size)
-        assert first_at(words(a.elements), words(b.elements), left - 1, other, y)
-          by first_of(fronts.elements, words(a.elements), words(b.elements), fronts.size, left - 1, other)
-        assert distance(words(a.elements), words(b.elements), i, i - other) ≤ left - 1 ⇔ y ≤ i
-          by enough(words(a.elements), words(b.elements), left - 1, other, y, i)
+        assert first_at(words(a->elements), words(b->elements), left - 1, other, y)
+          by first_of(fronts->elements, words(a->elements), words(b->elements), fronts.size, left - 1, other)
+        assert distance(words(a->elements), words(b->elements), i, i - other) ≤ left - 1 ⇔ y ≤ i
+          by enough(words(a->elements), words(b->elements), left - 1, other, y, i)
         y > i
       BODY
       error: nil
@@ -449,7 +449,7 @@ class ExamplesTest < Minitest::Test
       name: "search stops a front later",
       from: "while !enough?(a, b, last, fronts.size)",
       to: "while fronts.empty? || !enough?(a, b, last, fronts.size)",
-      error: "the loop invariant `fronts.size ≤ distance(words(a.elements), words(b.elements), 0, 0)` does not hold at the end of the loop"
+      error: "the loop invariant `fronts.size ≤ distance(words(a->elements), words(b->elements), 0, 0)` does not hold at the end of the loop"
     ),
     Change.new(
       name: "advance_at reads a diagonal that has no first",
@@ -467,44 +467,44 @@ class ExamplesTest < Minitest::Test
       name: "back goes over lines that are not the same",
       from: "while i > 0 && i - k > 0 && same?(a, i - 1, b, i - k - 1)",
       to: "while i > 0 && i - k > 0",
-      error: "the loop invariant `distance(words(a.elements), words(b.elements), i, i - k) = distance( words(a.elements), words(b.elements), x, x - k )` does not hold " \
+      error: "the loop invariant `distance(words(a->elements), words(b->elements), i, i - k) = distance( words(a->elements), words(b->elements), x, x - k )` does not hold " \
         "at the end of the loop"
     ),
     Change.new(
       name: "back stops before the first line",
       from: "while i > 0 && i - k > 0 && same?",
       to: "while i > 1 && i - k > 0 && same?",
-      error: "the postcondition `0 < result ∧ 0 < result - k ⇒ words(a.elements)[result - 1] ≠ words(b.elements)[result - k - 1]` of `back` does not hold"
+      error: "the postcondition `0 < result ∧ 0 < result - k ⇒ words(a->elements)[result - 1] ≠ words(b->elements)[result - k - 1]` of `back` does not hold"
     ),
     Change.new(
       name: "diff does not compare the encodings",
       from: "    raise new MixedEncodings(\"lines of more than one encoding\") if mixed?(a, b)\n",
       to: "",
-      error: "the precondition `prepared(a.elements, b.elements)` of `shortest` does not hold"
+      error: "the precondition `prepared(a->elements, b->elements)` of `shortest` does not hold"
     ),
     Change.new(
       name: "patch does not compare the encodings of the lines but the first",
       from: "if a.fetch(i).encoding != encoding",
       to: "if a.fetch(i).encoding != encoding && i == 0",
-      error: "the postcondition `result ⇔ i < a.size ∧ words(a.elements)[i] = edits.elements[j].line.text` of `next?` does not hold"
+      error: "the postcondition `result ⇔ i < a.size ∧ words(a->elements)[i] = edits->elements[j].line->text` of `next?` does not hold"
     ),
     Change.new(
       name: "patch does not compare the lines",
       from: "    a.fetch(i) == line\n  end\nend\n",
       to: "    true\n  end\nend\n",
-      error: "the postcondition `result ⇔ i < a.size ∧ words(a.elements)[i] = edits.elements[j].line.text` of `next?` does not hold"
+      error: "the postcondition `result ⇔ i < a.size ∧ words(a->elements)[i] = edits->elements[j].line->text` of `next?` does not hold"
     ),
     Change.new(
       name: "patch keeps the lines that are deleted",
       from: "lines << line unless edit.is_a?(Delete)",
       to: "lines << line",
-      error: "the loop invariant `patched(edits.elements.first(j), words(a.elements).first(i)) = words(lines.elements)` does not hold at the end of the loop"
+      error: "the loop invariant `patched(edits->elements.first(j), words(a->elements).first(i)) = words( lines->elements )` does not hold at the end of the loop"
     ),
     Change.new(
       name: "patch returns where no edit is of the last lines",
       from: "      raise new Conflict(\"no edit is of line \#{i + 1}\")\n",
       to: "      return lines\n",
-      error: "the postcondition `words(result.elements) = patched(edits.elements, words(a.elements))` of `applied_to` does not hold"
+      error: "the postcondition `words(result->elements) = patched(edits->elements, words(a->elements))` of `applied_to` does not hold"
     )
   ]
 
@@ -520,7 +520,7 @@ class ExamplesTest < Minitest::Test
       name: "initialize takes one key more",
       from: "@capacity = capacity\n",
       to: "@capacity = capacity + 1\n",
-      error: "the postcondition `self.capacity′ = capacity ∧ keys′ = [] ∧ values′ = {}` of `initialize` does not hold"
+      error: "the postcondition `self->capacity′ = capacity ∧ keys′ = [] ∧ values′ = {}` of `initialize` does not hold"
     ),
     Change.new(
       name: "read does not use the key",

@@ -12,10 +12,10 @@ A client that submits the values of a meter to a server over a socket. `examples
 
 What the specification says:
 
-- `submit(value)` returns with `socket.history′ = socket.history + accepted(put(value))`: the line of the value was sent once, nothing else was sent, and the server answered `OK` to it.
+- `submit(value)` returns with `socket->history′ = socket->history + accepted(put(value))`: the line of the value was sent once, nothing else was sent, and the server answered `OK` to it.
 - `submit_all(values)` returns with the same of each value, in their order: `submitted(values, 0)`.
-- `invariant accepted(login(token)) ⊑ socket.history`: the server has accepted the token before anything else is sent. `connect` logs in, and `new Client` takes a socket that has logged in only.
-- `constraint socket.history ⊑ socket.history′`: what is sent is not taken back, also where a method raises.
+- `invariant accepted(login(token)) ⊑ socket->history`: the server has accepted the token before anything else is sent. `connect` logs in, and `new Client` takes a socket that has logged in only.
+- `constraint socket->history ⊑ socket->history′`: what is sent is not taken back, also where a method raises.
 - Where `submit` raises `Refused`, the value was sent, and the server answered something else.
 
 What it does not say:
@@ -37,18 +37,18 @@ Each row is one change of `client.parfeb`. `parfe check` rejects each of them, a
 
 | Change | Rejected by |
 | --- | --- |
-| `submit` sends nothing | `raises Refused ensures socket.history + [Event(:sent, put(value))] ⊑ socket.history′`; the postcondition does not hold either |
-| `submit` sends the value twice | `ensures socket.history′ = socket.history + accepted(put(value))` |
+| `submit` sends nothing | `raises Refused ensures socket->history + [Event(:sent, put(value))] ⊑ socket->history′`; the postcondition does not hold either |
+| `submit` sends the value twice | `ensures socket->history′ = socket->history + accepted(put(value))` |
 | `submit` sends another value | the same clause of `raises Refused`; the postcondition does not hold either |
 | `submit` sends no newline | the same clause of `raises Refused`; the postcondition does not hold either |
 | `submit` prints another line to the socket, by `IO#puts` | the invariant: `IO#puts` does not say what it does to `history`, which is not known after it |
-| `submit` does not wait for the answer | `ensures socket.history′ = socket.history + accepted(put(value))` |
+| `submit` does not wait for the answer | `ensures socket->history′ = socket->history + accepted(put(value))` |
 | `submit` ignores the answer | the same postcondition |
 | `submit` returns where the server has closed the connection | the same postcondition |
 | `submit` returns where the connection fails | the same postcondition |
 | `submit` sends a refused value again | the same postcondition |
-| `connect` does not log in | `requires accepted(login(token)) ⊑ connection.history` of `new Client` |
+| `connect` does not log in | `requires accepted(login(token)) ⊑ connection->history` of `new Client` |
 | `connect` ignores the answer | the same precondition |
-| `submit_all` leaves out the first value | `ensures socket.history′ = socket.history + submitted(values.elements, 0)` |
+| `submit_all` leaves out the first value | `ensures socket->history′ = socket->history + submitted(values->elements, 0)` |
 | `submit_all` leaves out the last value | the postcondition of the private method that it calls, which says the same from an index on |
 | `submit_all` submits the last value first | the same postcondition |

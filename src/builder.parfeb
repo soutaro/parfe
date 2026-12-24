@@ -342,12 +342,12 @@ module Parfe
       let needs = new Set⟨::Parfe::LoadOrder::Need⟩()
       var index = 0
       while index < dependencies.size
-        invariant ∀ n ∈ needs.elements. n.file ∈ files.elements ∧ n.needed ∈ files.elements
+        invariant ∀ n ∈ needs->elements. n.file ∈ files->elements ∧ n.needed ∈ files->elements
         decreases dependencies.size - index
         let needed = dependencies.fetch(index)
         var position = 0
         while position < needed.size
-          invariant ∀ n ∈ needs.elements. n.file ∈ files.elements ∧ n.needed ∈ files.elements
+          invariant ∀ n ∈ needs->elements. n.file ∈ files->elements ∧ n.needed ∈ files->elements
           decreases needed.size - position
           let dependency = needed.fetch(position)
           if files.include?(index) && files.include?(dependency)

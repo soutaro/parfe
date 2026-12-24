@@ -78,7 +78,7 @@ module RBS
           resolved(d2, a2, name, ctx) = resolved(d, a, name, ctx)
 
       def initialize(names :: unique Set⟨TypeName⟩, aliases :: unique Hash⟨TypeName, Alias⟩) → void
-        requires ∀ x ∈ aliases.entries. x ∉ names.elements ∧ x.kind = :class
+        requires ∀ x ∈ aliases->entries. x ∉ names->elements ∧ x.kind = :class
 
       pure def resolve(type_name :: TypeName, context: :: Context?) → TypeName?
         ensures result = resolved(declared, aliases, type_name, context)
@@ -92,7 +92,7 @@ module RBS
       # edit of them
       pure def resolve_with_dependencies(type_name :: TypeName, context: :: Context?) → Resolution
         ensures result.type_name = resolved(declared, aliases, type_name, context)
-        ensures depends_only(declared, aliases, result.names.elements, type_name, context)
+        ensures depends_only(declared, aliases, result.names->elements, type_name, context)
 
       # The rules that `depends_only` is written with follow, which the proofs read. What they give is what `unchanged`
       # says, so a reviewer does not need to read them.

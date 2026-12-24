@@ -590,9 +590,26 @@ module Parfe
         node ? node.pure && method.overloads.size == 1 && method_type.block.nil? && value && parameters.requireds.empty? && parameters.optionals.empty? && parameters.rest.nil? && parameters.required_keywords.empty? && parameters.optional_keywords.empty? && parameters.keyword_rest.nil? : false
       end
 
-      # The field that a reader or a field of `data` of the type reads, or the observer of the state of an object. The
-      # type can be a refinement or an alias of a class.
-      def accessor(subject :: Types::ty, name :: Symbol, depth = DEPTH :: Integer) → Accessor?
+      # The field that a reader or a field of `data` of the type reads, or the observer of the state of an object, as
+      # `xs.size`. The type can be a refinement or an alias of a class.
+      def accessor(subject :: Types::ty, name :: Symbol) → Accessor?
+        modifies self
+        accessor_of(subject, name, false, DEPTH)
+      end
+
+      # The model of the state of the objects of the type, as `xs->elements`
+      def model_accessor(subject :: Types::ty, name :: Symbol) → Accessor?
+        modifies self
+        accessor_of(subject, name, true, DEPTH)
+      end
+
+      # What the name alone reads of `self`: a model, or a reader, as `size` in the contracts of `Array`
+      private def own_accessor(subject :: Types::ty, name :: Symbol) → Accessor?
+        modifies self
+        model_accessor(subject, name) || accessor(subject, name)
+      end
+
+      private def accessor_of(subject :: Types::ty, name :: Symbol, modelled :: bool, depth :: Integer) → Accessor?
         modifies self
         decreases depth
         if depth <= 0
@@ -601,9 +618,9 @@ module Parfe
         let receiver_type =
           case subject
           when Types::Refinement
-            return accessor(subject.base, name, depth - 1)
+            return accessor_of(subject.base, name, modelled, depth - 1)
           when Types::Alias
-            return accessor(@definitions.expand(subject), name, depth - 1)
+            return accessor_of(@definitions.expand(subject), name, modelled, depth - 1)
           when Types::Union
             # The objects of a class that differ in who changes them, as a new array and a frozen one, whose state is
             # read where it is, as the frozen one keeps its state
@@ -611,7 +628,7 @@ module Parfe
             let same = first.is_a?(Types::ClassInstance) && subject.types.all? do |member|
               member.is_a?(Types::ClassInstance) && member.name == first.name && member.arguments == first.arguments
             end
-            return same && first.is_a?(Types::ClassInstance) ? accessor(first.with(ownership: nil), name, depth - 1) : nil
+            return same && first.is_a?(Types::ClassInstance) ? accessor_of(first.with(ownership: nil), name, modelled, depth - 1) : nil
           when Types::Tuple
             # A tuple is a frozen array of its members
             new Types::ClassInstance(name: [:Array], arguments: [Types.union(subject.types)], ownership: :frozen)
@@ -623,7 +640,7 @@ module Parfe
         end
         @subtyping.ancestors(receiver_type).each do |ancestor|
           let definition = @definitions.class_definition(ancestor.name)
-          let declared_model = definition ? definition.models[name] : nil
+          let declared_model = definition && modelled ? definition.models[name] : nil
           let modeled = declared_model ? declared_model.variable : nil
           let declared = declared_model ? declared_model.type : nil
           if definition && declared_model && modeled
@@ -637,17 +654,17 @@ module Parfe
             let field_type = Types.substitute(found.type, mapping)
             if declared && element_type(declared) && element_type(found.type).nil?
               # A sequence is the elements of the `Array` of the instance variable
-              let inner = accessor(field_type, :elements, depth - 1)
+              let inner = accessor_of(field_type, :elements, true, depth - 1)
               return inner ? new Accessor(family: family, type: Types.substitute(declared, mapping), model: true, inner: inner) : nil
             end
             if declared && map_types(declared) && map_types(found.type).nil?
               # A map is the entries of the `Hash` of the instance variable
-              let inner = accessor(field_type, :entries, depth - 1)
+              let inner = accessor_of(field_type, :entries, true, depth - 1)
               return inner ? new Accessor(family: family, type: Types.substitute(declared, mapping), model: true, inner: inner) : nil
             end
             if declared && set_members(declared) && set_members(found.type).nil?
               # A set is the members of the `Set` of the instance variable
-              let inner = accessor(field_type, :elements, depth - 1)
+              let inner = accessor_of(field_type, :elements, true, depth - 1)
               return inner ? new Accessor(family: family, type: Types.substitute(declared, mapping), model: true, inner: inner) : nil
             end
             return new Accessor(family: family, type: field_type, model: true)
@@ -671,7 +688,7 @@ module Parfe
             end
             return new Accessor(family: state, type: Types.substitute(declared, mapping), observer: function, fixed: fixed, model: true)
           end
-          let method = definition ? definition.methods[name] : nil
+          let method = definition && !modelled ? definition.methods[name] : nil
           let attribute = method ? method.attribute : nil
           if definition && method
             if observed?(definition.name) && observer?(method)
@@ -1131,8 +1148,8 @@ module Parfe
           when AST::Spec::Variable
             let variable = scope.variables[node.name]
             let receiver = scope.receiver
-            # A name that is not a variable is a reader of `self`, as `size` in the contracts of `Array`
-            let reader = variable.nil? && receiver ? accessor(receiver.type, node.name) : nil
+            # A name that is not a variable is a model or a reader of `self`, as `size` in the contracts of `Array`
+            let reader = variable.nil? && receiver ? own_accessor(receiver.type, node.name) : nil
             let defined = variable.nil? && receiver && reader.nil? ? defined_method(receiver.type, node.name) : nil
             if receiver && reader
               if reader.model
@@ -1185,8 +1202,9 @@ module Parfe
             let subject = node.subject
             if subject.is_a?(AST::Spec::Variable) && scope.variables.key?(subject.name)
               let receiver = scope.receiver
-              let hidden = receiver && (accessor(receiver.type, subject.name) || defined_method(receiver.type, subject.name))
-              let hint = hidden ? "`self.#{subject.name}′` for that of `self`" : "`#{subject.name}`, or `′` after what is read of it, as `xs.size′`"
+              let modelled = receiver && model_accessor(receiver.type, subject.name)
+              let hidden = modelled || (receiver && (accessor(receiver.type, subject.name) || defined_method(receiver.type, subject.name)))
+              let hint = hidden ? "`self#{modelled ? "->" : "."}#{subject.name}′` for that of `self`" : "`#{subject.name}`, or `′` after what is read of it, as `xs.size′`"
               error("`#{subject.name}′` is the variable `#{subject.name}`, which does not change: write #{hint}", node.location)
               return nil
             end
@@ -1336,6 +1354,9 @@ module Parfe
         unless object
           return nil
         end
+        if node.model
+          return model_value(node, receiver, object, scope)
+        end
         let elements = element_type(object.type)
         if elements
           return sequence_call(node, object, elements, scope, labels)
@@ -1366,22 +1387,63 @@ module Parfe
         unless found
           let common = common_read(object.type, node.name, scope.state, object.term, node.name_location)
           unless common
+            # `.` is of the methods and of the fields, and `->` of the models, whose value is read after the error, so
+            # that all of them are reported
+            if model_accessor(object.type, node.name) || common_model(object.type, node.name, scope.state, object.term)
+              error("`#{node.name}` is a model of `#{object.type}`: write `#{receiver.location.text}->#{node.name}`", node.name_location)
+              return model_value(node, receiver, object, scope)
+            end
             error("`#{node.name}` of `#{object.type}` is not a reader, a field of `data`, or a method with a formula", node.name_location)
             return nil
           end
-          let modelled = plain_members(object.type).freeze.any? do |member|
-            let member_accessor = accessor(member, node.name)
-            member_accessor ? member_accessor.model : false
-          end
-          if modelled
-            @ghost_reads += 1
-          end
           return common
         end
-        if found.model
-          @ghost_reads += 1
-        end
         new Bound(term: found.read(scope.state, object.term), type: found.type)
+      end
+
+      # `cart->state`, the model of the object, `object`, that `receiver` writes
+      private def model_value(node :: AST::Spec::Call, receiver :: AST::Spec::node, object :: Bound, scope :: SpecScope) → Bound?
+        modifies self
+        let found = model_accessor(object.type, node.name)
+        let read = found ? new Bound(term: found.read(scope.state, object.term), type: found.type) : common_model(object.type, node.name, scope.state, object.term)
+        unless read
+          let hint = accessor(object.type, node.name) || defined_method(object.type, node.name) ? ": write `#{receiver.location.text}.#{node.name}`" : ""
+          error("`#{node.name}` is not a model of `#{object.type}`#{hint}", node.name_location)
+          return nil
+        end
+        @ghost_reads += 1
+        read
+      end
+
+      # The model that each class of a union has, of the object in the state, or nil where one does not have it
+      private def common_model(subject :: Types::ty, name :: Symbol, locals :: Locals, object :: SMT::term) → Bound?
+        modifies self
+        let all = plain_members(subject)
+        let classes = all.filter_map { |member| member.is_a?(Types::ClassInstance) ? member : nil }.freeze
+        unless classes.size > 1 && classes.size == all.size
+          return nil
+        end
+        let found = new Array⟨Bound⟩()
+        classes.each do |member|
+          let read = model_accessor(member, name)
+          unless read
+            return nil
+          end
+          found << new Bound(term: read.read(locals, object), type: read.type)
+        end
+        chosen(classes, found.freeze, object)
+      end
+
+      # The value that is of the class of the object, of those of the classes
+      private pure def chosen(classes :: frozen Array⟨Types::ClassInstance⟩, values :: frozen Array⟨Bound⟩, object :: SMT::term) → Bound
+        var term = values.fetch(-1).term
+        var index = classes.size - 2
+        while index >= 0
+          decreases index
+          term = SMT.condition(instance_of(classes.fetch(index).name, object), values.fetch(index).term, term)
+          index -= 1
+        end
+        new Bound(term: term, type: Types.union(values.map { |each| each.type }))
       end
 
       # A reader, a field of `data`, or a method with a formula without parameters that each class of a union has, as
@@ -1425,15 +1487,7 @@ module Parfe
             found << value
           end
         end
-        let reads = found.map { |each| each.term }
-        var term = reads.fetch(-1)
-        var index = classes.size - 2
-        while index >= 0
-          decreases index
-          term = SMT.condition(instance_of(classes.fetch(index).name, object), reads.fetch(index), term)
-          index -= 1
-        end
-        new Bound(term: term, type: Types.union(found.map { |each| each.type }))
+        chosen(classes, found.freeze, object)
       end
 
       # --- Blocks
@@ -1562,7 +1616,7 @@ module Parfe
         # The text of a frozen string, as one of a literal, is read where it is
         let found_type = found ? found.type : nil
         let string_type = found_type.is_a?(Types::ClassInstance) && found_type.name == [:String] ? found_type : new Types::ClassInstance(name: [:String], arguments: [])
-        let read = accessor(string_type, :text)
+        let read = model_accessor(string_type, :text)
         unless found && read
           return nil
         end
@@ -1715,7 +1769,7 @@ module Parfe
         let elements = element_type(sequence.type)
         unless elements
           let text = domain.location.text
-          let hint = accessor(sequence.type, :elements) ? ": write `#{text}.elements`" : ""
+          let hint = model_accessor(sequence.type, :elements) ? ": write `#{text}->elements`" : ""
           error("`#{text}` is `#{sequence.type}`, which is not a sequence#{hint}", domain.location)
           return nil
         end
@@ -1810,7 +1864,7 @@ module Parfe
       # A map of the specifications, `map⟨K, V⟩`, is a value that does not change: `{k => v}`, `{}`, `m[k]`, which is
       # nil where `k` is not a key, `k ∈ m`, and `m + {k => v}`, which has `v` for `k`. A map has no nil values: `m[k]`
       # of a key that a map does not have is nil, and `m + {k => nil}` does not have `k`. The entries of a `Hash` are
-      # one, `h.entries`, which is of its state. Z3 reads a map as an array of the values, of nil where it has no key.
+      # one, `h->entries`, which is of its state. Z3 reads a map as an array of the values, of nil where it has no key.
 
       # The types of the keys and of the values of a map, or nil for another type
       pure def map_types(subject :: Types::ty) → [Types::ty, Types::ty]?
@@ -1850,7 +1904,7 @@ module Parfe
           else
             nil
           end
-        let reader = array ? accessor(array, :elements) : nil
+        let reader = array ? model_accessor(array, :elements) : nil
         reader ? reader.read(scope.state, key.term) : key.term
       end
 
@@ -2079,7 +2133,7 @@ module Parfe
       def string_text(subject :: Types::ty, state :: Locals, value :: SMT::term) → SMT::term?
         modifies self
         let found = plain_members(subject)
-        let read = accessor(subject, :text)
+        let read = model_accessor(subject, :text)
         unless read && !found.empty? && found.all? { |member| member.is_a?(Types::ClassInstance) && member.name == [:String] }
           return nil
         end
@@ -2140,13 +2194,13 @@ module Parfe
         end
       end
 
-      # How the text of a value that is not one is written: `memo.text` of a `String`, and `n.to_s` of an integer
+      # How the text of a value that is not one is written: `memo->text` of a `String`, and `n.to_s` of an integer
       private def text_hint(node :: AST::Spec::node, subject :: Types::ty) → view String
         modifies self
         let simple = node.is_a?(AST::Spec::Variable) || node.is_a?(AST::Spec::Call) || node.is_a?(AST::Spec::Post) || node.is_a?(AST::Spec::Result)
         let written = simple ? node.location.text : "(#{node.location.text})"
-        if accessor(subject, :text)
-          return ": write `#{written}.text`"
+        if model_accessor(subject, :text)
+          return ": write `#{written}->text`"
         end
         if @subtyping.subtype?(subject, new Types::ClassInstance(name: [:Integer], arguments: []))
           return ": write `#{written}.to_s`"
@@ -2217,7 +2271,7 @@ module Parfe
           return nil
         end
         ([[left, node.left], [right, node.right]] :: frozen Array⟨[Bound, AST::Spec::node]⟩).each do |bound, operand|
-          if accessor(bound.type, :text)
+          if model_accessor(bound.type, :text)
             # `+` of two strings is of their texts
             error("`#{operand.location.text}` is `#{bound.type}`, which is not a text#{text_hint(operand, bound.type)}", operand.location)
             return nil
@@ -2345,7 +2399,7 @@ module Parfe
           let elements = element_type(sequence.type)
           unless elements
             let text = domain.location.text
-            let hint = accessor(sequence.type, :elements) ? ": write `#{text}.elements`" : ""
+            let hint = model_accessor(sequence.type, :elements) ? ": write `#{text}->elements`" : ""
             error("`#{text}` is `#{sequence.type}`, which is not a sequence, a set, a map, or a range of integers#{hint}", domain.location)
             return nil
           end
@@ -2411,7 +2465,7 @@ module Parfe
         let elements = element_type(sequence.type)
         unless elements
           let text = domain.location.text
-          let hint = accessor(sequence.type, :elements) ? ": write `#{text}.elements`" : ""
+          let hint = model_accessor(sequence.type, :elements) ? ": write `#{text}->elements`" : ""
           error("`#{text}` is `#{sequence.type}`, which is not a sequence#{hint}", domain.location)
           return nil
         end
@@ -4192,7 +4246,7 @@ module Parfe
           new AST::Spec::Binary(operator: :"⇔", left: result_node, right: term, location: term.location)
         elsif array_elements(return_type)
           # The formula of a method that returns an `Array` is the sequence of the elements of the array
-          let elements = new AST::Spec::Call(receiver: result_node, name: :elements, name_location: term.location, arguments: [], location: term.location)
+          let elements = new AST::Spec::Call(receiver: result_node, name: :elements, name_location: term.location, arguments: [], location: term.location, model: true)
           new AST::Spec::Comparison(operands: [elements, term], operators: [:"="], location: term.location)
         else
           new AST::Spec::Comparison(operands: [result_node, term], operators: [:"="], location: term.location)

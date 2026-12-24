@@ -81,8 +81,8 @@ module RBS
         names :: unique Set⟨TypeName⟩,
         module_aliases :: unique Hash⟨TypeName, Alias⟩
       ) → void
-        requires ∀ x ∈ module_aliases.entries. x ∉ names.elements ∧ x.kind = :class
-        ensures  declared′ = names.elements ∧ aliases′ = module_aliases.entries
+        requires ∀ x ∈ module_aliases->entries. x ∉ names->elements ∧ x.kind = :class
+        ensures  declared′ = names->elements ∧ aliases′ = module_aliases->entries
 
       # What the name resolves to in the context. A module of the context that is not declared stops the program, where
       # the resolution reads it: RBS expects the modules of a context to be declared.
@@ -104,7 +104,7 @@ module RBS
       # edit of them
       pure def resolve_with_dependencies(type_name :: TypeName, context: :: Context?) → Resolution
         ensures result.type_name = resolved(declared, aliases, type_name, context)
-        ensures depends_only(declared, aliases, result.names.elements, type_name, context)
+        ensures depends_only(declared, aliases, result.names->elements, type_name, context)
 
       # The rules that `depends_only` is written with follow, which the proofs read. What they give is what `unchanged`
       # says, so a reviewer does not need to read them.

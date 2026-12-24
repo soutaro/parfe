@@ -35,8 +35,8 @@ module Meter
     private def submit_from(values :: view Array⟨Integer⟩, i :: Integer) → void
       requires 0 ≤ i
       modifies socket
-      raises   Refused, IOError, SystemCallError ensures socket.history ⊑ socket.history′
-      ensures  socket.history′ = socket.history + submitted(values.elements, i)
+      raises   Refused, IOError, SystemCallError ensures socket->history ⊑ socket->history′
+      ensures  socket->history′ = socket->history + submitted(values->elements, i)
       decreases values.size - i
       if i < values.size
         submit(values.fetch(i))

@@ -25,7 +25,7 @@ module Parfe
     # The proofs trust the method for the reason
     measure trusts(method :: AST::DefNode, reason :: reason) → bool ≜
       (reason = :trusted ∧ method.trusted) ∨ (reason = :redefine ∧ method.modifier = :redefine) ∨
-        (reason = :decreases ∧ ∃ clause ∈ method.contract.elements. trusted_end(clause))
+        (reason = :decreases ∧ ∃ clause ∈ method.contract->elements. trusted_end(clause))
 
     # The class, the module, the `data`, or the interface `name`, which is in `outer`, or at the top of a file
     data Namespace(outer :: Namespace?, name :: Symbol)
@@ -47,14 +47,14 @@ module Parfe
       | node is AST::DefNode ∧ trusts(node, reason) ⟹ trusted_of(node, namespace, reason) = [Declared(namespace, node)]
       | node is AST::DefNode ∧ ¬trusts(node, reason) ⟹ trusted_of(node, namespace, reason) = []
       | node is AST::ClassNode ∨ node is AST::ModuleNode ∨ node is AST::DataNode ∨ node is AST::InterfaceNode ⟹
-        trusted_of(node, namespace, reason) = trusted_in(node.body.body.elements, Namespace(namespace, node.name), reason)
+        trusted_of(node, namespace, reason) = trusted_in(node.body.body->elements, Namespace(namespace, node.name), reason)
       | ¬(node is AST::DefNode ∨ node is AST::ClassNode ∨ node is AST::ModuleNode ∨ node is AST::DataNode ∨ node is AST::InterfaceNode) ⟹
         trusted_of(node, namespace, reason) = []
 
     # The methods of the files that the proofs trust for the reason
     least function trusted_by(programs :: seq⟨AST::ProgramNode⟩, reason :: reason) → seq⟨Declared⟩ | nil
       | trusted_by([], reason) = []
-      | trusted_in(program.statements.body.elements, nil, reason) = found ∧ found ≠ nil ⟹
+      | trusted_in(program.statements.body->elements, nil, reason) = found ∧ found ≠ nil ⟹
         trusted_by(programs + [program], reason) = trusted_by(programs, reason) + found
 
     # --- The code without a specification
@@ -73,8 +73,8 @@ module Parfe
     # The files with code at the top, in their order
     least function with_code(programs :: seq⟨AST::ProgramNode⟩) → seq⟨AST::ProgramNode⟩ | nil
       | with_code([]) = []
-      | has_code(program.statements.body.elements) ⟹ with_code(programs + [program]) = with_code(programs) + [program]
-      | ¬has_code(program.statements.body.elements) ⟹ with_code(programs + [program]) = with_code(programs)
+      | has_code(program.statements.body->elements) ⟹ with_code(programs + [program]) = with_code(programs) + [program]
+      | ¬has_code(program.statements.body->elements) ⟹ with_code(programs + [program]) = with_code(programs)
 
     # --- The report
 
@@ -111,13 +111,13 @@ module Parfe
       called :: frozen Array⟨Called⟩,
       loops :: frozen Array⟨Location⟩
     ) → Report
-      ensures result.specifications.elements = specifications.elements
-      ensures result.trusted.elements = trusted_by(specifications.elements + implementations.elements, :trusted)
-      ensures result.redefined.elements = trusted_by(specifications.elements + implementations.elements, :redefine)
-      ensures result.decreasing.elements = trusted_by(specifications.elements + implementations.elements, :decreases)
-      ensures [row.location | row ∈ result.loops.elements] = loops.elements
-      ensures result.called.elements = called.elements
-      ensures result.unspecified.elements = with_code(implementations.elements)
+      ensures result.specifications->elements = specifications->elements
+      ensures result.trusted->elements = trusted_by(specifications->elements + implementations->elements, :trusted)
+      ensures result.redefined->elements = trusted_by(specifications->elements + implementations->elements, :redefine)
+      ensures result.decreasing->elements = trusted_by(specifications->elements + implementations->elements, :decreases)
+      ensures [row.location | row ∈ result.loops->elements] = loops->elements
+      ensures result.called->elements = called->elements
+      ensures result.unspecified->elements = with_code(implementations->elements)
 
     # The lines of the report, with the paths of the files as the project shows them
     pure def self.lines(project :: Project, report :: Report) → fresh Array⟨view String⟩

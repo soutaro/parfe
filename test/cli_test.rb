@@ -441,7 +441,7 @@ class CLITest < Minitest::Test
           prelude               Integer#==(other)          pure → bool
                                                            ensures result ⇔ self = other
           prelude               Kernel#puts(*objects)      → nil
-                                                           calls to_ary, to_s of objects.elements
+                                                           calls to_ary, to_s of objects->elements
                                                            raises IOError, SystemCallError
 
         Thin specifications:

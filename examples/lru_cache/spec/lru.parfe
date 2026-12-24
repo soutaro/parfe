@@ -50,7 +50,7 @@ module LRU
     invariant distinct(keys) ∧ members(keys) = values.keys
 
     def initialize(capacity :: Integer where capacity ≥ 1) → void
-      ensures self.capacity′ = capacity ∧ keys′ = [] ∧ values′ = {}
+      ensures self->capacity′ = capacity ∧ keys′ = [] ∧ values′ = {}
 
     pure def size → Integer ≜ keys.size
 

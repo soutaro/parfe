@@ -25,7 +25,7 @@ What proves it:
 What it cannot say, or says in another way:
 
 - `==` says whether two strings have the same text where they are of one encoding, and a character of the source is of the encoding of the source, which the literal `","` is not known to be of, so `c == ","` gives no fact where it is false. `same?` asks `include?` instead, whose contract says whether a string of the size of another is that text.
-- A comprehension does not have another in its term, so the texts of the fields of each row, `[[field.text | field ∈ row.elements] | row ∈ rows]`, are the measures `texts` and `table`.
+- A comprehension does not have another in its term, so the texts of the fields of each row, `[[field->text | field ∈ row->elements] | row ∈ rows]`, are the measures `texts` and `table`.
 - `decode` is one method: it is `pure` and returns a new array, `fresh Array⟨row⟩`, which it could not where it gave its arrays to a method that changes them, as a `pure` method calls no such method, and an array that is given to one is not known to be new after it. A class that keeps the arrays, with a method for a character, would do: a `pure` method calls the methods that change an object that it creates.
 - The contracts of `String` are of strings that are valid in their encoding, and so are those of `encode` and `decode`.
 
@@ -43,14 +43,14 @@ Each row is one change of `csv.parfeb`, and "Rejected by" is the clause of the f
 
 | Change | Rejected by |
 | --- | --- |
-| `quoted` writes a quote once | the loop invariant `out.text = doubled(cell.text.first(i))` of `quoted` |
-| `quoted` writes nothing of an empty field | `ensures result.text = field(cell.text)` of `quoted` |
-| `mark` takes a carriage return for another character | `ensures result = :return ⇔ c.text = "\r"` of `mark` |
-| `line` writes a comma before the first field too | the loop invariant `out.text = fields(texts(row.elements.first(i)))` of `line` |
-| `encode` leaves out the last newline | the loop invariant `out.text = written(table(rows.elements.first(i)))` of `encode` |
-| `decode` leaves out the quote that two quotes are | `assert reads(source.text, i + 1, rows.elements, cells.elements, part.text, :quoted)` |
+| `quoted` writes a quote once | the loop invariant `out->text = doubled(cell->text.first(i))` of `quoted` |
+| `quoted` writes nothing of an empty field | `ensures result->text = field(cell->text)` of `quoted` |
+| `mark` takes a carriage return for another character | `ensures result = :return ⇔ c->text = "\r"` of `mark` |
+| `line` writes a comma before the first field too | the loop invariant `out->text = fields(texts(row->elements.first(i)))` of `line` |
+| `encode` leaves out the last newline | the loop invariant `out->text = written(table(rows->elements.first(i)))` of `encode` |
+| `decode` leaves out the quote that two quotes are | `assert reads(source->text, i + 1, rows->elements, cells->elements, part->text, :quoted)` |
 | `decode` reads a quote in a field without quotes | the same `assert` |
-| `decode` reads an empty line as an empty field | `assert ended(reading(rows.elements, cells.elements, part.text, place)) = texts(cells.elements) + [part.text]` |
-| `decode` keeps the fields of the line before | `assert reads(source.text, i + 1, rows.elements, cells.elements, part.text, :start)` |
-| `decode` leaves out a last line without a newline | `ensures table(result.elements) = read(source.text)` of `decode` |
-| `decode` reads a quoted field without its end | `raises Malformed when read(source.text) = nil` of `decode` |
+| `decode` reads an empty line as an empty field | `assert ended(reading(rows->elements, cells->elements, part->text, place)) = texts(cells->elements) + [part->text]` |
+| `decode` keeps the fields of the line before | `assert reads(source->text, i + 1, rows->elements, cells->elements, part->text, :start)` |
+| `decode` leaves out a last line without a newline | `ensures table(result->elements) = read(source->text)` of `decode` |
+| `decode` reads a quoted field without its end | `raises Malformed when read(source->text) = nil` of `decode` |

@@ -34,6 +34,6 @@ module Ledger
 
     # One line for each entry
     pure def statement → fresh Array⟨String⟩
-      ensures [text.text | text ∈ result.elements] = [line(entry) | entry ∈ entries]
+      ensures [text->text | text ∈ result->elements] = [line(entry) | entry ∈ entries]
   end
 end

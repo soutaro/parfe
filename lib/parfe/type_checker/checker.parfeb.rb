@@ -1653,13 +1653,13 @@ module Parfe
         if size && observed
           current = current.assume(::Parfe::TypeChecker::SMT.equality(observed.read(current, ::Parfe::TypeChecker::SMT.named(name)), @verifier.integer_value(size)))
         end
-        contents = elements && fresh_type.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? @verifier.accessor(fresh_type, :elements) : nil
+        contents = elements && fresh_type.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? @verifier.model_accessor(fresh_type, :elements) : nil
         if elements && contents
           current = current.assume(::Parfe::TypeChecker::SMT.equality(contents.read(current, ::Parfe::TypeChecker::SMT.named(name)), @verifier.sequence_value(elements)))
         end
         # The entries of a hash whose keys are compared by identity
         keyed = entries && fresh_type.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && hashed_by_identity?(fresh_type.arguments[0] || unknown_type)
-        mapped = keyed ? @verifier.accessor(fresh_type, :entries) : nil
+        mapped = keyed ? @verifier.model_accessor(fresh_type, :entries) : nil
         if entries && keyed && mapped
           current = current.assume(::Parfe::TypeChecker::SMT.equality(mapped.read(current, ::Parfe::TypeChecker::SMT.named(name)), @verifier.map_value(entries)))
         end
@@ -1755,7 +1755,7 @@ module Parfe
         ty = ::Parfe::TypeChecker::Types::Tuple.new(types: types)
         value = ::Parfe::TypeChecker::SMT.named(@values.fresh("tuple".freeze, ty))
         # The tuple is frozen with its members, which are its elements
-        contents = @verifier.accessor(ty, :elements)
+        contents = @verifier.model_accessor(ty, :elements)
         if elements && contents
           current = current.assume(::Parfe::TypeChecker::SMT.equality(contents.read(current, value), @verifier.sequence_value(elements)))
         end
@@ -2070,7 +2070,7 @@ module Parfe
       private def string_literal(node, locals)
         string_type = class_type(:String)
         text = @verifier.text_value(node.value)
-        written = text ? @verifier.accessor(string_type, :text) : nil
+        written = text ? @verifier.model_accessor(string_type, :text) : nil
         unless text && written
           literal = ::Parfe::TypeChecker::Typed.new(type: string_type, locals: locals)
           return freeze_call(node, string_type, nil, literal, node.location, nil) || literal
@@ -2110,7 +2110,7 @@ module Parfe
           end
           texts << text
         end
-        written = @verifier.accessor(string.type, :text)
+        written = @verifier.model_accessor(string.type, :text)
         unless value && written
           return string
         end
@@ -2418,7 +2418,7 @@ module Parfe
         value = typed.value
         # The variables of a tuple that can be nil are nil of it
         nilable = members(typed.type).any? { |member| member.is_a?(::Parfe::TypeChecker::Types::Nil) }
-        contents = tuple.is_a?(::Parfe::TypeChecker::Types::Tuple) && !nilable ? @verifier.accessor(tuple, :elements) : nil
+        contents = tuple.is_a?(::Parfe::TypeChecker::Types::Tuple) && !nilable ? @verifier.model_accessor(tuple, :elements) : nil
         unless tuple.is_a?(::Parfe::TypeChecker::Types::Tuple) && value && contents && node.rights.empty?
           return locals
         end
@@ -4161,7 +4161,7 @@ module Parfe
           return nil
         end
         only = types[0]
-        reader = only ? @verifier.accessor(only, :elements) : nil
+        reader = only ? @verifier.model_accessor(only, :elements) : nil
         reader ? reader.read(locals, array) : nil
       end
 
@@ -6789,7 +6789,10 @@ module Parfe
                   whole = true
                 end
               when ::Parfe::AST::Spec::Call
-                error("`#{target.location.text}` is not a model of a parameter", target.location)
+                object = target.receiver
+                arrow = model_target(target.with(model: true), definition.name, locals).is_a?(::Parfe::AST::Spec::InstanceVariable)
+                hint = arrow && object ? ": write `#{object.location.text}->#{target.name}`" : "".freeze
+                error("`#{target.location.text}` is not a model of a parameter#{hint}", target.location)
               when ::Parfe::AST::Spec::InstanceVariable
                 receiver = target.receiver
                 case receiver
@@ -6858,7 +6861,7 @@ module Parfe
       end
 
       # The target of `modifies` with a model as its instance variable: `state` is `@state` of the class at `owner`, and
-      # `cart.state` is `cart.@state`. `names` gives the types of the parameters: the state of the method, or the values
+      # `cart->state` is `cart.@state`. `names` gives the types of the parameters: the state of the method, or the values
       # of its parameters.
       private def model_target(target, owner, names); names.freeze
         case target
@@ -6867,7 +6870,7 @@ module Parfe
           variable ? ::Parfe::AST::Spec::InstanceVariable.new(receiver: nil, name: variable, location: target.location) : target
         when ::Parfe::AST::Spec::Call
           receiver = target.receiver
-          receiver_type = receiver.is_a?(::Parfe::AST::Spec::Variable) ? name_type(names, receiver.name) : nil
+          receiver_type = target.model && receiver.is_a?(::Parfe::AST::Spec::Variable) ? name_type(names, receiver.name) : nil
           variable = receiver_type.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? @definitions.model_variable(receiver_type.name, target.name) : nil
           variable && receiver.is_a?(::Parfe::AST::Spec::Variable) ? ::Parfe::AST::Spec::InstanceVariable.new(receiver: receiver, name: variable, location: target.location) : target
         else
@@ -8618,12 +8621,12 @@ module Parfe
         ::Parfe::TypeChecker::Types.substitute(subject, @subtyping.mapping(definition.type_parameters, owner ? owner.arguments : [].freeze))
       end
 
-      # The arguments of a call that the rest parameter of the method takes, where `calls m of objects.elements` names
+      # The arguments of a call that the rest parameter of the method takes, where `calls m of objects->elements` names
       # its elements: those after the parameters before it, and those of a splat, which can be of any parameter
       private def rest_arguments(method, target, arguments, values, argument_types)
         node = method.node
         rest = node && node.parameters ? node.parameters.rest : nil
-        variable = target.is_a?(::Parfe::AST::Spec::Call) && target.name == :elements && target.arguments.empty? ? target.receiver : nil
+        variable = target.is_a?(::Parfe::AST::Spec::Call) && target.model && target.name == :elements ? target.receiver : nil
         unless rest.is_a?(::Parfe::AST::RestParameterNode) && variable.is_a?(::Parfe::AST::Spec::Variable) && variable.name == rest.name
           return nil
         end

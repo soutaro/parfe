@@ -69,13 +69,15 @@ module Parfe
       data InstanceVariable(receiver :: InstanceVariable | Variable | nil, name :: Symbol, location :: Location)
       end
 
-      # `xs.size`, `o.paid?`, `xs[i]` (`:[]`), and `signed(entry)` of a measure, whose `receiver` is nil
+      # `xs.size`, `o.paid?`, `xs[i]` (`:[]`), and `signed(entry)` of a measure, whose `receiver` is nil. `model` is of
+      # `xs->elements`, a model of the state of the object, which is not a method.
       data Call(
         receiver :: node?,
         name :: Symbol,
         name_location :: Location,
         arguments :: frozen Array⟨node⟩,
-        location :: Location
+        location :: Location,
+        model = false :: bool
       )
       end
 

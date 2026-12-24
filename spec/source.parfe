@@ -6,8 +6,8 @@ module Parfe
   data Source(
     name :: frozen String,
     content :: frozen String,
-    line_starts :: frozen Array⟨Integer⟩ where line_starts.size > 0 ∧ line_starts.elements[0] = 0 ∧
-      ∀ i ∈ 1...line_starts.size. line_starts.elements[i - 1] < line_starts.elements[i]
+    line_starts :: frozen Array⟨Integer⟩ where line_starts.size > 0 ∧ line_starts->elements[0] = 0 ∧
+      ∀ i ∈ 1...line_starts.size. line_starts->elements[i - 1] < line_starts->elements[i]
   )
     private new
 
@@ -18,8 +18,8 @@ module Parfe
     # after it
     pure def line(pos :: Integer where pos ≥ 0) → Integer
       ensures 1 ≤ result ≤ line_starts.size
-      ensures line_starts.elements[result - 1] ≤ pos
-      ensures result < line_starts.size ⇒ pos < line_starts.elements[result]
+      ensures line_starts->elements[result - 1] ≤ pos
+      ensures result < line_starts.size ⇒ pos < line_starts->elements[result]
 
     # The 0-origin column of the byte offset, counted in bytes
     pure def column(pos :: Integer where pos ≥ 0) → Integer

@@ -91,20 +91,20 @@ module Parfe
 
     # The paths of the declarations, in order
     private pure def declared_paths → fresh Array⟨frozen Array⟨Symbol⟩⟩
-      ensures ∀ path ∈ declared. ∃ found ∈ result.elements. found.elements = path
+      ensures ∀ path ∈ declared. ∃ found ∈ result->elements. found->elements = path
       @declarations.values.map { |declaration| declaration.path }.sort
     end
 
     # The paths of the classes where the mark `unchecked` changes, of those that are marked, or of those that are not, in
     # order
     private pure def boundary_paths(mark :: bool) → fresh Array⟨frozen Array⟨Symbol⟩⟩
-      ensures ∀ path ∈ result.elements. (path.elements ∈ marked ⇔ mark) ∧ boundary(declared, superclasses, marked, path.elements)
-      ensures ∀ path ∈ declared. (path ∈ marked ⇔ mark) ∧ boundary(declared, superclasses, marked, path) ⇒ ∃ found ∈ result.elements. found.elements = path
+      ensures ∀ path ∈ result->elements. (path->elements ∈ marked ⇔ mark) ∧ boundary(declared, superclasses, marked, path->elements)
+      ensures ∀ path ∈ declared. (path ∈ marked ⇔ mark) ∧ boundary(declared, superclasses, marked, path) ⇒ ∃ found ∈ result->elements. found->elements = path
       declared_paths.select { |path| unchecked?(path) == mark && boundary?(path) }
     end
 
     # Whether the mark `unchecked` of the class at the path, which inherits `StandardError`, is not that of its superclass
-    private pure def boundary?(path :: view Array⟨Symbol⟩) → bool ≜ boundary(declared, superclasses, marked, path.elements)
+    private pure def boundary?(path :: view Array⟨Symbol⟩) → bool ≜ boundary(declared, superclasses, marked, path->elements)
       let declaration = @declarations[path]
       let superclass = superclass_path(path)
       if declaration.nil? || superclass.nil? || declaration.kind != :class || !standard_error?(path)
@@ -141,8 +141,8 @@ module Parfe
     # and then in its imports, and the inheritance is not looked at
     private pure def search(names :: view Array⟨Symbol⟩, scopes :: view Array⟨Scope⟩, index :: Integer) → fresh Array⟨Symbol⟩?
       requires names.size ≥ 1 ∧ index ≥ 0
-      ensures  result = nil ⇒ scoped(declared, scopes.elements, names.elements, index) = nil
-      ensures  result ≠ nil ⇒ result.elements = scoped(declared, scopes.elements, names.elements, index)
+      ensures  result = nil ⇒ scoped(declared, scopes->elements, names->elements, index) = nil
+      ensures  result ≠ nil ⇒ result->elements = scoped(declared, scopes->elements, names->elements, index)
       decreases scopes.size - index
       if index >= scopes.size
         return nil
@@ -163,15 +163,15 @@ module Parfe
     # The path from `start` with the names of `names` after the first, where each path is declared, or nil
     private pure def walk(start :: view Array⟨Symbol⟩, names :: view Array⟨Symbol⟩) → fresh Array⟨Symbol⟩?
       requires names.size ≥ 1
-      ensures  start.elements = [names.elements[0]] ∧ result ≠ nil ⇒ result.elements = names.elements
-      ensures  result = nil ⇒ walked(declared, start.elements, names.elements, 1) = nil
-      ensures  result ≠ nil ⇒ result.elements = walked(declared, start.elements, names.elements, 1)
+      ensures  start->elements = [names->elements[0]] ∧ result ≠ nil ⇒ result->elements = names->elements
+      ensures  result = nil ⇒ walked(declared, start->elements, names->elements, 1) = nil
+      ensures  result ≠ nil ⇒ result->elements = walked(declared, start->elements, names->elements, 1)
       var path = start.dup.freeze :: view Array⟨Symbol⟩
       var index = 1
       while true
         invariant 1 ≤ index ≤ names.size
-        invariant walked(declared, start.elements, names.elements, 1) = walked(declared, path.elements, names.elements, index)
-        invariant start.elements = [names.elements[0]] ⇒ path.elements = names.elements.first(index)
+        invariant walked(declared, start->elements, names->elements, 1) = walked(declared, path->elements, names->elements, index)
+        invariant start->elements = [names->elements[0]] ⇒ path->elements = names->elements.first(index)
         decreases names.size - index
         unless @declarations[path]
           return nil
@@ -190,16 +190,16 @@ module Parfe
       # The classes passed, which a chain of superclasses that comes back to one of them does not leave
       let visited = new Hash⟨frozen Array⟨Symbol⟩, bool⟩()
       while true
-        invariant inherits(declared, superclasses, current.elements, ancestor.elements) ⇔ inherits(declared, superclasses, path.elements, ancestor.elements)
-        invariant ∀ seen ∈ visited.entries. seen ≠ ancestor.elements ∧ superclass(declared, superclasses, seen) ≠ nil ∧
-          (superclass(declared, superclasses, seen) ∈ visited.entries ∨ superclass(declared, superclasses, seen) = current.elements)
-        decreases superclasses.keys - visited.entries.keys
+        invariant inherits(declared, superclasses, current->elements, ancestor->elements) ⇔ inherits(declared, superclasses, path->elements, ancestor->elements)
+        invariant ∀ seen ∈ visited->entries. seen ≠ ancestor->elements ∧ superclass(declared, superclasses, seen) ≠ nil ∧
+          (superclass(declared, superclasses, seen) ∈ visited->entries ∨ superclass(declared, superclasses, seen) = current->elements)
+        decreases superclasses.keys - visited->entries.keys
         if current == ancestor
           return true
         end
         unless visited[current].nil?
-          assert ¬inherits(declared, superclasses, current.elements, ancestor.elements)
-            by cycled(declared, superclasses, visited.entries, current.elements, ancestor.elements)
+          assert ¬inherits(declared, superclasses, current->elements, ancestor->elements)
+            by cycled(declared, superclasses, visited->entries, current->elements, ancestor->elements)
           return false
         end
         let parent = superclass_path(current)
@@ -266,8 +266,8 @@ module Parfe
     # one around it, where the first name is declared
     private pure def enclose(names :: view Array⟨Symbol⟩, namespace :: view Array⟨Symbol⟩, size :: Integer) → fresh Array⟨Symbol⟩?
       requires names.size ≥ 1
-      ensures  result = nil ⇒ enclosed(declared, namespace.elements, names.elements, size) = nil
-      ensures  result ≠ nil ⇒ result.elements = enclosed(declared, namespace.elements, names.elements, size)
+      ensures  result = nil ⇒ enclosed(declared, namespace->elements, names->elements, size) = nil
+      ensures  result ≠ nil ⇒ result->elements = enclosed(declared, namespace->elements, names->elements, size)
       decreases size + 1
       if size < 0
         return nil

@@ -139,10 +139,10 @@ class LinkerTest < Minitest::Test
 
   # The callers read the models of the specification, and not the instance variables
   def test_models_of_callers
-    assert_equal [], check(files(main: "let account = new Account\naccount.deposit(10)\nassert account.funds = 10\n"))
-    errors = check(files(main: "let account = new Account\naccount.deposit(10)\nassert account.funds = 11\n"))
+    assert_equal [], check(files(main: "let account = new Account\naccount.deposit(10)\nassert account->funds = 10\n"))
+    errors = check(files(main: "let account = new Account\naccount.deposit(10)\nassert account->funds = 11\n"))
     assert_equal 1, errors.size
-    assert_match(/\Asrc\/main\.parfeb:3:0: cannot prove `account\.funds = 11`, when account\.funds = 10\z/, errors[0])
+    assert_match(/\Asrc\/main\.parfeb:3:0: cannot prove `account->funds = 11`, when account->funds = 10\z/, errors[0])
     implementation = IMPLEMENTATION.sub("add(amount)\n", "add(amount)\n    let size = @memos.size + balance\n")
     assert_equal [], check(files(implementation: implementation))
   end
@@ -152,7 +152,7 @@ class LinkerTest < Minitest::Test
   def test_measures
     measure = "# The balance after a deposit\nmeasure after(funds :: Integer, amount :: Integer) → Integer ≜\n  funds + amount\n\n"
     specification = measure + SPECIFICATION.sub("ensures  funds′ = funds + amount", "ensures  funds′ = after(funds, amount)")
-    main = "let account = new Account\naccount.deposit(10)\nassert account.funds = after(0, 10)\n"
+    main = "let account = new Account\naccount.deposit(10)\nassert account->funds = after(0, 10)\n"
     assert_equal [], check(files(specification: specification, main: main))
     errors = check(files(specification: specification, implementation: IMPLEMENTATION.sub("add(amount)\n", "add(amount + 1)\n")))
     assert_equal 1, errors.size
@@ -228,7 +228,7 @@ class LinkerTest < Minitest::Test
       let log = new Log
       log.add(1)
       log.add(2)
-      assert log.lines = [1, 2]
+      assert log->lines = [1, 2]
       let last = log.last
       assert last = 2
     PARFE
@@ -237,7 +237,7 @@ class LinkerTest < Minitest::Test
     assert_equal 1, errors.size
     assert_match(/\Asrc\/log\.parfeb:10:4: the postcondition `lines′ = lines \+ \[line\]` of `add` does not hold/, errors[0])
     errors = check({ "log.parfe" => specification, "log.parfeb" => implementation, "main.parfeb" => main.sub("[1, 2]", "[2, 1]") })
-    assert_equal ["src/main.parfeb:4:0: cannot prove `log.lines = [2, 1]`"], errors
+    assert_equal ["src/main.parfeb:4:0: cannot prove `log->lines = [2, 1]`"], errors
   end
 
   # A sum over a model of a sequence is what the callers know of the state, and what the implementation keeps
@@ -343,7 +343,7 @@ class LinkerTest < Minitest::Test
       log.add(1)
       log.add(2)
       let doubled = log.doubled
-      assert doubled.elements = [2, 4]
+      assert doubled->elements = [2, 4]
     PARFE
     assert_equal [], check({ "log.parfe" => specification, "log.parfeb" => implementation, "main.parfeb" => main })
     assert_equal(
@@ -353,7 +353,7 @@ class LinkerTest < Minitest::Test
       end
     )
     assert_equal(
-      ["src/main.parfeb:5:0: cannot prove `doubled.elements = [2, 5]`"],
+      ["src/main.parfeb:5:0: cannot prove `doubled->elements = [2, 5]`"],
       check({ "log.parfe" => specification, "log.parfeb" => implementation, "main.parfeb" => main.sub("[2, 4]", "[2, 5]") })
     )
     assert_equal(
@@ -398,7 +398,7 @@ class LinkerTest < Minitest::Test
       class Writer
         def write(log :: Log) → void
           modifies log
-          ensures log.lines′ = log.lines + [1, 2]
+          ensures log->lines′ = log->lines + [1, 2]
       end
     PARFE
     writer = <<~PARFE
@@ -412,7 +412,7 @@ class LinkerTest < Minitest::Test
     main = <<~PARFE
       let log = new Log
       new Writer().write(log)
-      assert log.lines = [1, 2]
+      assert log->lines = [1, 2]
     PARFE
     files = { "log.parfe" => specification, "log.parfeb" => implementation, "writer.parfe" => writer_specification, "writer.parfeb" => writer, "main.parfeb" => main }
     assert_equal [], check(files)
@@ -471,7 +471,7 @@ class LinkerTest < Minitest::Test
     main = <<~PARFE
       let square = new Square(2)
       square.scale(1)
-      assert square.side = 3
+      assert square->side = 3
       new Tools().double(square)
     PARFE
     files = { "shapes.parfe" => specification, "shapes.parfeb" => implementation, "main.parfeb" => main }
@@ -1349,12 +1349,12 @@ class LinkerTest < Minitest::Test
       let journal = new Journal()
       journal.add(5)
       journal.tidy
-      assert journal.lines[0] = 5
-      assert journal.lines.size = 1
+      assert journal->lines[0] = 5
+      assert journal->lines.size = 1
     PARFE
     # A caller knows the constraint of the specification after a method that says nothing else
     assert_equal(
-      ["src/main.parfeb:5:0: cannot prove `journal.lines.size = 1`"],
+      ["src/main.parfeb:5:0: cannot prove `journal->lines.size = 1`"],
       check({ "journal.parfe" => specification, "journal.parfeb" => implementation, "main.parfeb" => main }).map { |error| error.sub(/, when .*\z/, "") }
     )
     # The bodies keep the constraint of the specification and the one of the implementation
@@ -1372,7 +1372,7 @@ class LinkerTest < Minitest::Test
     assert_equal(
       ["spec/journal.parfe:4:13: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
       check({
-        "journal.parfe" => specification.sub("constraint lines ⊑ lines′", "constraint @lines.elements ⊑ lines′"), "journal.parfeb" => implementation, "main.parfeb" => ""
+        "journal.parfe" => specification.sub("constraint lines ⊑ lines′", "constraint @lines->elements ⊑ lines′"), "journal.parfeb" => implementation, "main.parfeb" => ""
       })
     )
   end

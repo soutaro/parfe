@@ -18,8 +18,8 @@ let rows = [
 ]
 let text = Csv.encode(rows)
 puts text
-assert read(written(table(rows.elements))) = table(rows.elements)
-  by round_trip(table(rows.elements))
+assert read(written(table(rows->elements))) = table(rows->elements)
+  by round_trip(table(rows->elements))
 let copy = Csv.decode(text)
-assert table(copy.elements) = table(rows.elements)
+assert table(copy->elements) = table(rows->elements)
 puts copy.inspect

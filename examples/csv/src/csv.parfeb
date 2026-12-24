@@ -205,16 +205,16 @@ module Csv
 
   # One more field
   lemma texts_snoc: ∀ fields :: seq⟨frozen String⟩, field :: frozen String.
-    texts(fields + [field]) = texts(fields) + [field.text]
+    texts(fields + [field]) = texts(fields) + [field->text]
     assert (fields + [field]).first(fields.size) = fields
-    show texts(fields + [field]) = texts(fields) + [field.text]
+    show texts(fields + [field]) = texts(fields) + [field->text]
   end
 
   # One more row
   lemma table_snoc: ∀ rows :: seq⟨row⟩, row :: row.
-    table(rows + [row]) = table(rows) + [texts(row.elements)]
+    table(rows + [row]) = table(rows) + [texts(row->elements)]
     assert (rows + [row]).first(rows.size) = rows
-    show table(rows + [row]) = table(rows) + [texts(row.elements)]
+    show table(rows + [row]) = table(rows) + [texts(row->elements)]
   end
 
   # One more field in a line
@@ -235,11 +235,11 @@ module Csv
   type mark = :comma | :quote | :newline | :return | :other
 
   private pure def self.mark(c :: view String) → mark
-    requires c.text.size = 1
-    ensures  result = :comma ⇔ c.text = ","
-    ensures  result = :quote ⇔ c.text = "\""
-    ensures  result = :newline ⇔ c.text = "\n"
-    ensures  result = :return ⇔ c.text = "\r"
+    requires c->text.size = 1
+    ensures  result = :comma ⇔ c->text = ","
+    ensures  result = :quote ⇔ c->text = "\""
+    ensures  result = :newline ⇔ c->text = "\n"
+    ensures  result = :return ⇔ c->text = "\r"
     return :comma if same?(c, ",")
     return :quote if same?(c, "\"")
     return :newline if same?(c, "\n")
@@ -251,8 +251,8 @@ module Csv
   # of their texts where it is false, as they can be of two encodings that it does not compare, and `include?` raises
   # there.
   private pure def self.same?(c :: view String, other :: view String) → bool
-    requires c.text.size = 1 ∧ other.text.size = 1
-    ensures  result ⇔ c.text = other.text
+    requires c->text.size = 1 ∧ other->text.size = 1
+    ensures  result ⇔ c->text = other->text
     c.include?(other)
   end
 
@@ -261,13 +261,13 @@ module Csv
     var i = 0
     while i < rows.size
       invariant 0 ≤ i ≤ rows.size
-      invariant out.text = written(table(rows.elements.first(i)))
+      invariant out->text = written(table(rows->elements.first(i)))
       decreases rows.size - i
       let row = rows.fetch(i)
-      assert written(table(rows.elements.first(i + 1))) = written(
-        table(rows.elements.first(i))
-      ) + fields(texts(row.elements)) + "\n"
-        by written_next(rows.elements, i)
+      assert written(table(rows->elements.first(i + 1))) = written(
+        table(rows->elements.first(i))
+      ) + fields(texts(row->elements)) + "\n"
+        by written_next(rows->elements, i)
       out << line(row)
       out << "\n"
       i += 1
@@ -279,32 +279,32 @@ module Csv
   lemma written_next: ∀ rows :: seq⟨row⟩, i :: Integer.
     0 ≤ i < rows.size ⇒
       written(table(rows.first(i + 1))) = written(table(rows.first(i))) + fields(
-        texts(rows[i].elements)
+        texts(rows[i]->elements)
       ) + "\n"
     let before = rows.first(i)
     let row = rows[i]
     assert rows.first(i + 1) = before + [row]
-    assert table(before + [row]) = table(before) + [texts(row.elements)] by table_snoc(before, row)
+    assert table(before + [row]) = table(before) + [texts(row->elements)] by table_snoc(before, row)
     show written(table(rows.first(i + 1))) = written(table(before)) + fields(
-      texts(row.elements)
+      texts(row->elements)
     ) + "\n"
-      by written_snoc(table(before), texts(row.elements))
+      by written_snoc(table(before), texts(row->elements))
   end
 
   # The fields of a line
   private pure def self.line(row :: row) → fresh String
-    ensures result.text = fields(texts(row.elements))
+    ensures result->text = fields(texts(row->elements))
     let out = "".dup
     var i = 0
     while i < row.size
       invariant 0 ≤ i ≤ row.size
-      invariant out.text = fields(texts(row.elements.first(i)))
+      invariant out->text = fields(texts(row->elements.first(i)))
       decreases row.size - i
       let cell = row.fetch(i)
-      assert fields(texts(row.elements.first(i + 1))) = (if i = 0
+      assert fields(texts(row->elements.first(i + 1))) = (if i = 0
         then ""
-        else fields(texts(row.elements.first(i))) + ",") + field(cell.text)
-        by fields_next(row.elements, i)
+        else fields(texts(row->elements.first(i))) + ",") + field(cell->text)
+        by fields_next(row->elements, i)
       out << "," if i > 0
       out << quoted(cell)
       i += 1
@@ -317,44 +317,44 @@ module Csv
     0 ≤ i < cells.size ⇒
       fields(texts(cells.first(i + 1))) = (if i = 0
         then ""
-        else fields(texts(cells.first(i))) + ",") + field(cells[i].text)
+        else fields(texts(cells.first(i))) + ",") + field(cells[i]->text)
     let before = cells.first(i)
     let cell = cells[i]
     assert cells.first(i + 1) = before + [cell]
-    assert texts(before + [cell]) = texts(before) + [cell.text] by texts_snoc(before, cell)
+    assert texts(before + [cell]) = texts(before) + [cell->text] by texts_snoc(before, cell)
     assert texts(before).size = i by texts_size(before)
     show fields(texts(cells.first(i + 1))) = (if i = 0
       then ""
-      else fields(texts(before)) + ",") + field(cell.text)
-      by fields_snoc(texts(before), cell.text)
+      else fields(texts(before)) + ",") + field(cell->text)
+      by fields_snoc(texts(before), cell->text)
   end
 
   # A field, in quotes where it needs them
   private pure def self.quoted(cell :: frozen String) → fresh String
-    ensures result.text = field(cell.text)
+    ensures result->text = field(cell->text)
     let characters = cell.chars
     let out = "".dup
     var bare = true
     var i = 0
     while i < characters.size
       invariant 0 ≤ i ≤ characters.size
-      invariant out.text = doubled(cell.text.first(i))
-      invariant bare ⇔ plain(cell.text.first(i))
+      invariant out->text = doubled(cell->text.first(i))
+      invariant bare ⇔ plain(cell->text.first(i))
       decreases characters.size - i
       let c = characters.fetch(i)
       let found = mark(c)
-      assert cell.text.first(i + 1) = cell.text.first(i) + c.text by first_next(cell.text, i)
-      assert doubled(cell.text.first(i) + c.text) = doubled(cell.text.first(i)) + (if c.text = "\""
-        then "\"\""
-        else c.text) ∧
-        (plain(cell.text.first(i) + c.text) ⇔ plain(cell.text.first(i)) ∧ found = :other)
-        by field_snoc(cell.text.first(i), c.text)
+      assert cell->text.first(i + 1) = cell->text.first(i) + c->text by first_next(cell->text, i)
+      assert doubled(cell->text.first(i) + c->text) = doubled(
+        cell->text.first(i)
+      ) + (if c->text = "\"" then "\"\"" else c->text) ∧
+        (plain(cell->text.first(i) + c->text) ⇔ plain(cell->text.first(i)) ∧ found = :other)
+        by field_snoc(cell->text.first(i), c->text)
       bare = false if found != :other
       out << "\"" if found == :quote
       out << c
       i += 1
     end
-    assert cell.text.first(characters.size) = cell.text
+    assert cell->text.first(characters.size) = cell->text
     return cell.dup if bare && !cell.empty?
     "\"#{out}\""
   end
@@ -378,131 +378,131 @@ module Csv
     var i = 0
     while i < size
       invariant 0 ≤ i ≤ size
-      invariant reads(source.text, i, rows.elements, cells.elements, part.text, place)
-      invariant place = :start ∨ place = :returned ⇒ part.text = ""
+      invariant reads(source->text, i, rows->elements, cells->elements, part->text, place)
+      invariant place = :start ∨ place = :returned ⇒ part->text = ""
       decreases size - i
       let c = characters.fetch(i)
       let found = mark(c)
-      assert after(source.text.first(i + 1)) = step(
-        reading(rows.elements, cells.elements, part.text, place),
-        source.text[i]
+      assert after(source->text.first(i + 1)) = step(
+        reading(rows->elements, cells->elements, part->text, place),
+        source->text[i]
       )
-        by read_next(source.text, i, reading(rows.elements, cells.elements, part.text, place))
+        by read_next(source->text, i, reading(rows->elements, cells->elements, part->text, place))
       if place == :quoted
         if found == :quote
           place = :closed
-          assert reads(source.text, i + 1, rows.elements, cells.elements, part.text, :closed)
+          assert reads(source->text, i + 1, rows->elements, cells->elements, part->text, :closed)
         else
           part << c
-          assert reads(source.text, i + 1, rows.elements, cells.elements, part.text, :quoted)
+          assert reads(source->text, i + 1, rows->elements, cells->elements, part->text, :quoted)
         end
       elsif place == :returned
         if found != :newline
-          assert read(source.text) = nil by refused(source.text, i)
+          assert read(source->text) = nil by refused(source->text, i)
           raise new Malformed("a carriage return without a newline")
         end
-        assert after(source.text.first(i + 1)) = Reader(
-          table(rows.elements) + [texts(cells.elements)],
+        assert after(source->text.first(i + 1)) = Reader(
+          table(rows->elements) + [texts(cells->elements)],
           [],
           "",
           :start
         )
         let row = cells.dup.freeze
-        assert table(rows.elements + [row]) = table(rows.elements) + [texts(row.elements)]
-          by table_snoc(rows.elements, row)
+        assert table(rows->elements + [row]) = table(rows->elements) + [texts(row->elements)]
+          by table_snoc(rows->elements, row)
         rows << row
         cells.clear
         place = :start
-        assert reads(source.text, i + 1, rows.elements, cells.elements, part.text, :start)
+        assert reads(source->text, i + 1, rows->elements, cells->elements, part->text, :start)
       elsif found == :quote
         if place == :plain
-          assert read(source.text) = nil by refused(source.text, i)
+          assert read(source->text) = nil by refused(source->text, i)
           raise new Malformed("a quote in a field without quotes")
         end
         part << c if place == :closed
         place = :quoted
-        assert reads(source.text, i + 1, rows.elements, cells.elements, part.text, :quoted)
+        assert reads(source->text, i + 1, rows->elements, cells->elements, part->text, :quoted)
       elsif found == :other
         if place == :closed
-          assert read(source.text) = nil by refused(source.text, i)
+          assert read(source->text) = nil by refused(source->text, i)
           raise new Malformed("a character after the quotes of a field")
         end
         part << c
         place = :plain
-        assert reads(source.text, i + 1, rows.elements, cells.elements, part.text, :plain)
+        assert reads(source->text, i + 1, rows->elements, cells->elements, part->text, :plain)
       elsif found == :comma
-        assert after(source.text.first(i + 1)) = Reader(
-          table(rows.elements),
-          texts(cells.elements) + [part.text],
+        assert after(source->text.first(i + 1)) = Reader(
+          table(rows->elements),
+          texts(cells->elements) + [part->text],
           "",
           :start
         )
         let cell = part.dup.freeze
-        assert texts(cells.elements + [cell]) = texts(cells.elements) + [cell.text]
-          by texts_snoc(cells.elements, cell)
+        assert texts(cells->elements + [cell]) = texts(cells->elements) + [cell->text]
+          by texts_snoc(cells->elements, cell)
         cells << cell
         part.clear
         place = :start
-        assert reads(source.text, i + 1, rows.elements, cells.elements, part.text, :start)
+        assert reads(source->text, i + 1, rows->elements, cells->elements, part->text, :start)
       else
         # The line ends, with the field that is read, unless it has no characters
-        assert after(source.text.first(i + 1)) = (if found = :newline
+        assert after(source->text.first(i + 1)) = (if found = :newline
           then Reader(
-            table(rows.elements) + [ended(
-              reading(rows.elements, cells.elements, part.text, place)
+            table(rows->elements) + [ended(
+              reading(rows->elements, cells->elements, part->text, place)
             )],
             [],
             "",
             :start
           )
           else Reader(
-            table(rows.elements),
-            ended(reading(rows.elements, cells.elements, part.text, place)),
+            table(rows->elements),
+            ended(reading(rows->elements, cells->elements, part->text, place)),
             "",
             :returned
           ))
-        assert texts(cells.elements).size = cells.elements.size by texts_size(cells.elements)
+        assert texts(cells->elements).size = cells->elements.size by texts_size(cells->elements)
         if place != :start || !cells.empty?
-          assert ended(reading(rows.elements, cells.elements, part.text, place)) = texts(
-            cells.elements
-          ) + [part.text]
+          assert ended(reading(rows->elements, cells->elements, part->text, place)) = texts(
+            cells->elements
+          ) + [part->text]
           let cell = part.dup.freeze
-          assert texts(cells.elements + [cell]) = texts(cells.elements) + [cell.text]
-            by texts_snoc(cells.elements, cell)
+          assert texts(cells->elements + [cell]) = texts(cells->elements) + [cell->text]
+            by texts_snoc(cells->elements, cell)
           cells << cell
           part.clear
         end
-        assert after(source.text.first(i + 1)) = (if found = :newline
-          then Reader(table(rows.elements) + [texts(cells.elements)], [], "", :start)
-          else Reader(table(rows.elements), texts(cells.elements), "", :returned))
+        assert after(source->text.first(i + 1)) = (if found = :newline
+          then Reader(table(rows->elements) + [texts(cells->elements)], [], "", :start)
+          else Reader(table(rows->elements), texts(cells->elements), "", :returned))
         if found == :newline
           let row = cells.dup.freeze
-          assert table(rows.elements + [row]) = table(rows.elements) + [texts(row.elements)]
-            by table_snoc(rows.elements, row)
+          assert table(rows->elements + [row]) = table(rows->elements) + [texts(row->elements)]
+            by table_snoc(rows->elements, row)
           rows << row
           cells.clear
           place = :start
-          assert reads(source.text, i + 1, rows.elements, cells.elements, part.text, :start)
+          assert reads(source->text, i + 1, rows->elements, cells->elements, part->text, :start)
         else
           place = :returned
-          assert reads(source.text, i + 1, rows.elements, cells.elements, part.text, :returned)
+          assert reads(source->text, i + 1, rows->elements, cells->elements, part->text, :returned)
         end
       end
       i += 1
     end
-    assert source.text.first(size) = source.text
+    assert source->text.first(size) = source->text
     raise new Malformed("the quotes of a field are not closed") if place == :quoted
     raise new Malformed("a carriage return without a newline") if place == :returned
     # The last line, which has no newline
-    assert texts(cells.elements).size = cells.elements.size by texts_size(cells.elements)
+    assert texts(cells->elements).size = cells->elements.size by texts_size(cells->elements)
     if place != :start || !cells.empty?
       let cell = part.dup.freeze
-      assert texts(cells.elements + [cell]) = texts(cells.elements) + [cell.text]
-        by texts_snoc(cells.elements, cell)
+      assert texts(cells->elements + [cell]) = texts(cells->elements) + [cell->text]
+        by texts_snoc(cells->elements, cell)
       cells << cell
       let row = cells.dup.freeze
-      assert table(rows.elements + [row]) = table(rows.elements) + [texts(row.elements)]
-        by table_snoc(rows.elements, row)
+      assert table(rows->elements + [row]) = table(rows->elements) + [texts(row->elements)]
+        by table_snoc(rows->elements, row)
       rows << row
     end
     rows

@@ -17,13 +17,13 @@ extern "socket"
     # Where it raises, a part of the line can be written
     def write(line :: view String) → Integer
       raises  IOError, SystemCallError ensures history ⊑ history′
-      ensures history′ = history + [Event(:sent, line.text)]
+      ensures history′ = history + [Event(:sent, line->text)]
 
     # The next line, or nil where the other side has closed the connection
     def gets → fresh String?
       raises  IOError, SystemCallError ensures history′ = history
       ensures result = nil ⇒ history′ = history
-      ensures result ≠ nil ⇒ history′ = history + [Event(:received, result.text)]
+      ensures result ≠ nil ⇒ history′ = history + [Event(:received, result->text)]
 
     def close → nil
       raises  IOError, SystemCallError ensures history′ = history
@@ -35,7 +35,7 @@ extern "socket"
       raises SystemCallError
     def accept → fresh TCPSocket
       raises  IOError, SystemCallError
-      ensures result.history = []
+      ensures result->history = []
     pure def local_address → Addrinfo
     def close → nil
       raises IOError, SystemCallError
