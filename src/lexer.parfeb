@@ -192,7 +192,7 @@ module Parfe
 
     def next_token(mode :: mode) → Token
       raises SyntaxError
-      modifies @last_type, @heredoc_line_end, @heredoc_skip
+      modifies @last_type, @heredoc_line_end, @heredoc_skip, @frames, @comments
       unless ::Parfe::Lexer::MODES.include?(mode)
         raise new ::ArgumentError("unknown mode: #{mode.inspect}")
       end
@@ -295,6 +295,7 @@ module Parfe
     end
 
     private def skip_space → bool
+      modifies @comments
       raises SyntaxError
       var skipped = false
       let start = @scanner.pos
@@ -321,6 +322,7 @@ module Parfe
     end
 
     private def skip_comment → bool
+      modifies @comments
       let start = @scanner.pos
       unless @scanner.skip(/#[^\n]*/)
         return false
@@ -401,6 +403,7 @@ module Parfe
     end
 
     private def lex_quote(mode :: mode, start :: Integer where start ≥ 0, space :: bool) → Symbol?
+      modifies @frames
       if @scanner.skip(/"/)
         push_literal(start, "\"", true, false, false)
         return :string_begin
@@ -423,6 +426,7 @@ module Parfe
     end
 
     private def lex_colon(mode :: mode, start :: Integer where start ≥ 0) → Symbol?
+      modifies @frames
       if mode == :spec && @scanner.skip(/:=/)
         return :"≜"
       end
@@ -454,6 +458,7 @@ module Parfe
     end
 
     private def lex_operator(mode :: mode, start :: Integer where start ≥ 0) → Symbol?
+      modifies @frames
       raises SyntaxError
       let unicode = @scanner.scan(::Parfe::Lexer::UNICODE_SYMBOL)
       if unicode
@@ -484,6 +489,7 @@ module Parfe
 
     # Keeps track of `{ }` inside string interpolation and of `⟦ ⟧`
     private def bracket(ty :: Symbol, start :: Integer where start ≥ 0) → Symbol
+      modifies @frames
       let frame = @frames.last
 
       case ty
@@ -511,6 +517,7 @@ module Parfe
     end
 
     private def lex_percent_start(start :: Integer where start ≥ 0) → Symbol?
+      modifies @frames
       raises SyntaxError
       unless @scanner.scan(::Parfe::Lexer::PERCENT_START)
         return nil
@@ -563,6 +570,7 @@ module Parfe
     end
 
     private def push_literal(start :: Integer where start ≥ 0, opener :: frozen String, interpolate :: bool, regexp :: bool, words :: bool) → void
+      modifies @frames
       let terminator = ::Parfe::Lexer::PERCENT_PAIRS[opener] || opener
 
       var excluded = "\\\\" + ::Regexp.escape(terminator)
@@ -592,7 +600,7 @@ module Parfe
     end
 
     private def next_literal_part(frame :: LiteralFrame) → Token
-      modifies @last_type
+      modifies @last_type, @frames
       raises SyntaxError
       let start = @scanner.pos
       let ty = lex_literal_part(frame)
@@ -603,6 +611,7 @@ module Parfe
     end
 
     private def lex_literal_part(frame :: LiteralFrame) → Symbol?
+      modifies @frames
       raises SyntaxError
       let start = @scanner.pos
       if frame.words && @scanner.skip(/\s+/)
@@ -643,6 +652,7 @@ module Parfe
     end
 
     private def lex_interpolation_begin → Symbol?
+      modifies @frames
       raises SyntaxError
       let start = @scanner.pos
       if @scanner.skip(/#\{/)
@@ -659,7 +669,7 @@ module Parfe
     # this one, and then the rest of this line. A heredoc is only `<<~`, whose body is indented with the code.
     private def lex_heredoc_start(start :: Integer where start ≥ 0, space :: bool) → Token
       raises SyntaxError
-      modifies @last_type, @heredoc_line_end
+      modifies @last_type, @heredoc_line_end, @frames
       if @scanner.check(/<<[~\-]?`/)
         raise new ::Parfe::SyntaxError("command literals are not supported", location(start, start + 3))
       end
@@ -698,7 +708,7 @@ module Parfe
     # of the name, which ends the body: its token has the location of the body and of the name
     private def next_heredoc_part(frame :: HeredocFrame) → Token
       raises SyntaxError
-      modifies @last_type, @heredoc_skip
+      modifies @last_type, @heredoc_skip, @frames
       let start = @scanner.pos
       let content = @source.content
       let line_start = start == frame.body_start || content.getbyte(start - 1) == 10

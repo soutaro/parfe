@@ -195,6 +195,7 @@ module Parfe
       # visit is of a vertex that was not visited.
       def visit(vertex, fuel)
 
+
         if @index.key?(vertex)
           return
         end

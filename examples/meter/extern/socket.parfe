@@ -16,18 +16,21 @@ extern "socket"
 
     # Where it raises, a part of the line can be written
     def write(line :: view String) → Integer
-      raises  IOError, SystemCallError ensures history ⊑ history′
-      ensures history′ = history + [Event(:sent, line->text)]
+      modifies history
+      raises   IOError, SystemCallError ensures history ⊑ history′
+      ensures  history′ = history + [Event(:sent, line->text)]
 
     # The next line, or nil where the other side has closed the connection
     def gets → fresh String?
-      raises  IOError, SystemCallError ensures history′ = history
-      ensures result = nil ⇒ history′ = history
-      ensures result ≠ nil ⇒ history′ = history + [Event(:received, result->text)]
+      modifies history
+      raises   IOError, SystemCallError ensures history′ = history
+      ensures  result = nil ⇒ history′ = history
+      ensures  result ≠ nil ⇒ history′ = history + [Event(:received, result->text)]
 
     def close → nil
-      raises  IOError, SystemCallError ensures history′ = history
-      ensures history′ = history
+      modifies history
+      raises   IOError, SystemCallError ensures history′ = history
+      ensures  history′ = history
   end
 
   class TCPServer

@@ -266,8 +266,9 @@ extern
     pure def %(arguments :: unknown) → fresh String
       calls to_ary, to_s, inspect of arguments
     def <<(other :: view String | Integer) → String
-      ensures size′ ≥ size
-      ensures other is String ⇒ text′ = text + other->text
+      modifies self
+      ensures  size′ ≥ size
+      ensures  other is String ⇒ text′ = text + other->text
     pure def <=>(other :: view String) → Integer
     pure def <(other :: view String) → bool
     pure def >(other :: view String) → bool
@@ -282,8 +283,9 @@ extern
       ensures result->text = text
       ensures result->coding = coding
     def clear → self
-      ensures size′ = 0
-      ensures text′ = ""
+      modifies self
+      ensures  size′ = 0
+      ensures  text′ = ""
     pure def size → Integer
       ensures result ≥ 0
       ensures result = text.size
@@ -307,6 +309,7 @@ extern
       ensures ∀ b ∈ result->elements. 0 ≤ b ≤ 255
     # Adds the bytes of the strings, and an integer as one byte, without converting them to the encoding of the string
     def append_as_bytes(*objects :: Array⟨view String | Integer⟩) → self
+      modifies self
     pure def ord → Integer
     pure def hex → Integer
     pure def oct → Integer
@@ -318,6 +321,7 @@ extern
       ensures result = coding
     pure def valid_encoding? → bool
     def force_encoding(encoding :: Encoding) → self
+      modifies self
     pure def empty? → bool
       ensures result ⇔ size = 0
     pure def upcase → fresh String
@@ -329,7 +333,8 @@ extern
       ensures result.size ≤ size
     # Takes the suffix from the end, and gives nil where the string does not end with it
     def chomp!(suffix = "\n" :: view String) → String?
-      ensures size′ ≤ size
+      modifies self
+      ensures  size′ ≤ size
     pure def chars → fresh Array⟨String⟩
       ensures result.size = size
       ensures ∀ i ∈ 0...result.size. result->elements[i]->text = text[i]
@@ -427,20 +432,25 @@ extern
     pure def [](start :: Integer, length :: Integer) → fresh Array⟨T⟩?
     pure def slice(start :: Integer, length :: Integer) → fresh Array⟨T⟩?
     def []=(index :: Integer, value :: T) → T
+      modifies elements
       requires index ≤ size
-      ensures size′ = (if index = size then size + 1 else size)
-      ensures index = size ⇒ elements′ = elements + [value]
-      ensures 0 ≤ index < size ⇒ (elements′)[index] = value
-      ensures 0 ≤ index < size ⇒ ∀ j ∈ 0...size. j ≠ index ⇒ (elements′)[j] = elements[j]
+      ensures  size′ = (if index = size then size + 1 else size)
+      ensures  index = size ⇒ elements′ = elements + [value]
+      ensures  0 ≤ index < size ⇒ (elements′)[index] = value
+      ensures  0 ≤ index < size ⇒ ∀ j ∈ 0...size. j ≠ index ⇒ (elements′)[j] = elements[j]
     def <<(element :: T) → self
-      ensures size′ = size + 1
-      ensures elements′ = elements + [element]
+      modifies elements
+      ensures  size′ = size + 1
+      ensures  elements′ = elements + [element]
     def push(*added :: Array⟨T⟩) → self
-      ensures size′ ≥ size
+      modifies elements
+      ensures  size′ ≥ size
     def unshift(*added :: Array⟨T⟩) → self
-      ensures size′ ≥ size
+      modifies elements
+      ensures  size′ ≥ size
     def concat(*arrays :: Array⟨view Array⟨T⟩⟩) → self
-      ensures size′ ≥ size
+      modifies elements
+      ensures  size′ ≥ size
     pure def +(other :: view Array⟨T⟩) → fresh Array⟨T⟩
       ensures result.size = size + other.size
       ensures result->elements = elements + other->elements
@@ -450,13 +460,15 @@ extern
     pure def *(separator :: view String) → fresh String
       calls to_str, to_ary, to_s, join of elements
     def pop → T?
-      ensures (size = 0 ⇒ size′ = 0) ∧ (size > 0 ⇒ size′ = size - 1)
-      ensures size > 0 ⇒ elements = elements′ + [result] ∧ result = elements[size - 1]
-      ensures size = 0 ⇒ result = nil
+      modifies elements
+      ensures  (size = 0 ⇒ size′ = 0) ∧ (size > 0 ⇒ size′ = size - 1)
+      ensures  size > 0 ⇒ elements = elements′ + [result] ∧ result = elements[size - 1]
+      ensures  size = 0 ⇒ result = nil
     def shift → T?
-      ensures (size = 0 ⇒ size′ = 0) ∧ (size > 0 ⇒ size′ = size - 1)
-      ensures size > 0 ⇒ elements = [result] + elements′ ∧ result = elements[0]
-      ensures size = 0 ⇒ result = nil
+      modifies elements
+      ensures  (size = 0 ⇒ size′ = 0) ∧ (size > 0 ⇒ size′ = size - 1)
+      ensures  size > 0 ⇒ elements = [result] + elements′ ∧ result = elements[0]
+      ensures  size = 0 ⇒ result = nil
     pure def first → T?
       ensures size > 0 ⇒ result = elements[0]
       ensures size = 0 ⇒ result = nil
@@ -652,23 +664,29 @@ extern
     pure def dup → fresh Array⟨T⟩
       ensures result->elements = elements
     def delete(element :: unknown) → T?
+      modifies elements
       calls == of elements
-      ensures size′ ≤ size
+      ensures  size′ ≤ size
     def delete_at(index :: Integer) → T?
-      ensures size - 1 ≤ size′ ≤ size
-      ensures 0 ≤ index < size ⇒
+      modifies elements
+      ensures  size - 1 ≤ size′ ≤ size
+      ensures  0 ≤ index < size ⇒
         result = elements[index] ∧ elements′ = elements.first(index) + elements.last(size - index - 1)
-      ensures index ≥ size ⇒ result = nil ∧ elements′ = elements
+      ensures  index ≥ size ⇒ result = nil ∧ elements′ = elements
     def insert(index :: Integer, *added :: Array⟨T⟩) → self
+      modifies elements
       requires index ≤ size
-      ensures size′ ≥ size
+      ensures  size′ ≥ size
     def clear → self
-      ensures size′ = 0
-      ensures elements′ = []
+      modifies elements
+      ensures  size′ = 0
+      ensures  elements′ = []
     def slice!(range :: Range⟨Integer?⟩) → Array⟨T⟩?
-      ensures size′ ≤ size
+      modifies elements
+      ensures  size′ ≤ size
     def slice!(start :: Integer, length :: Integer) → fresh Array⟨T⟩?
-      ensures size′ ≤ size
+      modifies elements
+      ensures  size′ ≤ size
     pure def min → T?
       calls <=> of elements
     pure def max → T?
@@ -703,15 +721,17 @@ extern
       calls hash, eql? of key
       ensures result = entries[key]
     def []=(key :: K, value :: V) → V
+      modifies self
       calls hash, eql? of key
-      ensures size ≤ size′ ≤ size + 1 ∧ size′ ≥ 1
-      ensures entries′ = entries + {key => value}
-      ensures keys′ = (if key ∈ entries then keys else keys + [key])
+      ensures  size ≤ size′ ≤ size + 1 ∧ size′ ≥ 1
+      ensures  entries′ = entries + {key => value}
+      ensures  keys′ = (if key ∈ entries then keys else keys + [key])
     def store(key :: K, value :: V) → V
+      modifies self
       calls hash, eql? of key
-      ensures size ≤ size′ ≤ size + 1 ∧ size′ ≥ 1
-      ensures entries′ = entries + {key => value}
-      ensures keys′ = (if key ∈ entries then keys else keys + [key])
+      ensures  size ≤ size′ ≤ size + 1 ∧ size′ ≥ 1
+      ensures  entries′ = entries + {key => value}
+      ensures  keys′ = (if key ∈ entries then keys else keys + [key])
     pure def fetch(key :: view K) → V
       calls hash, eql? of key
       ensures result = entries[key]
@@ -725,21 +745,24 @@ extern
       calls hash, eql? of key
       ensures key ∈ entries ⇒ result
     def delete(key :: view K) → V?
+      modifies self
       calls hash, eql? of key
-      ensures size - 1 ≤ size′ ≤ size
-      ensures result = entries[key] ∧ entries′ = entries + {key => nil}
-      ensures keys′ = keys - {key}
+      ensures  size - 1 ≤ size′ ≤ size
+      ensures  result = entries[key] ∧ entries′ = entries + {key => nil}
+      ensures  keys′ = keys - {key}
     # The first key with its value, which the hash is without after it
     def shift → [K, V]?
-      ensures size - 1 ≤ size′ ≤ size
-      ensures result = nil ⇔ keys = []
-      ensures result ≠ nil ⇒ result->elements = [keys[0], entries[keys[0]]]
-      ensures keys ≠ [] ⇒ keys′ = keys.last(keys.size - 1) ∧
+      modifies self
+      ensures  size - 1 ≤ size′ ≤ size
+      ensures  result = nil ⇔ keys = []
+      ensures  result ≠ nil ⇒ result->elements = [keys[0], entries[keys[0]]]
+      ensures  keys ≠ [] ⇒ keys′ = keys.last(keys.size - 1) ∧
         entries′ = entries - {keys[0]}
     def clear → self
-      ensures size′ = 0
-      ensures entries′ = {}
-      ensures keys′ = []
+      modifies self
+      ensures  size′ = 0
+      ensures  entries′ = {}
+      ensures  keys′ = []
     # A key of `entries` is one of the result, without which `entries` does not have it: the keys that are frozen arrays
     # of symbols are compared by their elements, which `found = key` would not say
     pure def keys → fresh Array⟨K⟩
@@ -777,9 +800,10 @@ extern
       calls hash, eql? of other->entries.keys
     # A key of `other` whose value is nil is kept with nil, which `entries` does not have
     def merge!(other :: view Hash⟨K, V⟩) → self
+      modifies self
       calls hash, eql? of other->entries.keys
-      ensures size′ ≥ size
-      ensures ∀ key ∈ other->entries. (entries′)[key] = other->entries[key]
+      ensures  size′ ≥ size
+      ensures  ∀ key ∈ other->entries. (entries′)[key] = other->entries[key]
     pure def dup → fresh Hash⟨K, V⟩
       ensures result->entries = entries
       ensures result->keys = keys
@@ -828,16 +852,20 @@ extern
       calls hash, eql? of element
       ensures result ⇔ element ∈ elements
     def add(element :: T) → self
+      modifies elements
       calls hash, eql? of element
-      ensures elements′ = elements ∪ {element}
+      ensures  elements′ = elements ∪ {element}
     def <<(element :: T) → self
+      modifies elements
       calls hash, eql? of element
-      ensures elements′ = elements ∪ {element}
+      ensures  elements′ = elements ∪ {element}
     def delete(element :: unknown) → self
+      modifies elements
       calls hash, eql? of element
-      ensures elements′ = elements - {element}
+      ensures  elements′ = elements - {element}
     def clear → self
-      ensures elements′ = ∅
+      modifies elements
+      ensures  elements′ = ∅
     pure def size → Integer
       ensures result ≥ 0
     pure def length → Integer
@@ -960,22 +988,29 @@ extern
       raises SystemCallError
     # An object of `IO`, as a file, a pipe, or `STDOUT`, raises where its reader is gone or its device fails
     def puts(*objects :: Array⟨unknown⟩) → nil
+      modifies self
       calls to_ary, to_s of objects->elements
-      raises IOError, SystemCallError
+      raises   IOError, SystemCallError
     def print(*objects :: Array⟨unknown⟩) → nil
+      modifies self
       calls to_s of objects->elements
-      raises IOError, SystemCallError
+      raises   IOError, SystemCallError
     def write(*objects :: Array⟨unknown⟩) → Integer
+      modifies self
       calls to_s of objects->elements
-      raises IOError, SystemCallError
+      raises   IOError, SystemCallError
     def read → String
-      raises IOError, SystemCallError
+      modifies self
+      raises   IOError, SystemCallError
     def gets → String?
-      raises IOError, SystemCallError
+      modifies self
+      raises   IOError, SystemCallError
     def flush → self
-      raises IOError, SystemCallError
+      modifies self
+      raises   IOError, SystemCallError
     def close → nil
-      raises IOError, SystemCallError
+      modifies self
+      raises   IOError, SystemCallError
   end
   class File < IO
     NULL :: frozen String
@@ -1477,12 +1512,15 @@ extern "strscan"
     pure def pos → Integer
       ensures result ≥ 0
     def pos=(position :: Integer) → Integer
+      modifies self
     pure def eos? → bool
     # The text of a match at the position, which `check` does not move past and `scan` does
     def check(pattern :: Regexp | view String) → fresh String?
     def scan(pattern :: Regexp | view String) → fresh String?
+      modifies self
     # The size in bytes of a match at the position, which it moves past
     def skip(pattern :: Regexp | view String) → Integer?
+      modifies self
     # The text of a group of the last match, or nil where the group did not match or there is no match
     pure def [](group :: Integer) → fresh String?
   end
@@ -1520,6 +1558,7 @@ extern "digest"
       pure def self.hexdigest(bytes :: view String) → fresh String
       # Adds the bytes of the string to those of the digest
       def <<(bytes :: view String) → self
+        modifies self
       # The digest of the bytes that were added, in 64 hexadecimal digits
       pure def hexdigest → fresh String
     end

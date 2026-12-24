@@ -31,6 +31,7 @@ module Parfe
 
       # Writes the value, and returns the fingerprint
       def write(value)
+
         write_value(value, ::Parfe::TypeChecker::Fingerprint::DEPTH)
         self
       end
@@ -39,6 +40,7 @@ module Parfe
       DEPTH = 100_000
 
       private def write_value(value, depth)
+
 
         if depth <= 0
           raise "the value is deeper than #{::Parfe::TypeChecker::Fingerprint::DEPTH}"
@@ -102,11 +104,13 @@ module Parfe
       private def write_fields(name, fields, depth); fields.freeze
 
 
+
         @text.append_as_bytes("d".freeze, name.bytesize.to_s, ":".freeze, name, fields.size.to_s, ":".freeze)
         fields.each { |field| write_value(field, depth - 1) }
       end
 
       private def write_source(source)
+
         known = @sources[source.name]
         if known.nil?
           known = @environment.implementation_source?(source)

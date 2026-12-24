@@ -36,6 +36,7 @@ module Parfe
 
       # What the elements of the assertions are, of the sequences that are written as others joined
       def facts(assertions)
+
         assertions.dup.freeze.each { |assertion| collect(assertion) }
         facts = ::Array.new()
         pending = (@elements.values.freeze).freeze
@@ -108,6 +109,7 @@ module Parfe
 
       private def collect(subject)
 
+
         unless subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
           return
         end
@@ -126,6 +128,7 @@ module Parfe
 
       # Keeps the sequences joined that the value is equal to
       private def keep_joined(value, sequence)
+
         unless value && sequence.is_a?(::Parfe::TypeChecker::SMT::Apply) && sequence.function == "v.seq".freeze
           return
         end

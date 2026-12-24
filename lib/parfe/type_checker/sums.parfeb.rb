@@ -94,6 +94,7 @@ module Parfe
       # The term without sums
       def replace(subject)
 
+
         case subject
         when ::Parfe::TypeChecker::SMT::Sum
           ::Parfe::TypeChecker::SMT.apply(function_of(subject), [replace(subject.sequence)].freeze)
@@ -106,6 +107,7 @@ module Parfe
 
       # The name of the function of the term of the sum
       private def function_of(sum)
+
         normalized = normalize(sum, 0)
         unless normalized.is_a?(::Parfe::TypeChecker::SMT::Sum)
           raise "a sum is normalized to a sum".freeze
@@ -139,6 +141,7 @@ module Parfe
 
       # What the function is of the sequence, which is written with its elements or its parts
       private def definition(summand, sequence)
+
         applied = ::Parfe::TypeChecker::SMT.apply(summand.function, [sequence].freeze)
         unless sequence.is_a?(::Parfe::TypeChecker::SMT::Apply)
           return ::Parfe::TypeChecker::SMT.equality(applied, ::Parfe::TypeChecker::SMT.number(0))
@@ -153,6 +156,7 @@ module Parfe
 
       # The sequences in the term that are written with their elements or their parts
       private def collect_sequences(subject)
+
 
         unless subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
           return
