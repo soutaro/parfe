@@ -8904,12 +8904,7 @@ module Parfe
         unless dispatch
           return found
         end
-        var paths = members(receiver_type).filter_map do |member|
-          case member
-          when Types::ClassInstance, Types::Interface, Types::ClassSingleton
-            member.name
-          end
-        end :: view Array⟨frozen Array⟨Symbol⟩⟩
+        var paths = members(receiver_type).flat_map { |member| receiver_paths(member) } :: view Array⟨frozen Array⟨Symbol⟩⟩
         if paths.empty?
           paths = [method.owner]
         end
@@ -8921,6 +8916,23 @@ module Parfe
           end
         end
         found.dup
+      end
+
+      # The classes of the values of a member of the type of a receiver, which choose the method that runs. nil, a
+      # boolean, and a literal are of classes of the core, which no class of the program inherits.
+      private def receiver_paths(member :: Types::ty) → frozen Array⟨frozen Array⟨Symbol⟩⟩
+        case member
+        when Types::ClassInstance, Types::Interface, Types::ClassSingleton
+          [member.name]
+        when Types::Nil
+          [[:NilClass]]
+        when Types::Bool
+          [[:TrueClass], [:FalseClass]]
+        when Types::Literal
+          [Types.literal_class(member).name]
+        else
+          []
+        end
       end
 
       # The methods of the program with bodies of the name of the method that the class or the module of the path, and

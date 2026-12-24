@@ -15742,6 +15742,34 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # nil, a boolean, and a literal are of classes of the core, whose `==` and `hash` are not those of the classes of
+  # the program: a method that compares or hashes them does not call itself through one
+  def test_values_of_core_classes_run_the_methods_of_their_classes
+    assert_errors(
+      [],
+      <<~'PARFE'
+        data Param(name :: Symbol, variance :: :invariant | :covariant, unchecked :: bool, note :: nil, level :: 1 | 2)
+          override def ==(other :: unknown) → bool
+            case other
+            when Param
+              name == other.name &&
+                variance == other.variance &&
+                unchecked == other.unchecked &&
+                note == other.note &&
+                level == other.level
+            else
+              false
+            end
+          end
+
+          override def hash → Integer
+            name.hash ^ variance.hash ^ unchecked.hash ^ note.hash ^ level.hash
+          end
+        end
+      PARFE
+    )
+  end
+
   # inspect of Object calls inspect of the instance variables, == of a string calls == of an object with to_str,
   # a range calls succ, <=>, ==, and inspect of its values, and an exception calls to_s of itself: a cycle through them needs decreases,
   # and each of a range of objects of the program may not end
