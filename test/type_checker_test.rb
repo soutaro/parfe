@@ -6325,6 +6325,53 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # Where the two are of one encoding, `==` is whether their texts are the same: the contracts read the encoding by the
+  # model `coding`, which `encoding` returns and a copy keeps, and a change of the string does not
+  def test_texts_of_strings_of_one_encoding
+    assert_errors(
+      [
+        "25:4: the postcondition `result ⇔ left.text = right.text` of `unknown?` does not hold, when result = false, " \
+          "left.text = \"A\", right.text = \"A\"",
+        "31:4: the postcondition `left.coding′ = left.coding` of `add` does not hold"
+      ],
+      <<~PARFE
+        class Line
+          def self.same?(left :: String, right :: String) → bool
+            requires left.coding = right.coding
+            ensures  result ⇔ left.text = right.text
+            left == right
+          end
+
+          def self.compared?(left :: String, right :: String) → bool
+            ensures result ⇒ left.text = right.text
+            ensures ¬result ⇒ left.coding ≠ right.coding ∨ left.text ≠ right.text
+            let encoding = right.encoding
+            return false if left.encoding != encoding
+            let copy = left.dup
+            copy == right
+          end
+
+          def self.different?(left :: String, right :: String) → bool
+            ensures ¬result ⇒ left.text = right.text
+            ensures left.coding = right.coding ⇒ (result ⇔ left.text ≠ right.text)
+            left != right
+          end
+
+          def self.unknown?(left :: String, right :: String) → bool
+            ensures result ⇔ left.text = right.text
+            left == right
+          end
+
+          def self.add(left :: String, right :: String) → void
+            modifies left
+            ensures  left.coding′ = left.coding
+            left << right
+          end
+        end
+      PARFE
+    )
+  end
+
   # An `extern` that declares a class or a module that another `extern` declares, as those of the prelude, adds its
   # methods to it, with their contracts, which the proofs trust
   def test_extern_adds_methods
@@ -7072,6 +7119,172 @@ class TypeCheckerTest < Minitest::Test
           def self.strings(a :: view Array⟨String⟩, b :: view Array⟨String⟩) → bool
             ensures result ⇔ a.elements = b.elements
             a == b
+          end
+        end
+      PARFE
+    )
+  end
+
+  # What is on the right side of `==` can be any expression, as a call, whose value a proof knows as that of a variable
+  def test_equality_with_calls
+    head = <<~PARFE
+      data Key(name :: Symbol, n :: Integer)
+      end
+
+      class Tag
+      end
+
+      class Loose
+        override pure def ==(other :: unknown) → bool
+          true
+        end
+      end
+
+    PARFE
+    assert_errors([], head + <<~PARFE)
+      class Holder
+        let @tag :: Tag
+        let @names :: frozen Array⟨Symbol⟩
+
+        def initialize(tag :: Tag, names :: frozen Array⟨Symbol⟩) → void
+          @tag = tag
+          @names = names
+        end
+
+        pure def tag → Tag ≜ @tag
+          @tag
+        end
+
+        def symbols(xs :: frozen Array⟨Symbol⟩, ys :: frozen Array⟨Symbol⟩, i :: Integer) → bool
+          requires 0 ≤ i < xs.size ∧ i < ys.size
+          ensures  result ⇔ xs.elements[i] = ys.elements[i]
+          xs[i] == ys.fetch(i)
+        end
+
+        def differ(xs :: frozen Array⟨Symbol⟩, ys :: frozen Array⟨Symbol⟩, i :: Integer) → bool
+          requires 0 ≤ i < xs.size ∧ i < ys.size
+          ensures  result ⇔ xs.elements[i] ≠ ys.elements[i]
+          xs.fetch(i) != ys.fetch(i)
+        end
+
+        def integers(n :: Integer?, m :: Integer) → bool
+          ensures result ⇔ n = m * 2
+          n == m * 2
+        end
+
+        def objects(tag :: Tag, other :: Holder) → bool
+          ensures result ⇔ tag = other.tag
+          tag == other.tag
+        end
+
+        def created(tag :: Tag) → bool
+          ensures ¬result
+          tag == new Tag()
+        end
+
+        def values(key :: Key, name :: Symbol) → bool
+          ensures result ⇔ key = Key(name, 1)
+          key == new Key(name: name, n: 1)
+        end
+
+        def arrays(xs :: frozen Array⟨Symbol⟩, ys :: frozen Array⟨Symbol⟩) → bool
+          ensures result ⇔ xs.elements = ys.elements.first(1)
+          xs == ys.first(1)
+        end
+
+        def fields(xs :: frozen Array⟨Symbol⟩) → bool
+          ensures result ⇔ xs.elements = @names.elements ∨ xs.elements = [:a, :b]
+          xs == @names || xs == [:a, :b]
+        end
+
+        # The array is compared after the right side has changed it
+        def changed(xs :: Array⟨Integer⟩, ys :: frozen Array⟨Integer⟩) → bool
+          modifies xs
+          ensures  result ⇔ xs.elements + [1] = ys.elements
+          xs == begin
+            xs << 1
+            ys
+          end
+        end
+
+        def codings(a :: String, b :: String) → bool
+          ensures result ⇔ a.coding = b.coding ∧ a.text = b.text
+          a.encoding == b.encoding && a == b.dup
+        end
+      end
+    PARFE
+    errors = check(head + <<~PARFE)
+      class Reader
+        def self.floats(n :: Integer?, xs :: frozen Array⟨Integer | Float⟩) → bool
+          requires xs.size > 0
+          ensures  ¬result ⇒ n ≠ xs.elements[0]
+          ensures  result ⇒ n = xs.elements[0]
+          n == xs.fetch(0)
+        end
+
+        def self.integer(n :: Integer?, xs :: frozen Array⟨Loose⟩) → bool
+          requires xs.size > 0
+          ensures  result ⇒ n = xs.elements[0]
+          n == xs.fetch(0)
+        end
+
+        def self.loose(a :: Loose, xs :: frozen Array⟨Loose⟩) → bool
+          requires xs.size > 0
+          ensures  result ⇒ a = xs.elements[0]
+          a == xs.fetch(0)
+        end
+
+        def self.variable⟨T⟩(a :: T, xs :: frozen Array⟨T⟩) → bool
+          requires xs.size > 0
+          ensures  result ⇒ a = xs.elements[0]
+          a == xs.fetch(0)
+        end
+
+        def self.strings(a :: String?, xs :: frozen Array⟨String⟩) → bool
+          requires xs.size > 0
+          ensures  result ⇒ a = xs.elements[0]
+          a == xs.fetch(0)
+        end
+
+        def self.arrays(xs :: frozen Array⟨Integer | Float⟩, ys :: frozen Array⟨Integer⟩) → bool
+          ensures result ⇒ xs.elements = ys.elements
+          xs == ys.first(ys.size)
+        end
+      end
+    PARFE
+    assert_equal(
+      %w[floats floats integer loose variable strings arrays],
+      errors.map { |error| error[/of `(\w+)` does not hold/, 1] }
+    )
+  end
+
+  # `x&.nil?` of nil is nil, and not true
+  def test_safe_navigation_of_predicates
+    assert_errors(
+      [
+        "13:11: `n` is called on `Node | nil`, which can be nil",
+        "19:4: the postcondition `result ≠ nil` of `node?` does not hold, when result = nil"
+      ],
+      <<~PARFE
+        class Node
+          pure def n → Integer
+            1
+          end
+        end
+
+        class Reader
+          def self.read(node :: Node?) → Integer
+            if node&.nil?
+              0
+            else
+              # nil comes here
+              node.n
+            end
+          end
+
+          def self.node?(node :: Node?) → bool?
+            ensures result ≠ nil
+            node&.is_a?(Node)
           end
         end
       PARFE
@@ -13695,6 +13908,362 @@ class TypeCheckerTest < Minitest::Test
           override def step(n :: Integer) → Integer
             decreases trusted
             run(n + 1)
+          end
+        end
+      PARFE
+    )
+  end
+
+  # What a method says of the state where its block leaves it, `blk leaves ensures φ`, by an exception, `break`, or
+  # `return` of the caller: it is proved where the method calls its block, after its `ensure` clauses, and a caller
+  # knows it, where a `rescue` clause starts, where its method returns, and after a call that a `break` can leave
+  def test_blocks_that_leave_with_what_the_method_says
+    assert_errors(
+      [
+        "72:4: an object whose `initialize` is left is not made, and `initialize` has no `blk leaves`",
+        "78:4: the block of `first` is `blk`: write `blk leaves`",
+        "82:4: `blk` escapes, and does not leave `second`",
+        "86:4: `third` takes no block, which `blk leaves` is of",
+        "35:16: `keys′ = keys` does not hold when the block of `eager` leaves it",
+        "48:16: `blk` is given to `Cache#fetch`, which says what holds where its block leaves it, so `silent` says it too: `blk leaves ensures φ`",
+        "65:15: `loose` is not compatible with `Cache#loose`: it says what holds where its block leaves it, which the parent does not",
+        "98:6: cannot prove `cache.hits = 0`, when cache.hits = 3",
+        "105:4: cannot prove `cache.keys = []`",
+        "115:20: the postcondition `cache.hits′ = cache.hits` of `returned_wrong` does not hold, when cache.hits′ = 0, cache.hits = 3",
+        "115:4: the postcondition `cache.hits′ = cache.hits` of `returned_wrong` does not hold",
+        "119:37: the block of `fetch` can change `cache` where the block is left, and `fetch` says that its block keeps it",
+        "123:37: the block of `fetch` can change `cache` at `break`, and `fetch` says that its block keeps it",
+        "128:37: the block of `fetch` can change `cache` where the block is left, and `fetch` says that its block keeps it",
+        "149:6: cannot prove `cache.keys = []`"
+      ],
+      <<~PARFE
+        class Missing < StandardError
+        end
+        class Cache
+          model keys :: seq⟨Symbol⟩
+          model hits :: Integer
+          model keys = @keys
+          model hits = @hits
+          let @keys :: own Array⟨Symbol⟩
+          var @hits :: Integer
+          def initialize → void
+            ensures keys′ = [] ∧ hits′ = 0
+            @keys = new Array⟨Symbol⟩()
+            @hits = 0
+          end
+          def add(key :: Symbol) → void
+            modifies keys
+            ensures keys′ = keys + [key]
+            @keys << key
+          end
+          def fetch(key :: Symbol, &blk :: λ() → Integer) → Integer
+            modifies keys, hits
+            blk keeps self
+            blk leaves ensures keys′ = keys
+            ensures keys′ = keys + [key]
+            @hits += 1
+            let value = yield
+            @keys << key
+            value
+          end
+          def eager(key :: Symbol, &blk :: λ() → Integer) → Integer
+            modifies keys
+            blk keeps self
+            blk leaves ensures keys′ = keys
+            @keys << key
+            let value = yield
+            value
+          end
+          # The first call can have returned where the block leaves the second
+          def twice(key :: Symbol, &blk :: λ() → Integer) → Integer
+            modifies keys, hits
+            blk keeps self
+            blk leaves ensures keys ⊑ keys′
+            fetch(key, &blk) + fetch(key, &blk)
+          end
+          def silent(key :: Symbol, &blk :: λ() → Integer) → Integer
+            modifies keys, hits
+            blk keeps self
+            fetch(key, &blk)
+          end
+          # The `ensure` clause runs before the method is left
+          def counted(&blk :: λ() → void) → void
+            modifies hits
+            blk leaves ensures hits′ = 0
+            begin
+              yield
+            ensure
+              @hits = 0
+            end
+          end
+          overridable def loose(&blk :: λ() → void) → void
+            nil
+          end
+        end
+        class Loose < Cache
+          override def loose(&blk :: λ() → void) → void
+            blk leaves ensures hits′ = hits
+            nil
+          end
+        end
+        class Made
+          def initialize(&blk :: λ() → void) → void
+            blk leaves ensures true
+            yield
+          end
+        end
+        class Wrong
+          def first(&blk :: λ() → void) → void
+            block leaves ensures true
+            nil
+          end
+          def second(escaping &blk :: λ() → void) → void
+            blk leaves ensures true
+            nil
+          end
+          def third → void
+            blk leaves ensures true
+            nil
+          end
+        end
+        class Use
+          def self.rescued → void
+            let cache = new Cache()
+            begin
+              cache.fetch(:a) { raise new Missing() }
+              assert cache.keys = [:a]
+            rescue Missing
+              assert cache.keys = []
+              assert cache.hits = 0
+            end
+          end
+          def self.broken → void
+            let cache = new Cache()
+            cache.fetch(:a) { break 1 }
+            assert cache.keys = [] ∨ cache.keys = [:a]
+            assert cache.keys = []
+          end
+          def self.returned(cache :: Cache) → void
+            modifies cache
+            ensures cache.keys ⊑ cache.keys′
+            cache.fetch(:a) { return }
+          end
+          def self.returned_wrong(cache :: Cache) → void
+            modifies cache
+            ensures cache.hits′ = cache.hits
+            cache.counted { return }
+          end
+          def self.changed(cache :: Cache) → void
+            modifies cache
+            cache.fetch(:a) { cache.add(:b); return }
+          end
+          def self.changed_break(cache :: Cache) → void
+            modifies cache
+            cache.fetch(:a) { cache.add(:b); break 1 }
+          end
+          def self.changed_raise(cache :: Cache) → void
+            raises Missing
+            modifies cache
+            cache.fetch(:a) { cache.add(:b); raise new Missing() }
+          end
+          # A `break` of a loop in the block does not leave it
+          def self.loops(cache :: Cache) → void
+            modifies cache
+            cache.fetch(:a) { [1].each { |x| break }; 3 }
+          end
+          def self.given → void
+            let cache = new Cache()
+            begin
+              cache.counted { raise new Missing() }
+            rescue Missing
+              assert cache.hits = 0
+            end
+          end
+          def self.nested → void
+            let cache = new Cache()
+            begin
+              cache.twice(:a) { raise new Missing() }
+            rescue Missing
+              assert [] ⊑ cache.keys
+              assert cache.keys = []
+            end
+          end
+        end
+      PARFE
+    )
+  end
+
+  # Where the block of a method leaves it, an `ensure` clause does not know that the block has kept what `blk keeps`
+  # says, which the callers show of the rounds that end, unless the method says `blk leaves`, and the method that the
+  # block is given to has changed what it changes. The block of a receiver of a union keeps what each method says.
+  def test_blocks_that_leave_what_they_keep
+    assert_errors(
+      [
+        "26:6: cannot prove `count = 0`, where the `ensure` clause runs after the block of the method leaves it in line 24, when count = 3",
+        "37:6: cannot prove `count = 0`, where the `ensure` clause runs after the block of the method leaves it in line 35, when count = 1",
+        "80:11: the block of `each` can change `u` at the end of the block, and `each` says that its block keeps it"
+      ],
+      <<~PARFE
+        class C
+          model count :: Integer
+          model count = @count
+          var @count :: Integer
+          def initialize → void
+            ensures count′ = 0
+            @count = 0
+          end
+          def bump(&blk :: λ() → void) → void
+            modifies count
+            blk keeps self
+            blk leaves ensures count′ = 1
+            ensures count′ = 0
+            @count = 1
+            yield
+            @count = 0
+          end
+          def hold(&blk :: λ() → void) → void
+            requires count = 0
+            modifies count
+            blk keeps self
+            begin
+              # The block can change the count, and then leave
+              yield
+            ensure
+              assert count = 0
+            end
+          end
+          def outer(&blk :: λ() → void) → void
+            requires count = 0
+            modifies count
+            blk keeps self
+            blk leaves ensures count′ = 1
+            begin
+              bump(&blk)
+            ensure
+              assert count = 0
+            end
+          end
+          def kept(&blk :: λ() → void) → void
+            requires count = 0
+            blk keeps self
+            blk leaves ensures count′ = 0
+            begin
+              yield
+            ensure
+              assert count = 0
+            end
+          end
+        end
+        class A
+          let @xs :: own Array⟨Integer⟩
+          def initialize → void
+            @xs = new Array⟨Integer⟩()
+          end
+          def add → void
+            @xs << 1
+          end
+          pure def each(&blk :: λ(Integer) → void) → void
+            yield 1
+          end
+        end
+        class B
+          let @xs :: own Array⟨Integer⟩
+          def initialize → void
+            @xs = new Array⟨Integer⟩()
+          end
+          def add → void
+            @xs << 1
+          end
+          pure def each(&blk :: λ(Integer) → void) → void
+            blk keeps self
+            @xs.each { |x| yield x }
+          end
+        end
+        class U
+          def run(a :: A, b :: B, c :: bool) → void
+            modifies a, b
+            let u = c ? a : b
+            u.each { |x| b.add }
+          end
+        end
+      PARFE
+    )
+  end
+
+  # A method without a body says it too, one of `extern`, which the proofs trust, and one of an interface, whose
+  # implementations need not say it
+  def test_blocks_that_leave_methods_without_bodies
+    assert_errors(
+      [
+        "31:6: cannot prove `b.items = []`",
+        "10:25: `result` is only in `ensures`",
+        "16:23: `bar` is not a parameter or a variable"
+      ],
+      <<~PARFE
+        class Missing < StandardError
+        end
+        extern
+          class Box
+            model items :: seq⟨Integer⟩
+            def initialize → void
+              ensures items′ = []
+            def fill(&blk :: λ() → void) → void
+              blk leaves ensures items′ = items + [1]
+              blk leaves ensures result = 3 ∧ foo
+          end
+        end
+        interface Each
+          abstract def each(&blk :: λ() → void) → void
+            blk keeps self
+            blk leaves ensures bar = 1
+        end
+        class Good
+          implements Each
+          def each(&blk :: λ() → void) → void
+            blk keeps self
+          end
+        end
+        class C
+          def self.main → void
+            let b = new Box()
+            begin
+              b.fill { raise new Missing() }
+            rescue Missing
+              assert b.items = [1]
+              assert b.items = []
+            end
+          end
+        end
+      PARFE
+    )
+  end
+
+  # The state of the exceptions of a block goes through a call of the core too, which changes only its receiver
+  def test_rescue_of_exceptions_of_blocks
+    assert_errors(
+      [
+        "18:6: cannot prove `xs.size = 0`, when xs.size = 1"
+      ],
+      <<~PARFE
+        class Bad < StandardError
+        end
+        class Use
+          def self.find(xs :: Array⟨Integer⟩) → void
+            var i = 0
+            begin
+              i = 1
+              xs.each { |x| raise new Bad() if x < 0 }
+              i = 2
+            rescue Bad
+              assert i = 1
+            end
+            let log = [1].dup
+            begin
+              log.each { |x| raise new Bad() }
+            rescue Bad
+              assert log.size = 1
+              assert xs.size = 0
+            end
           end
         end
       PARFE
@@ -24236,7 +24805,6 @@ class TypeCheckerTest < Minitest::Test
         "197:8: the invariant `level ≥ 0` does not hold where the block is left",
         "212:8: the invariant `level ≥ 0` does not hold where the block is left",
         "250:6: the invariant `level ≥ 0` does not hold where the block is left",
-        "250:6: the invariant `level ≥ 0` does not hold when `drained_wrong` returns",
         "267:4: cannot prove `counter.count = 0`, where the `ensure` clause runs after `Failed` is raised in line 263"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }

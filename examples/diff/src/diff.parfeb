@@ -1,0 +1,961 @@
+module Diff
+  # The first `i + 1` elements of a sequence are its first `i` and the one at `i`
+  lemma first_snoc(s :: seq⟨text⟩, i :: Integer)
+    requires 0 ≤ i < s.size
+    ensures  s.first(i + 1) = s.first(i) + [s[i]]
+  end
+
+  lemma edits_first_snoc(s :: seq⟨edit⟩, i :: Integer)
+    requires 0 ≤ i < s.size
+    ensures  s.first(i + 1) = s.first(i) + [s[i]]
+  end
+
+  # The elements of a sequence that begins with another and one more element
+  lemma prefix_of_snoc(p :: seq⟨text⟩, x :: text, s :: seq⟨text⟩)
+    requires p + [x] ⊑ s
+    ensures  p ⊑ s ∧ s[p.size] = x
+  end
+
+  # One line more of `a` or of `b` changes the distance by 1 at most
+  lemma near(a :: seq⟨text⟩, b :: seq⟨text⟩, i :: Integer, j :: Integer)
+    requires  0 ≤ i ≤ a.size ∧ 0 ≤ j ≤ b.size
+    ensures   i < a.size ⇒ distance(a, b, i, j) ≤ distance(a, b, i + 1, j) + 1
+    ensures   i < a.size ⇒ distance(a, b, i + 1, j) ≤ distance(a, b, i, j) + 1
+    ensures   j < b.size ⇒ distance(a, b, i, j) ≤ distance(a, b, i, j + 1) + 1
+    ensures   j < b.size ⇒ distance(a, b, i, j + 1) ≤ distance(a, b, i, j) + 1
+    decreases a.size - i + b.size - j
+    if i < a.size ∧ j < b.size
+      assert distance(a, b, i + 1, j) ≤ distance(a, b, i + 1, j + 1) + 1 ∧
+        distance(a, b, i + 1, j + 1) ≤ distance(a, b, i + 1, j) + 1
+        by near(a, b, i + 1, j)
+      assert distance(a, b, i, j + 1) ≤ distance(a, b, i + 1, j + 1) + 1 ∧
+        distance(a, b, i + 1, j + 1) ≤ distance(a, b, i, j + 1) + 1
+        by near(a, b, i, j + 1)
+      show distance(a, b, i, j) ≤ distance(a, b, i + 1, j) + 1 ∧
+        distance(a, b, i + 1, j) ≤ distance(a, b, i, j) + 1 ∧
+        distance(a, b, i, j) ≤ distance(a, b, i, j + 1) + 1 ∧
+        distance(a, b, i, j + 1) ≤ distance(a, b, i, j) + 1
+    elsif i < a.size
+      show j = b.size ∧
+        distance(a, b, i, j) = a.size - i ∧
+        distance(a, b, i + 1, j) = a.size - i - 1
+    elsif j < b.size
+      show i = a.size ∧
+        distance(a, b, i, j) = b.size - j ∧
+        distance(a, b, i, j + 1) = b.size - j - 1
+    else
+      show i = a.size ∧ j = b.size
+    end
+  end
+
+  # Edits that make lines that `b` begins with of lines that `a` begins with, and the fewest changes of the lines after
+  # them, change as many lines as the fewest changes of all the lines, or more
+  lemma fewest_prefix(edits :: seq⟨edit⟩, p :: seq⟨text⟩, q :: seq⟨text⟩, a :: seq⟨text⟩, b :: seq⟨text⟩)
+    requires  patched(edits, p) = q ∧ p ⊑ a ∧ q ⊑ b
+    ensures   changes(edits) + distance(a, b, p.size, q.size) ≥ distance(a, b, 0, 0)
+    decreases patched(edits, p)
+    case edits
+    when []
+      show changes(edits) = 0 ∧ p.size = 0 ∧ q.size = 0
+    when es + [Keep(line)]
+      let x = line.text
+      let before = p.first(p.size - 1)
+      let made = q.first(q.size - 1)
+      assert p = before + [x] ∧ q = made + [x] ∧ patched(es, before) = made
+      assert before ⊑ a ∧ a[before.size] = x by prefix_of_snoc(before, x, a)
+      assert made ⊑ b ∧ b[made.size] = x by prefix_of_snoc(made, x, b)
+      assert changes(es) + distance(a, b, before.size, made.size) ≥ distance(a, b, 0, 0)
+        by fewest_prefix(es, before, made, a, b)
+      show changes(edits) + distance(a, b, p.size, q.size) =
+        changes(es) + distance(a, b, before.size, made.size) ≥
+        distance(a, b, 0, 0)
+    when es + [Delete(line)]
+      let x = line.text
+      let before = p.first(p.size - 1)
+      assert p = before + [x] ∧ patched(es, before) = q
+      assert before ⊑ a ∧ a[before.size] = x by prefix_of_snoc(before, x, a)
+      assert changes(es) + distance(a, b, before.size, q.size) ≥ distance(a, b, 0, 0)
+        by fewest_prefix(es, before, q, a, b)
+      assert distance(a, b, before.size, q.size) ≤ distance(a, b, before.size + 1, q.size) + 1
+        by near(a, b, before.size, q.size)
+      show changes(edits) + distance(a, b, p.size, q.size) =
+        changes(es) + 1 + distance(a, b, before.size + 1, q.size) ≥
+        distance(a, b, 0, 0)
+    when es + [Insert(line)]
+      let x = line.text
+      let made = q.first(q.size - 1)
+      assert q = made + [x] ∧ patched(es, p) = made
+      assert made ⊑ b ∧ b[made.size] = x by prefix_of_snoc(made, x, b)
+      assert changes(es) + distance(a, b, p.size, made.size) ≥ distance(a, b, 0, 0)
+        by fewest_prefix(es, p, made, a, b)
+      assert distance(a, b, p.size, made.size) ≤ distance(a, b, p.size, made.size + 1) + 1
+        by near(a, b, p.size, made.size)
+      show changes(edits) + distance(a, b, p.size, q.size) =
+        changes(es) + 1 + distance(a, b, p.size, made.size + 1) ≥
+        distance(a, b, 0, 0)
+    end
+  end
+
+  lemma fewest(edits, a, b)
+    assert changes(edits) + distance(a, b, a.size, b.size) ≥ distance(a, b, 0, 0)
+      by fewest_prefix(edits, a, b, a, b)
+    show changes(edits) = changes(edits) + distance(a, b, a.size, b.size) ≥ distance(a, b, 0, 0)
+  end
+
+  # On a diagonal, where `i - j = k`, `x` is the first `i` from which `d` changes are enough, or one more than the last
+  # `i` of the diagonal where they are not enough from any
+  measure first_at(a :: seq⟨text⟩, b :: seq⟨text⟩, d :: Integer, k :: Integer, x :: Integer) → bool ≜
+    0 ≤ x ≤ a.size + 1 ∧
+      0 ≤ x - k ≤ b.size + 1 ∧
+      (x ≤ a.size ∧ x - k ≤ b.size ⇒ distance(a, b, x, x - k) ≤ d) ∧
+      (0 < x ∧ 0 < x - k ⇒ distance(a, b, x - 1, x - k - 1) > d)
+
+  # The first `n` are the firsts of the diagonals, from that of `i = 0` and `j = b.size`
+  measure are_firsts(xs :: seq⟨Integer⟩, a :: seq⟨text⟩, b :: seq⟨text⟩, d :: Integer, n :: Integer) → bool ≜
+    n ≤ 0 ∨ first_at(a, b, d, n - 1 - b.size, xs[n - 1]) ∧ are_firsts(xs, a, b, d, n - 1)
+    decreases n
+
+  # The first of every diagonal
+  measure front(xs :: seq⟨Integer⟩, a :: seq⟨text⟩, b :: seq⟨text⟩, d :: Integer) → bool ≜
+    xs.size = a.size + b.size + 1 ∧ are_firsts(xs, a, b, d, xs.size)
+
+  lemma firsts_snoc(xs :: seq⟨Integer⟩, x :: Integer, a :: seq⟨text⟩, b :: seq⟨text⟩, d :: Integer, n :: Integer)
+    requires  are_firsts(xs, a, b, d, n) ∧ 0 ≤ n ≤ xs.size
+    ensures   are_firsts(xs + [x], a, b, d, n)
+    decreases n
+    if n = 0
+      show are_firsts(xs + [x], a, b, d, n)
+    else
+      assert are_firsts(xs + [x], a, b, d, n - 1) by firsts_snoc(xs, x, a, b, d, n - 1)
+      assert (xs + [x])[n - 1] = xs[n - 1]
+      show are_firsts(xs + [x], a, b, d, n)
+    end
+  end
+
+  lemma firsts_at(xs :: seq⟨Integer⟩, a :: seq⟨text⟩, b :: seq⟨text⟩, d :: Integer, n :: Integer, c :: Integer)
+    requires  are_firsts(xs, a, b, d, n) ∧ 0 ≤ c < n ≤ xs.size
+    ensures   first_at(a, b, d, c - b.size, xs[c])
+    decreases n
+    if c = n - 1
+      show first_at(a, b, d, c - b.size, xs[c])
+    else
+      show first_at(a, b, d, c - b.size, xs[c]) by firsts_at(xs, a, b, d, n - 1, c)
+    end
+  end
+
+  # The next lines of a diagonal do not need more changes
+  lemma diagonal(a :: seq⟨text⟩, b :: seq⟨text⟩, i :: Integer, j :: Integer)
+    requires 0 ≤ i < a.size ∧ 0 ≤ j < b.size
+    ensures  distance(a, b, i + 1, j + 1) ≤ distance(a, b, i, j)
+    if a[i] = b[j]
+      show distance(a, b, i, j) = distance(a, b, i + 1, j + 1)
+    else
+      assert distance(a, b, i + 1, j + 1) ≤ distance(a, b, i + 1, j) + 1 by near(a, b, i + 1, j)
+      assert distance(a, b, i + 1, j + 1) ≤ distance(a, b, i, j + 1) + 1 by near(a, b, i, j + 1)
+      show distance(a, b, i + 1, j + 1) ≤ distance(a, b, i, j)
+    end
+  end
+
+  lemma diagonal_to(a :: seq⟨text⟩, b :: seq⟨text⟩, i :: Integer, j :: Integer, n :: Integer)
+    requires  0 ≤ i ∧ 0 ≤ j ∧ 0 ≤ n ∧ i + n ≤ a.size ∧ j + n ≤ b.size
+    ensures   distance(a, b, i + n, j + n) ≤ distance(a, b, i, j)
+    decreases n
+    if n = 0
+      show distance(a, b, i + n, j + n) = distance(a, b, i, j)
+    else
+      assert distance(a, b, i + 1 + (n - 1), j + 1 + (n - 1)) ≤ distance(a, b, i + 1, j + 1)
+        by diagonal_to(a, b, i + 1, j + 1, n - 1)
+      assert distance(a, b, i + 1, j + 1) ≤ distance(a, b, i, j) by diagonal(a, b, i, j)
+      show distance(a, b, i + n, j + n) ≤ distance(a, b, i, j)
+    end
+  end
+
+  # `d` changes are enough from the first of a diagonal on, and not before it
+  lemma enough(a :: seq⟨text⟩, b :: seq⟨text⟩, d :: Integer, k :: Integer, x :: Integer, i :: Integer)
+    requires first_at(a, b, d, k, x) ∧ 0 ≤ i ≤ a.size ∧ 0 ≤ i - k ≤ b.size
+    ensures  distance(a, b, i, i - k) ≤ d ⇔ x ≤ i
+    if x ≤ i
+      assert distance(a, b, x + (i - x), x - k + (i - x)) ≤ distance(a, b, x, x - k)
+        by diagonal_to(a, b, x, x - k, i - x)
+      show x ≤ i ∧ distance(a, b, i, i - k) ≤ d
+    else
+      assert distance(a, b, i + (x - 1 - i), i - k + (x - 1 - i)) ≤ distance(a, b, i, i - k)
+        by diagonal_to(a, b, i, i - k, x - 1 - i)
+      show x > i ∧ distance(a, b, i, i - k) > d
+    end
+  end
+
+  # From the first of the diagonal after `k`, one line more is deleted
+  lemma from_delete(a :: seq⟨text⟩, b :: seq⟨text⟩, d :: Integer, k :: Integer, right :: Integer, x :: Integer)
+    requires first_at(a, b, d, k + 1, right) ∧ right ≤ a.size ∧ right - k - 1 ≤ b.size
+    requires -b.size ≤ k < a.size
+    requires x = (if right > 0 then right - 1 else 0)
+    ensures  0 ≤ x ≤ a.size ∧ 0 ≤ x - k ≤ b.size ∧ distance(a, b, x, x - k) ≤ d + 1
+    if right > 0
+      assert distance(a, b, right - 1, right - 1 - k) ≤ distance(a, b, right, right - k - 1) + 1
+        by near(a, b, right - 1, right - 1 - k)
+      show 0 ≤ x ≤ a.size ∧ 0 ≤ x - k ≤ b.size ∧ distance(a, b, x, x - k) ≤ d + 1
+    else
+      assert distance(a, b, 0, -k) ≤ distance(a, b, 0, -k - 1) + 1 by near(a, b, 0, -k - 1)
+      show 0 ≤ x ≤ a.size ∧ 0 ≤ x - k ≤ b.size ∧ distance(a, b, x, x - k) ≤ d + 1
+    end
+  end
+
+  # From the first of the diagonal before `k`, one line more is inserted
+  lemma from_insert(a :: seq⟨text⟩, b :: seq⟨text⟩, d :: Integer, k :: Integer, left :: Integer, x :: Integer)
+    requires first_at(a, b, d, k - 1, left) ∧ left ≤ a.size ∧ left - k + 1 ≤ b.size
+    requires -b.size < k ≤ a.size
+    requires x = (if left ≥ k then left else k)
+    ensures  0 ≤ x ≤ a.size ∧ 0 ≤ x - k ≤ b.size ∧ distance(a, b, x, x - k) ≤ d + 1
+    if left ≥ k
+      assert distance(a, b, left, left - k) ≤ distance(a, b, left, left - k + 1) + 1
+        by near(a, b, left, left - k)
+      show 0 ≤ x ≤ a.size ∧ 0 ≤ x - k ≤ b.size ∧ distance(a, b, x, x - k) ≤ d + 1
+    else
+      assert distance(a, b, k, 0) ≤ distance(a, b, k - 1, 0) + 1 by near(a, b, k - 1, 0)
+      show 0 ≤ x ≤ a.size ∧ 0 ≤ x - k ≤ b.size ∧ distance(a, b, x, x - k) ≤ d + 1
+    end
+  end
+
+  # `d + 1` changes are not enough where the lines are not the same, and `d` are not after either change
+  lemma blocked(a :: seq⟨text⟩, b :: seq⟨text⟩, d :: Integer, i :: Integer, j :: Integer)
+    requires 0 ≤ d ∧ 0 ≤ i ≤ a.size ∧ 0 ≤ j ≤ b.size ∧ (i < a.size ∨ j < b.size)
+    requires i < a.size ∧ j < b.size ⇒ a[i] ≠ b[j]
+    requires i < a.size ⇒ distance(a, b, i + 1, j) > d
+    requires j < b.size ⇒ distance(a, b, i, j + 1) > d
+    ensures  distance(a, b, i, j) > d + 1
+  end
+
+  # The first of a diagonal for one change more: before it, the lines are not the same, and `d` changes are not enough
+  # after either change
+  lemma advanced(a :: seq⟨text⟩, b :: seq⟨text⟩, d :: Integer, k :: Integer, left :: Integer, same :: Integer, right :: Integer, x :: Integer)
+    requires 0 ≤ d ∧ -b.size ≤ k ≤ a.size
+    requires -b.size < k ⇒ first_at(a, b, d, k - 1, left)
+    requires first_at(a, b, d, k, same)
+    requires k < a.size ⇒ first_at(a, b, d, k + 1, right)
+    requires 0 ≤ x ≤ same ∧ 0 ≤ x - k
+    requires x ≤ a.size ∧ x - k ≤ b.size ⇒ distance(a, b, x, x - k) ≤ d + 1
+    requires 0 < x ≤ a.size ∧ 0 < x - k ≤ b.size ⇒ a[x - 1] ≠ b[x - k - 1]
+    requires k < a.size ∧ right ≤ a.size ∧ right - k - 1 ≤ b.size ⇒ x < right ∨ x = 0
+    requires -b.size < k ∧ left ≤ a.size ∧ left - k + 1 ≤ b.size ⇒ x ≤ left ∨ x = k
+    ensures  first_at(a, b, d + 1, k, x)
+    if 0 < x ∧ 0 < x - k
+      let i = x - 1
+      let j = x - k - 1
+      if i = a.size ∧ j = b.size
+        assert distance(a, b, i, i - k) ≤ d ⇔ same ≤ i by enough(a, b, d, k, same, i)
+        assert false
+      end
+      if i < a.size
+        assert distance(a, b, i + 1, i + 1 - (k + 1)) ≤ d ⇔ right ≤ i + 1
+          by enough(a, b, d, k + 1, right, i + 1)
+        assert distance(a, b, i + 1, j) > d
+      end
+      if j < b.size
+        assert distance(a, b, i, i - (k - 1)) ≤ d ⇔ left ≤ i by enough(a, b, d, k - 1, left, i)
+        assert distance(a, b, i, j + 1) > d
+      end
+      assert distance(a, b, i, j) > d + 1 by blocked(a, b, d, i, j)
+      show first_at(a, b, d + 1, k, x)
+    else
+      show first_at(a, b, d + 1, k, x)
+    end
+  end
+
+  # The first of a diagonal for no change
+  lemma started(a :: seq⟨text⟩, b :: seq⟨text⟩, k :: Integer, x :: Integer)
+    requires -b.size ≤ k ≤ a.size ∧ 0 ≤ x ∧ 0 ≤ x - k
+    requires k = a.size - b.size ⇒ x ≤ a.size ∧ distance(a, b, x, x - k) = 0
+    requires k = a.size - b.size ∧ 0 < x ∧ 0 < x - k ⇒ a[x - 1] ≠ b[x - k - 1]
+    requires k ≠ a.size - b.size ⇒ x = (if a.size ≤ b.size + k then a.size else b.size + k) + 1
+    ensures  first_at(a, b, 0, k, x)
+    if k = a.size - b.size ∧ 0 < x ∧ 0 < x - k
+      assert distance(a, b, x, x - k - 1) ≥ 0 by not_negative(a, b, x, x - k - 1)
+      assert distance(a, b, x - 1, x - k) ≥ 0 by not_negative(a, b, x - 1, x - k)
+      show first_at(a, b, 0, k, x)
+    else
+      show first_at(a, b, 0, k, x)
+    end
+  end
+
+  # The numbers of changes are not negative
+  lemma not_negative(a :: seq⟨text⟩, b :: seq⟨text⟩, i :: Integer, j :: Integer)
+    requires  0 ≤ i ≤ a.size ∧ 0 ≤ j ≤ b.size
+    ensures   distance(a, b, i, j) ≥ 0
+    decreases a.size - i + b.size - j
+    if i < a.size ∧ j < b.size
+      assert distance(a, b, i + 1, j + 1) ≥ 0 by not_negative(a, b, i + 1, j + 1)
+      assert distance(a, b, i + 1, j) ≥ 0 by not_negative(a, b, i + 1, j)
+      assert distance(a, b, i, j + 1) ≥ 0 by not_negative(a, b, i, j + 1)
+      show distance(a, b, i, j) ≥ 0
+    else
+      show distance(a, b, i, j) ≥ 0
+    end
+  end
+
+  # Edits make the first `j` lines of `b` of the first `i` lines of `a`
+  measure makes(edits :: seq⟨edit⟩, a :: seq⟨text⟩, b :: seq⟨text⟩, i :: Integer, j :: Integer) → bool ≜
+    patched(edits, a.first(i)) = b.first(j)
+
+  lemma keep(edits :: seq⟨edit⟩, line :: frozen String, a :: seq⟨text⟩, b :: seq⟨text⟩, i :: Integer, j :: Integer)
+    requires 0 ≤ i < a.size ∧ 0 ≤ j < b.size ∧ line.text = a[i] = b[j] ∧ makes(edits, a, b, i, j)
+    ensures  makes(edits + [Keep(line)], a, b, i + 1, j + 1)
+    assert a.first(i + 1) = a.first(i) + [a[i]] by first_snoc(a, i)
+    assert b.first(j + 1) = b.first(j) + [b[j]] by first_snoc(b, j)
+    show patched(edits + [Keep(line)], a.first(i + 1)) = b.first(j) + [a[i]] = b.first(j + 1)
+  end
+
+  lemma delete(edits :: seq⟨edit⟩, line :: frozen String, a :: seq⟨text⟩, b :: seq⟨text⟩, i :: Integer, j :: Integer)
+    requires 0 ≤ i < a.size ∧ 0 ≤ j ≤ b.size ∧ line.text = a[i] ∧ makes(edits, a, b, i, j)
+    ensures  makes(edits + [Delete(line)], a, b, i + 1, j)
+    assert a.first(i + 1) = a.first(i) + [a[i]] by first_snoc(a, i)
+    show patched(edits + [Delete(line)], a.first(i + 1)) = b.first(j)
+  end
+
+  lemma insert(edits :: seq⟨edit⟩, line :: frozen String, a :: seq⟨text⟩, b :: seq⟨text⟩, i :: Integer, j :: Integer)
+    requires 0 ≤ i ≤ a.size ∧ 0 ≤ j < b.size ∧ line.text = b[j] ∧ makes(edits, a, b, i, j)
+    ensures  makes(edits + [Insert(line)], a, b, i, j + 1)
+    assert b.first(j + 1) = b.first(j) + [b[j]] by first_snoc(b, j)
+    show patched(edits + [Insert(line)], a.first(i)) = b.first(j) + [b[j]] = b.first(j + 1)
+  end
+
+  # The first `n` are the fronts of 0 changes, of 1, and so on
+  measure are_fronts(fronts :: seq⟨frozen Array⟨Integer⟩⟩, a :: seq⟨text⟩, b :: seq⟨text⟩, n :: Integer) → bool ≜
+    n ≤ 0 ∨ front(fronts[n - 1].elements, a, b, n - 1) ∧ are_fronts(fronts, a, b, n - 1)
+    decreases n
+
+  lemma fronts_snoc(fronts :: seq⟨frozen Array⟨Integer⟩⟩, last :: frozen Array⟨Integer⟩, a :: seq⟨text⟩, b :: seq⟨text⟩, n :: Integer)
+    requires  are_fronts(fronts, a, b, n) ∧ 0 ≤ n ≤ fronts.size
+    ensures   are_fronts(fronts + [last], a, b, n)
+    decreases n
+    if n = 0
+      show are_fronts(fronts + [last], a, b, n)
+    else
+      assert are_fronts(fronts + [last], a, b, n - 1) by fronts_snoc(fronts, last, a, b, n - 1)
+      assert (fronts + [last])[n - 1] = fronts[n - 1]
+      show are_fronts(fronts + [last], a, b, n)
+    end
+  end
+
+  # The first of a diagonal, of the front of a number of changes
+  lemma first_of(fronts :: seq⟨frozen Array⟨Integer⟩⟩, a :: seq⟨text⟩, b :: seq⟨text⟩, n :: Integer, d :: Integer, k :: Integer)
+    requires  are_fronts(fronts, a, b, n) ∧ 0 ≤ d < n ≤ fronts.size ∧ -b.size ≤ k ≤ a.size
+    ensures   first_at(a, b, d, k, fronts[d].elements[k + b.size])
+    decreases n
+    if d = n - 1
+      let xs = fronts[d].elements
+      show first_at(a, b, d, k, xs[k + b.size]) by firsts_at(xs, a, b, d, xs.size, k + b.size)
+    else
+      show first_at(a, b, d, k, fronts[d].elements[k + b.size])
+        by first_of(fronts, a, b, n - 1, d, k)
+    end
+  end
+
+  # The texts of the first `n` lines, one after another, as the proofs of the methods read them: `texts` says what its
+  # element is at every index that a proof has, and this at the last one only
+  measure words_to(lines :: seq⟨frozen String⟩, n :: Integer) → seq⟨text⟩ ≜
+    if n ≤ 0 then [] else words_to(lines, n - 1) + [lines[n - 1].text]
+    decreases n
+
+  measure words(lines :: seq⟨frozen String⟩) → seq⟨text⟩ ≜ words_to(lines, lines.size)
+
+  lemma words_texts_to(lines :: seq⟨frozen String⟩, n :: Integer)
+    requires  0 ≤ n ≤ lines.size
+    ensures   words_to(lines, n) = texts(lines).first(n)
+    decreases n
+    if n = 0
+      show words_to(lines, n) = texts(lines).first(n)
+    else
+      let made = texts(lines)
+      assert words_to(lines, n - 1) = made.first(n - 1) by words_texts_to(lines, n - 1)
+      assert made[n - 1] = lines[n - 1].text
+      show words_to(lines, n) = made.first(n) by first_snoc(made, n - 1)
+    end
+  end
+
+  lemma words_texts(lines :: seq⟨frozen String⟩)
+    ensures words(lines) = texts(lines)
+    show words(lines) = texts(lines) by words_texts_to(lines, lines.size)
+  end
+
+  lemma words_size(lines :: seq⟨frozen String⟩)
+    ensures words(lines).size = lines.size
+    show words(lines).size = lines.size by words_texts(lines)
+  end
+
+  lemma words_snoc(lines :: seq⟨frozen String⟩, line :: frozen String)
+    ensures words(lines + [line]) = words(lines) + [line.text]
+    assert words(lines) = texts(lines) by words_texts(lines)
+    show words(lines + [line]) = words(lines) + [line.text] by words_texts(lines + [line])
+  end
+
+  lemma word_at(lines :: seq⟨frozen String⟩, i :: Integer)
+    requires 0 ≤ i < lines.size
+    ensures  words(lines).size = lines.size ∧ words(lines)[i] = lines[i].text
+    show words(lines).size = lines.size ∧ words(lines)[i] = lines[i].text by words_texts(lines)
+  end
+
+  # The first `n` lines are of an encoding, said as `words_to` is
+  measure coded(lines :: seq⟨frozen String⟩, n :: Integer, encoding :: Encoding) → bool ≜
+    n ≤ 0 ∨ coded(lines, n - 1, encoding) ∧ lines[n - 1].coding = encoding
+    decreases n
+
+  lemma coded_at(lines :: seq⟨frozen String⟩, n :: Integer, encoding :: Encoding, i :: Integer)
+    requires  coded(lines, n, encoding) ∧ 0 ≤ i < n ≤ lines.size
+    ensures   lines[i].coding = encoding
+    decreases n
+    if i = n - 1
+      show lines[i].coding = encoding
+    else
+      show lines[i].coding = encoding by coded_at(lines, n - 1, encoding, i)
+    end
+  end
+
+  # A word for each line
+  measure sized(a :: seq⟨frozen String⟩, b :: seq⟨frozen String⟩) → bool ≜
+    words(a).size = a.size ∧ words(b).size = b.size
+
+  # A word for each line, and the lines can be compared
+  measure prepared(a :: seq⟨frozen String⟩, b :: seq⟨frozen String⟩) → bool ≜
+    sized(a, b) ∧
+      (a.size > 0 ∧ b.size > 0 ⇒ coded(a, a.size, b[0].coding) ∧ coded(b, b.size, b[0].coding))
+
+  def self.diff(a, b)
+    raise new MixedEncodings("lines of more than one encoding") if mixed?(a, b)
+    let edits = shortest(a, b)
+    assert words(a.elements) = texts(a.elements) by words_texts(a.elements)
+    assert words(b.elements) = texts(b.elements) by words_texts(b.elements)
+    edits
+  end
+
+  # The edits of `diff`, whose contract is of the words
+  private def self.shortest(
+    a :: frozen Array⟨frozen String⟩,
+    b :: frozen Array⟨frozen String⟩
+  ) → fresh Array⟨edit⟩
+    requires prepared(a.elements, b.elements)
+    ensures  patched(result.elements, words(a.elements)) = words(b.elements)
+    ensures  changes(result.elements) = distance(words(a.elements), words(b.elements), 0, 0)
+    let fronts = search(a, b)
+    let edits = new Array⟨edit⟩
+    var i = 0
+    var j = 0
+    var left = fronts.size
+    while i < a.size || j < b.size
+      invariant 0 ≤ i ≤ a.size ∧ 0 ≤ j ≤ b.size
+      invariant left = distance(words(a.elements), words(b.elements), i, j) ∧ left ≤ fronts.size
+      invariant makes(edits.elements, words(a.elements), words(b.elements), i, j)
+      invariant changes(edits.elements) + left = distance(
+        words(a.elements),
+        words(b.elements),
+        0,
+        0
+      )
+      decreases a.size - i + b.size - j
+      if i < a.size && j < b.size && same?(a, i, b, j)
+        let line = a.fetch(i)
+        assert words(a.elements)[i] = line.text by word_at(a.elements, i)
+        assert makes(
+          edits.elements + [Keep(line)],
+          words(a.elements),
+          words(b.elements),
+          i + 1,
+          j + 1
+        )
+          by keep(edits.elements, line, words(a.elements), words(b.elements), i, j)
+        edits << new Keep(line: line)
+        i += 1
+        j += 1
+      elsif delete?(a, b, fronts, i, j, left)
+        let line = a.fetch(i)
+        assert words(a.elements)[i] = line.text by word_at(a.elements, i)
+        assert makes(
+          edits.elements + [Delete(line)],
+          words(a.elements),
+          words(b.elements),
+          i + 1,
+          j
+        )
+          by delete(edits.elements, line, words(a.elements), words(b.elements), i, j)
+        edits << new Delete(line: line)
+        i += 1
+        left -= 1
+      else
+        let line = b.fetch(j)
+        assert words(b.elements)[j] = line.text by word_at(b.elements, j)
+        assert makes(
+          edits.elements + [Insert(line)],
+          words(a.elements),
+          words(b.elements),
+          i,
+          j + 1
+        )
+          by insert(edits.elements, line, words(a.elements), words(b.elements), i, j)
+        edits << new Insert(line: line)
+        j += 1
+        left -= 1
+      end
+    end
+    edits
+  end
+
+  # Whether to delete the line of `a` at `i`, and not to insert that of `b` at `j`, leaves one change fewer
+  private pure def self.delete?(
+    a :: frozen Array⟨frozen String⟩,
+    b :: frozen Array⟨frozen String⟩,
+    fronts :: frozen Array⟨frozen Array⟨Integer⟩⟩,
+    i :: Integer,
+    j :: Integer,
+    left :: Integer
+  ) → bool
+    requires sized(a.elements, b.elements)
+    requires 0 ≤ i ≤ a.size ∧ 0 ≤ j ≤ b.size ∧ (i < a.size ∨ j < b.size)
+    requires i < a.size ∧ j < b.size ⇒ words(a.elements)[i] ≠ words(b.elements)[j]
+    requires left = distance(words(a.elements), words(b.elements), i, j) ∧ left ≤ fronts.size
+    requires are_fronts(fronts.elements, words(a.elements), words(b.elements), fronts.size)
+    ensures  result ⇒
+      i < a.size ∧ distance(words(a.elements), words(b.elements), i + 1, j) = left - 1
+    ensures  ¬result ⇒
+      j < b.size ∧ distance(words(a.elements), words(b.elements), i, j + 1) = left - 1
+    return false if i == a.size
+    return true if j == b.size
+    assert distance(words(a.elements), words(b.elements), i + 1, j) ≥ 0
+      by not_negative(words(a.elements), words(b.elements), i + 1, j)
+    assert distance(words(a.elements), words(b.elements), i, j + 1) ≥ 0
+      by not_negative(words(a.elements), words(b.elements), i, j + 1)
+    let k = i + 1 - j
+    let xs = fronts.fetch(left - 1)
+    let x = xs.fetch(k + b.size)
+    assert first_at(words(a.elements), words(b.elements), left - 1, k, x)
+      by first_of(fronts.elements, words(a.elements), words(b.elements), fronts.size, left - 1, k)
+    assert distance(words(a.elements), words(b.elements), i + 1, i + 1 - k) ≤ left - 1 ⇔ x ≤ i + 1
+      by enough(words(a.elements), words(b.elements), left - 1, k, x, i + 1)
+    x <= i + 1
+  end
+
+  # The fronts of 0 changes, of 1, and so on, before the first number that is enough for all the lines
+  private def self.search(
+    a :: frozen Array⟨frozen String⟩,
+    b :: frozen Array⟨frozen String⟩
+  ) → frozen Array⟨frozen Array⟨Integer⟩⟩
+    requires prepared(a.elements, b.elements)
+    ensures  result.size = distance(words(a.elements), words(b.elements), 0, 0)
+    ensures  are_fronts(result.elements, words(a.elements), words(b.elements), result.size)
+    assert distance(words(a.elements), words(b.elements), 0, 0) ≥ 0
+      by not_negative(words(a.elements), words(b.elements), 0, 0)
+    let fronts = new Array⟨frozen Array⟨Integer⟩⟩
+    var last = start(a, b)
+    while !enough?(a, b, last, fronts.size)
+      invariant front(last.elements, words(a.elements), words(b.elements), fronts.size)
+      invariant fronts.size ≤ distance(words(a.elements), words(b.elements), 0, 0)
+      invariant are_fronts(fronts.elements, words(a.elements), words(b.elements), fronts.size)
+      decreases distance(words(a.elements), words(b.elements), 0, 0) - fronts.size
+      let following = advance(a, b, last, fronts.size)
+      assert are_fronts(fronts.elements + [last], words(a.elements), words(b.elements), fronts.size)
+        by fronts_snoc(fronts.elements, last, words(a.elements), words(b.elements), fronts.size)
+      fronts << last
+      last = following
+    end
+    fronts.dup
+  end
+
+  # Whether a number of changes is enough for all the lines
+  private pure def self.enough?(
+    a :: frozen Array⟨frozen String⟩,
+    b :: frozen Array⟨frozen String⟩,
+    front :: frozen Array⟨Integer⟩,
+    d :: Integer
+  ) → bool
+    requires sized(a.elements, b.elements)
+    requires front(front.elements, words(a.elements), words(b.elements), d)
+    ensures  result ⇔ distance(words(a.elements), words(b.elements), 0, 0) ≤ d
+    let x = first(a, b, front, d, b.size)
+    assert distance(words(a.elements), words(b.elements), 0, 0) ≤ d ⇔ x ≤ 0
+      by enough(words(a.elements), words(b.elements), d, 0, x, 0)
+    x <= 0
+  end
+
+  # The front of no changes: the diagonal of the ends of `a` and `b`, as far back as the lines are the same
+  private def self.start(
+    a :: frozen Array⟨frozen String⟩,
+    b :: frozen Array⟨frozen String⟩
+  ) → frozen Array⟨Integer⟩
+    requires prepared(a.elements, b.elements)
+    ensures  front(result.elements, words(a.elements), words(b.elements), 0)
+    let xs = new Array⟨Integer⟩
+    while xs.size <= a.size + b.size
+      invariant xs.size ≤ a.size + b.size + 1
+      invariant are_firsts(xs.elements, words(a.elements), words(b.elements), 0, xs.size)
+      decreases a.size + b.size + 1 - xs.size
+      let x = start_at(a, b, xs.size - b.size)
+      assert are_firsts(xs.elements + [x], words(a.elements), words(b.elements), 0, xs.size)
+        by firsts_snoc(xs.elements, x, words(a.elements), words(b.elements), 0, xs.size)
+      xs << x
+    end
+    xs.dup
+  end
+
+  private pure def self.start_at(
+    a :: frozen Array⟨frozen String⟩,
+    b :: frozen Array⟨frozen String⟩,
+    k :: Integer
+  ) → Integer
+    requires prepared(a.elements, b.elements)
+    requires -b.size ≤ k ≤ a.size
+    ensures  first_at(words(a.elements), words(b.elements), 0, k, result)
+    let x = k == a.size - b.size ? back(a, b, k, a.size) : last(a, b, k) + 1
+    assert first_at(words(a.elements), words(b.elements), 0, k, x)
+      by started(words(a.elements), words(b.elements), k, x)
+    x
+  end
+
+  # The front of one change more
+  private def self.advance(
+    a :: frozen Array⟨frozen String⟩,
+    b :: frozen Array⟨frozen String⟩,
+    before :: frozen Array⟨Integer⟩,
+    d :: Integer
+  ) → frozen Array⟨Integer⟩
+    requires prepared(a.elements, b.elements)
+    requires 0 ≤ d ∧ front(before.elements, words(a.elements), words(b.elements), d)
+    ensures  front(result.elements, words(a.elements), words(b.elements), d + 1)
+    let xs = new Array⟨Integer⟩
+    while xs.size <= a.size + b.size
+      invariant xs.size ≤ a.size + b.size + 1
+      invariant are_firsts(xs.elements, words(a.elements), words(b.elements), d + 1, xs.size)
+      decreases a.size + b.size + 1 - xs.size
+      let c = xs.size
+      let left = c > 0 ? first(a, b, before, d, c - 1) : 0
+      let right = c < a.size + b.size ? first(a, b, before, d, c + 1) : 0
+      let x = advance_at(a, b, d, c - b.size, left, first(a, b, before, d, c), right)
+      assert are_firsts(xs.elements + [x], words(a.elements), words(b.elements), d + 1, xs.size)
+        by firsts_snoc(xs.elements, x, words(a.elements), words(b.elements), d + 1, xs.size)
+      xs << x
+    end
+    xs.dup
+  end
+
+  # The first of a diagonal of a front
+  private pure def self.first(
+    a :: frozen Array⟨frozen String⟩,
+    b :: frozen Array⟨frozen String⟩,
+    front :: frozen Array⟨Integer⟩,
+    d :: Integer,
+    c :: Integer
+  ) → Integer
+    requires sized(a.elements, b.elements)
+    requires front(front.elements, words(a.elements), words(b.elements), d) ∧ 0 ≤ c < front.size
+    ensures  first_at(words(a.elements), words(b.elements), d, c - b.size, result)
+    let x = front.fetch(c)
+    assert first_at(words(a.elements), words(b.elements), d, c - b.size, x)
+      by firsts_at(front.elements, words(a.elements), words(b.elements), d, front.size, c)
+    x
+  end
+
+  # The first of a diagonal for one change more, of the firsts of the diagonal and of those before and after it
+  private pure def self.advance_at(
+    a :: frozen Array⟨frozen String⟩,
+    b :: frozen Array⟨frozen String⟩,
+    d :: Integer,
+    k :: Integer,
+    left :: Integer,
+    same :: Integer,
+    right :: Integer
+  ) → Integer
+    requires prepared(a.elements, b.elements)
+    requires 0 ≤ d ∧ -b.size ≤ k ≤ a.size
+    requires -b.size < k ⇒ first_at(words(a.elements), words(b.elements), d, k - 1, left)
+    requires first_at(words(a.elements), words(b.elements), d, k, same)
+    requires k < a.size ⇒ first_at(words(a.elements), words(b.elements), d, k + 1, right)
+    ensures  first_at(words(a.elements), words(b.elements), d + 1, k, result)
+    var x = same
+    if k < a.size && right <= last(a, b, k + 1)
+      let deleted = right > 0 ? right - 1 : 0
+      assert 0 ≤ deleted - k ≤ b.size ∧
+        distance(words(a.elements), words(b.elements), deleted, deleted - k) ≤ d + 1
+        by from_delete(words(a.elements), words(b.elements), d, k, right, deleted)
+      x = deleted if deleted < x
+    end
+    if -b.size < k && left <= last(a, b, k - 1)
+      let inserted = left >= k ? left : k
+      assert 0 ≤ inserted - k ≤ b.size ∧
+        inserted ≤ a.size ∧
+        distance(words(a.elements), words(b.elements), inserted, inserted - k) ≤ d + 1
+        by from_insert(words(a.elements), words(b.elements), d, k, left, inserted)
+      x = inserted if inserted < x
+    end
+    x = back(a, b, k, x) if x <= last(a, b, k)
+    assert first_at(words(a.elements), words(b.elements), d + 1, k, x)
+      by advanced(words(a.elements), words(b.elements), d, k, left, same, right, x)
+    x
+  end
+
+  # The last `i` of a diagonal
+  private pure def self.last(
+    a :: frozen Array⟨frozen String⟩,
+    b :: frozen Array⟨frozen String⟩,
+    k :: Integer
+  ) → Integer
+    ensures result = (if a.size ≤ b.size + k then a.size else b.size + k)
+    if a.size <= b.size + k
+      a.size
+    else
+      b.size + k
+    end
+  end
+
+  # The first `i` of a diagonal from which the lines are the same to those at `x`
+  private pure def self.back(
+    a :: frozen Array⟨frozen String⟩,
+    b :: frozen Array⟨frozen String⟩,
+    k :: Integer,
+    x :: Integer
+  ) → Integer
+    requires prepared(a.elements, b.elements)
+    requires 0 ≤ x ≤ a.size ∧ 0 ≤ x - k ≤ b.size
+    ensures  0 ≤ result ≤ x ∧ 0 ≤ result - k
+    ensures  distance(words(a.elements), words(b.elements), result, result - k) = distance(
+      words(a.elements),
+      words(b.elements),
+      x,
+      x - k
+    )
+    ensures  0 < result ∧ 0 < result - k ⇒
+      words(a.elements)[result - 1] ≠ words(b.elements)[result - k - 1]
+    var i = x
+    while i > 0 && i - k > 0 && same?(a, i - 1, b, i - k - 1)
+      invariant 0 ≤ i ≤ x ∧ 0 ≤ i - k
+      invariant distance(words(a.elements), words(b.elements), i, i - k) = distance(
+        words(a.elements),
+        words(b.elements),
+        x,
+        x - k
+      )
+      decreases i
+      i -= 1
+    end
+    i
+  end
+
+  private pure def self.same?(
+    a :: frozen Array⟨frozen String⟩,
+    i :: Integer,
+    b :: frozen Array⟨frozen String⟩,
+    j :: Integer
+  ) → bool
+    requires prepared(a.elements, b.elements)
+    requires 0 ≤ i < a.size ∧ 0 ≤ j < b.size
+    ensures  result ⇔ words(a.elements)[i] = words(b.elements)[j]
+    let line = b.fetch(j)
+    assert a.elements[i].coding = b.elements[0].coding
+      by coded_at(a.elements, a.size, b.elements[0].coding, i)
+    assert line.coding = b.elements[0].coding
+      by coded_at(b.elements, b.size, b.elements[0].coding, j)
+    assert words(a.elements)[i] = a.elements[i].text by word_at(a.elements, i)
+    assert words(b.elements)[j] = line.text by word_at(b.elements, j)
+    a.fetch(i) == line
+  end
+
+  # The number of the lines that edits take
+  measure taken(edits :: seq⟨edit⟩) → Integer ≜ Σ edit ∈ edits. if edit is Insert then 0 else 1
+
+  # The first edits are of the first lines where the edits are of the lines
+  lemma first_edits(edits :: seq⟨edit⟩, a :: seq⟨text⟩, n :: Integer)
+    requires  patched(edits, a) ≠ nil ∧ 0 ≤ n ≤ edits.size
+    ensures   0 ≤ taken(edits.first(n)) ≤ a.size
+    ensures   patched(edits.first(n), a.first(taken(edits.first(n)))) ≠ nil
+    ensures   taken(edits) = a.size
+    decreases patched(edits, a)
+    case edits
+    when []
+      show edits.first(n) = [] ∧ a = [] ∧ taken(edits) = 0 ∧ patched([], []) ≠ nil
+    when es + [e]
+      let before = (if e is Insert then a else a.first(a.size - 1))
+      let m = (if n = edits.size then es.size else n)
+      assert patched(es, before) ≠ nil
+      assert taken(es) = before.size ∧
+        0 ≤ taken(es.first(m)) ≤ before.size ∧
+        patched(es.first(m), before.first(taken(es.first(m)))) ≠ nil
+        by first_edits(es, before, m)
+      if n = edits.size
+        show edits.first(n) = edits ∧
+          taken(edits) = a.size ∧
+          a.first(a.size) = a ∧
+          patched(edits, a) ≠ nil
+      else
+        show edits.first(n) = es.first(m) ∧
+          before.first(taken(es.first(m))) = a.first(taken(es.first(m))) ∧
+          taken(edits) = a.size ∧
+          0 ≤ taken(es.first(m)) ≤ a.size ∧
+          patched(es.first(m), before.first(taken(es.first(m)))) ≠ nil
+      end
+    end
+  end
+
+  # Edits whose next one takes another line than the next, or a line after the last, are not of the lines
+  lemma mismatched(edits :: seq⟨edit⟩, a :: seq⟨text⟩, j :: Integer, i :: Integer)
+    requires 0 ≤ j < edits.size ∧ 0 ≤ i ≤ a.size ∧ i = taken(edits.first(j))
+    requires ¬(edits[j] is Insert) ∧ (i < a.size ⇒ a[i] ≠ edits[j].line.text)
+    ensures  patched(edits, a) = nil
+    if patched(edits, a) ≠ nil
+      assert edits.first(j + 1) = edits.first(j) + [edits[j]] by edits_first_snoc(edits, j)
+      assert taken(edits.first(j + 1)) = i + 1
+      assert i + 1 ≤ a.size ∧ patched(edits.first(j + 1), a.first(i + 1)) ≠ nil
+        by first_edits(edits, a, j + 1)
+      assert a.first(i + 1) = a.first(i) + [a[i]] by first_snoc(a, i)
+      show false
+    else
+      show patched(edits, a) = nil
+    end
+  end
+
+  # Edits that do not take every line are not of the lines
+  lemma unfinished(edits :: seq⟨edit⟩, a :: seq⟨text⟩)
+    requires taken(edits) < a.size
+    ensures  patched(edits, a) = nil
+    if patched(edits, a) ≠ nil
+      assert taken(edits) = a.size by first_edits(edits, a, 0)
+      show false
+    else
+      show patched(edits, a) = nil
+    end
+  end
+
+  # What one more edit makes of the lines that it takes
+  lemma applied(edits :: seq⟨edit⟩, a :: seq⟨text⟩, j :: Integer, i :: Integer, made :: seq⟨text⟩)
+    requires 0 ≤ j < edits.size ∧ 0 ≤ i ≤ a.size ∧ i = taken(edits.first(j))
+    requires patched(edits.first(j), a.first(i)) = made
+    requires edits[j] is Insert ∨ i < a.size ∧ a[i] = edits[j].line.text
+    ensures  taken(edits.first(j + 1)) = i + (if edits[j] is Insert then 0 else 1)
+    ensures  patched(
+      edits.first(j + 1),
+      a.first(taken(edits.first(j + 1)))
+    ) = (if edits[j] is Delete then made else made + [edits[j].line.text])
+    assert edits.first(j + 1) = edits.first(j) + [edits[j]] by edits_first_snoc(edits, j)
+    case edits[j]
+    when Insert(line)
+      let x = line.text
+      show taken(edits.first(j + 1)) = i ∧ patched(edits.first(j + 1), a.first(i)) = made + [x]
+    when Keep(line)
+      let x = line.text
+      assert a.first(i + 1) = a.first(i) + [x] by first_snoc(a, i)
+      show taken(edits.first(j + 1)) = i + 1 ∧
+        patched(edits.first(j + 1), a.first(i + 1)) = made + [x]
+    when Delete(line)
+      let x = line.text
+      assert a.first(i + 1) = a.first(i) + [x] by first_snoc(a, i)
+      show taken(edits.first(j + 1)) = i + 1 ∧ patched(edits.first(j + 1), a.first(i + 1)) = made
+    end
+  end
+
+  # Whether Ruby cannot compare the lines by their texts
+  private pure def self.mixed?(
+    a :: frozen Array⟨frozen String⟩,
+    b :: frozen Array⟨frozen String⟩
+  ) → bool
+    ensures result ⇒ ¬comparable(a.elements, b.elements)
+    ensures ¬result ⇒ prepared(a.elements, b.elements)
+    assert words(a.elements).size = a.size by words_size(a.elements)
+    assert words(b.elements).size = b.size by words_size(b.elements)
+    return false if a.size == 0 || b.size == 0
+    let encoding = b.fetch(0).encoding
+    return true unless coded?(a, encoding)
+    !coded?(b, encoding)
+  end
+
+  private pure def self.coded?(lines :: frozen Array⟨frozen String⟩, encoding :: Encoding) → bool
+    ensures result ⇒ coded(lines.elements, lines.size, encoding)
+    ensures ¬result ⇒ (∃ line ∈ lines.elements. line.coding ≠ encoding)
+    var i = 0
+    while i < lines.size
+      invariant 0 ≤ i ≤ lines.size ∧ coded(lines.elements, i, encoding)
+      decreases lines.size - i
+      return false if lines.fetch(i).encoding != encoding
+      i += 1
+    end
+    true
+  end
+
+  # The encodings of a line of `a` and of an edit are not the same
+  lemma apart(a :: seq⟨frozen String⟩, edits :: seq⟨edit⟩, i :: Integer, j :: Integer)
+    requires 0 ≤ i < a.size ∧ 0 ≤ j < edits.size ∧ a[i].coding ≠ edits[j].line.coding
+    ensures  ¬comparable(a, lines_of(edits))
+    assert lines_of(edits)[j] = edits[j].line
+    show ¬comparable(a, lines_of(edits))
+  end
+
+  def self.patch(edits, a)
+    assert words(a.elements) = texts(a.elements) by words_texts(a.elements)
+    let lines = applied_to(edits, a)
+    assert words(lines.elements) = texts(lines.elements) by words_texts(lines.elements)
+    lines
+  end
+
+  # The lines of `patch`, whose contract is of the words
+  private pure def self.applied_to(
+    edits :: frozen Array⟨edit⟩,
+    a :: frozen Array⟨frozen String⟩
+  ) → fresh Array⟨frozen String⟩
+    raises  MixedEncodings ensures ¬comparable(a.elements, lines_of(edits.elements))
+    raises  Conflict ensures patched(edits.elements, words(a.elements)) = nil
+    ensures words(result.elements) = patched(edits.elements, words(a.elements))
+    assert words(a.elements).size = a.size by words_size(a.elements)
+    let lines = new Array⟨frozen String⟩
+    var i = 0
+    var j = 0
+    while j < edits.size
+      invariant 0 ≤ i ≤ a.size ∧ 0 ≤ j ≤ edits.size
+      invariant i = taken(edits.elements.first(j))
+      invariant patched(edits.elements.first(j), words(a.elements).first(i)) = words(lines.elements)
+      decreases edits.size - j
+      let edit = edits.fetch(j)
+      let line = edit.line
+      if !edit.is_a?(Insert) && !next?(a, i, edits, j)
+        assert patched(edits.elements, words(a.elements)) = nil
+          by mismatched(edits.elements, words(a.elements), j, i)
+        raise new Conflict("line #{i + 1} is not #{line}")
+      end
+      assert taken(edits.elements.first(j + 1)) = i + (if edit is Insert then 0 else 1) ∧
+        patched(
+          edits.elements.first(j + 1),
+          words(a.elements).first(taken(edits.elements.first(j + 1)))
+        ) = (if edit is Delete then words(lines.elements) else words(lines.elements) + [line.text])
+        by applied(edits.elements, words(a.elements), j, i, words(lines.elements))
+      assert words(lines.elements + [line]) = words(lines.elements) + [line.text]
+        by words_snoc(lines.elements, line)
+      lines << line unless edit.is_a?(Delete)
+      i += 1 unless edit.is_a?(Insert)
+      j += 1
+    end
+    if i < a.size
+      assert patched(edits.elements, words(a.elements)) = nil
+        by unfinished(edits.elements, words(a.elements))
+      raise new Conflict("no edit is of line #{i + 1}")
+    end
+    lines
+  end
+
+  # Whether the edit at `j` is of the line of `a` at `i`
+  private pure def self.next?(
+    a :: frozen Array⟨frozen String⟩,
+    i :: Integer,
+    edits :: frozen Array⟨edit⟩,
+    j :: Integer
+  ) → bool
+    requires 0 ≤ i ≤ a.size ∧ 0 ≤ j < edits.size
+    raises   MixedEncodings ensures ¬comparable(a.elements, lines_of(edits.elements))
+    ensures  result ⇔ i < a.size ∧ words(a.elements)[i] = edits.elements[j].line.text
+    return false if i == a.size
+    let line = edits.fetch(j).line
+    let encoding = line.encoding
+    if a.fetch(i).encoding != encoding
+      assert ¬comparable(a.elements, lines_of(edits.elements))
+        by apart(a.elements, edits.elements, i, j)
+      raise new MixedEncodings(
+          "line #{i + 1} is of #{a.fetch(i).encoding}, and its edit of #{encoding}"
+        )
+    end
+    assert words(a.elements)[i] = a.elements[i].text by word_at(a.elements, i)
+    a.fetch(i) == line
+  end
+end

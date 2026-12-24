@@ -18,8 +18,15 @@ module Parfe
     end
 
     # The block of a method. `function` is nil when the method takes no block. `kept` are the objects that the block
-    # does not change each time it is called, as `blk keeps self, xs` says.
-    ::Parfe::TypeChecker::Block = ::Data.define(:function, :required, :escaping, :kept); class ::Parfe::TypeChecker::Block; def initialize(function:, required:, escaping:, kept: [].freeze) = super(function: function, required: required, escaping: escaping, kept: kept.freeze)
+    # does not change each time it is called, as `blk keeps self, xs` says, and `leaves` whether the method says what
+    # holds where the block leaves it, as `blk leaves ensures φ`, so that the block keeps them where it leaves too.
+    ::Parfe::TypeChecker::Block = ::Data.define(:function, :required, :escaping, :kept, :leaves); class ::Parfe::TypeChecker::Block; def initialize(function:, required:, escaping:, kept: [].freeze, leaves: false) = super(function: function, required: required, escaping: escaping, kept: kept.freeze, leaves: leaves)
+
+
+
+
+
+
     end
 
     # An object that the block of a method keeps: `self`, of the name `:self` and no index, a positional parameter, of
@@ -1373,17 +1380,21 @@ module Parfe
         parameter = node ? node.block : nil
         keeps = ::Array.new()
         takes = ::Array.new()
+        leaves = ::Array.new()
         definition.contract.each do |clause|
           case clause
           when ::Parfe::AST::KeepsNode
             keeps << clause
           when ::Parfe::AST::TakesNode
             takes << clause
+          when ::Parfe::AST::LeavesNode
+            leaves << clause
           end
         end
         unless parameter
           keeps.each { |clause| error("`#{definition.name}` takes no block, which `#{clause.block} keeps` is of", clause.block_location) }
           takes.each { |clause| error("`#{definition.name}` takes no block, which `#{clause.block} takes` is of", clause.block_location) }
+          leaves.each { |clause| error("`#{definition.name}` takes no block, which `#{clause.block} leaves` is of", clause.block_location) }
           return nil
         end
         block = parameter_type(parameter.type, parameter.name_location, context)
@@ -1395,9 +1406,10 @@ module Parfe
           return nil
         end
         check_takes(definition, parameter, function, takes)
+        check_leaves(definition, parameter, leaves)
         ::Parfe::TypeChecker::Block.new(
           function: function, required: !members.any? { |member| member.is_a?(::Parfe::TypeChecker::Types::Nil) }, escaping: parameter.escaping,
-          kept: kept_objects(definition, parameter, keeps)
+          kept: kept_objects(definition, parameter, keeps), leaves: !leaves.empty?
         )
       end
 
@@ -1412,6 +1424,19 @@ module Parfe
           elsif clause.targets.size > function.parameters.size
             count = function.parameters.size
             error("`#{clause.block}` takes #{count} #{count == 1 ? "argument".freeze : "arguments".freeze}, and `#{clause.block} takes` gives #{clause.targets.size}", clause.location)
+          end
+        end
+      end
+
+      # `blk leaves ensures φ` names the block of the method, which runs while the method does
+      private def check_leaves(definition, parameter, leaves)
+        leaves.each do |clause|
+          if clause.block != parameter.name
+            error("the block of `#{definition.name}` is `#{parameter.name}`: write `#{parameter.name} leaves`", clause.block_location)
+          elsif parameter.escaping
+            error("`#{parameter.name}` escapes, and does not leave `#{definition.name}`", clause.block_location)
+          elsif definition.name == :initialize && !definition.singleton
+            error("an object whose `initialize` is left is not made, and `initialize` has no `#{parameter.name} leaves`", clause.block_location)
           end
         end
       end
