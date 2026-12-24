@@ -2,6 +2,112 @@
 
 module RBS
   module Types
+    # The first types of an array are those of another with the types of a substitution, where each is
+    lemma substituted_each: ∀ ts, rs :: frozen Array⟨t⟩, n :: Integer, m :: map⟨Symbol, t⟩,
+        of_instance, of_class :: t?.
+      0 ≤ n ≤ ts.size ∧
+      n ≤ rs.size ∧
+      (∀ i ∈ 0...n. substituted(ts->elements[i], rs->elements[i], m, of_instance, of_class)) ⇒
+        substituted_first(ts, rs, n, m, of_instance, of_class)
+      decreases n
+      if n > 0
+        assert substituted_first(ts, rs, n - 1, m, of_instance, of_class)
+          by substituted_each(ts, rs, n - 1, m, of_instance, of_class)
+        assert substituted(ts->elements[n - 1], rs->elements[n - 1], m, of_instance, of_class)
+        show substituted_first(ts, rs, n, m, of_instance, of_class)
+      else
+        show substituted_first(ts, rs, n, m, of_instance, of_class)
+      end
+    end
+
+    # A substitution of no type gives the types themselves
+    lemma same_first: ∀ ts :: frozen Array⟨t⟩, n :: Integer, m :: map⟨Symbol, t⟩.
+      m = {} ∧ 0 ≤ n ≤ ts.size ⇒ substituted_first(ts, ts, n, m, nil, nil)
+      decreases ts, n
+      if n > 0
+        assert substituted_first(ts, ts, n - 1, m, nil, nil) by same_first(ts, n - 1, m)
+        assert substituted(ts->elements[n - 1], ts->elements[n - 1], m, nil, nil)
+          by substituted_same(ts->elements[n - 1], m)
+        show substituted_first(ts, ts, n, m, nil, nil)
+      else
+        show substituted_first(ts, ts, n, m, nil, nil)
+      end
+    end
+
+    lemma substituted_same: ∀ t :: t, m :: map⟨Symbol, t⟩. m = {} ⇒ substituted(t, t, m, nil, nil)
+      decreases t, 0
+      if t is ClassSingleton
+        assert substituted_first(t.args, t.args, t.args.size, m, nil, nil)
+          by same_first(t.args, t.args.size, m)
+        show substituted(t, t, m, nil, nil)
+      elsif t is Interface
+        assert substituted_first(t.args, t.args, t.args.size, m, nil, nil)
+          by same_first(t.args, t.args.size, m)
+        show substituted(t, t, m, nil, nil)
+      elsif t is ClassInstance
+        assert substituted_first(t.args, t.args, t.args.size, m, nil, nil)
+          by same_first(t.args, t.args.size, m)
+        show substituted(t, t, m, nil, nil)
+      elsif t is Alias
+        assert substituted_first(t.args, t.args, t.args.size, m, nil, nil)
+          by same_first(t.args, t.args.size, m)
+        show substituted(t, t, m, nil, nil)
+      elsif t is Tuple
+        assert substituted_first(t.types, t.types, t.types.size, m, nil, nil)
+          by same_first(t.types, t.types.size, m)
+        show substituted(t, t, m, nil, nil)
+      elsif t is Union
+        assert substituted_first(t.types, t.types, t.types.size, m, nil, nil)
+          by same_first(t.types, t.types.size, m)
+        show substituted(t, t, m, nil, nil)
+      elsif t is Intersection
+        assert substituted_first(t.types, t.types, t.types.size, m, nil, nil)
+          by same_first(t.types, t.types.size, m)
+        show substituted(t, t, m, nil, nil)
+      elsif t is Optional
+        assert substituted(t.type, t.type, m, nil, nil) by substituted_same(t.type, m)
+        show substituted(t, t, m, nil, nil)
+      else
+        show substituted(t, t, m, nil, nil)
+      end
+    end
+
+    # The types of an array with the types of a substitution
+    module Substituting
+      def self.types(types :: frozen Array⟨t⟩, s :: Substitution) → frozen Array⟨t⟩
+        decreases types
+        ensures   result.size = types.size
+        ensures   substituted_first(
+          types,
+          result,
+          types.size,
+          s->mapping,
+          s.instance_type,
+          s.class_type
+        )
+        let out = new Array⟨t⟩
+        var index = 0
+        while index < types.size
+          invariant 0 ≤ index ≤ types.size ∧ out.size = index
+          invariant ∀ i ∈ 0...index.
+            substituted(
+              types->elements[i],
+              out->elements[i],
+              s->mapping,
+              s.instance_type,
+              s.class_type
+            )
+          decreases types.size - index
+          out << types.fetch(index).sub(s)
+          index += 1
+        end
+        let made = (out :: frozen Array⟨t⟩)
+        assert substituted_first(types, made, types.size, s->mapping, s.instance_type, s.class_type)
+          by substituted_each(types, made, types.size, s->mapping, s.instance_type, s.class_type)
+        made
+      end
+    end
+
     module NoFreeVariables
       def free_variables(set)
         set
@@ -309,8 +415,12 @@ module RBS
 
       def sub(s)
         decreases self
-        return self if s.empty?
-        new ClassSingleton(name: name, args: args.map { |ty| ty.sub(s) }, location: location)
+        if s.empty?
+          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+            by substituted_same(self, s->mapping)
+          return self
+        end
+        new ClassSingleton(name: name, args: Substituting.types(args, s), location: location)
       end
 
       def to_s(level = 0)
@@ -339,8 +449,12 @@ module RBS
     class Interface
       def sub(s)
         decreases self
-        return self if s.empty?
-        new Interface(name: name, args: args.map { |ty| ty.sub(s) }, location: location)
+        if s.empty?
+          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+            by substituted_same(self, s->mapping)
+          return self
+        end
+        new Interface(name: name, args: Substituting.types(args, s), location: location)
       end
 
       def map_type_name(&blk)
@@ -360,8 +474,12 @@ module RBS
     class ClassInstance
       def sub(s)
         decreases self
-        return self if s.empty?
-        new ClassInstance(name: name, args: args.map { |ty| ty.sub(s) }, location: location)
+        if s.empty?
+          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+            by substituted_same(self, s->mapping)
+          return self
+        end
+        new ClassInstance(name: name, args: Substituting.types(args, s), location: location)
       end
 
       def map_type_name(&blk)
@@ -381,8 +499,12 @@ module RBS
     class Alias
       def sub(s)
         decreases self
-        return self if s.empty?
-        new Alias(name: name, args: args.map { |ty| ty.sub(s) }, location: location)
+        if s.empty?
+          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+            by substituted_same(self, s->mapping)
+          return self
+        end
+        new Alias(name: name, args: Substituting.types(args, s), location: location)
       end
 
       def map_type_name(&blk)
@@ -426,8 +548,12 @@ module RBS
 
       def sub(s)
         decreases self
-        return self if s.empty?
-        new Tuple(types: types.map { |ty| ty.sub(s) }, location: location)
+        if s.empty?
+          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+            by substituted_same(self, s->mapping)
+          return self
+        end
+        new Tuple(types: Substituting.types(types, s), location: location)
       end
 
       def to_s(level = 0)
@@ -518,7 +644,11 @@ module RBS
 
       def sub(s)
         decreases self
-        return self if s.empty?
+        if s.empty?
+          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+            by substituted_same(self, s->mapping)
+          return self
+        end
         let fields = all_fields.transform_values do |pair|
           let ty, required = pair
           ([ty.sub(s), required] :: [t, bool])
@@ -637,7 +767,11 @@ module RBS
 
       def sub(s)
         decreases self
-        return self if s.empty?
+        if s.empty?
+          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+            by substituted_same(self, s->mapping)
+          return self
+        end
         new Optional(type: self.type.sub(s), location: location)
       end
 
@@ -711,8 +845,12 @@ module RBS
 
       def sub(s)
         decreases self
-        return self if s.empty?
-        new Union(types: types.map { |ty| ty.sub(s) }, location: location)
+        if s.empty?
+          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+            by substituted_same(self, s->mapping)
+          return self
+        end
+        new Union(types: Substituting.types(types, s), location: location)
       end
 
       def to_s(level = 0)
@@ -787,8 +925,12 @@ module RBS
 
       def sub(s)
         decreases self
-        return self if s.empty?
-        new Intersection(types: types.map { |ty| ty.sub(s) }, location: location)
+        if s.empty?
+          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+            by substituted_same(self, s->mapping)
+          return self
+        end
+        new Intersection(types: Substituting.types(types, s), location: location)
       end
 
       def to_s(level = 0)
@@ -1381,7 +1523,11 @@ module RBS
 
       def sub(s)
         decreases self
-        return self if s.empty?
+        if s.empty?
+          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+            by substituted_same(self, s->mapping)
+          return self
+        end
         let block = self.block
         let self_type = self.self_type
         new Proc(
@@ -1612,7 +1758,11 @@ module RBS
     end
 
     def empty?
-      @mapping.empty? && @instance_type.nil? && @class_type.nil?
+      if @mapping.empty?
+        @instance_type.nil? && @class_type.nil?
+      else
+        false
+      end
     end
 
     def add(from:, to:)
