@@ -1558,18 +1558,25 @@ module Parfe
       end
 
       # `blk takes elements, object` names the block of the method once, and gives as many of its parameters as it has
-      # or fewer, the first ones
+      # or fewer, the first ones, or the members of the tuple that is its one parameter, as `[K, V]` of `Hash#each`,
+      # which a block with as many parameters takes
       private def check_takes(definition, parameter, function, takes)
         takes.each_with_index do |clause, index|
           if clause.block != parameter.name
             error("the block of `#{definition.name}` is `#{parameter.name}`: write `#{parameter.name} takes`", clause.block_location)
           elsif index > 0
             error("`#{clause.block} takes` is written once, with what each parameter of the block is given", clause.location)
-          elsif clause.targets.size > function.parameters.size
+          elsif clause.targets.size > given_count(function)
             count = function.parameters.size
             error("`#{clause.block}` takes #{count} #{count == 1 ? "argument".freeze : "arguments".freeze}, and `#{clause.block} takes` gives #{clause.targets.size}", clause.location)
           end
         end
+      end
+
+      # The values that the block is given: its parameters, or the members of the tuple that is its one parameter
+      private def given_count(function)
+        first = function.parameters[0]
+        function.parameters.size == 1 && first.is_a?(::Parfe::TypeChecker::Types::Tuple) ? first.types.size : function.parameters.size
       end
 
       # `blk leaves ensures φ` names the block of the method, which runs while the method does

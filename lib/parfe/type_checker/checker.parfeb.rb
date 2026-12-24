@@ -235,8 +235,9 @@ module Parfe
     end
 
     # A value that a block is given, as `blk takes elements` says: `term`, of which `fact` holds, or nil, as that the
-    # index of an element is within the sequence
-    ::Parfe::TypeChecker::Given = ::Data.define(:term, :fact); class ::Parfe::TypeChecker::Given; def initialize(term:, fact: nil) = super(term: term, fact: fact)
+    # index of an element is within the sequence. `member` is whether it is a member of the tuple that is the one
+    # parameter of the block, as the key or the value of `Hash#each`, which a block with as many parameters takes.
+    ::Parfe::TypeChecker::Given = ::Data.define(:term, :fact, :member); class ::Parfe::TypeChecker::Given; def initialize(term:, fact: nil, member: false) = super(term: term, fact: fact, member: member)
     end
 
     # An object that a block keeps, with the words for it in an error, and the method that says it. `pairs` are the
@@ -540,7 +541,11 @@ module Parfe
               @verifier.check_callback_target(target, entry)
             end
           when ::Parfe::AST::TakesNode
-            clause.targets.each { |target| @verifier.check_callback_target(target, entry) }
+            clause.targets.each do |target|
+              unless unsaid?(target)
+                @verifier.check_callback_target(target, entry)
+              end
+            end
           when ::Parfe::AST::LeavesNode
             @verifier.check_declared_formula(clause.formula, entry.with(post: pre))
           end
@@ -5725,7 +5730,8 @@ module Parfe
           requireds = parameters.requireds
           first = parameter_types[0]
           # `|key, value|` takes the members of a tuple
-          types = requireds.size > 1 && parameter_types.size == 1 && first.is_a?(::Parfe::TypeChecker::Types::Tuple) ? first.types : parameter_types
+          spread = requireds.size > 1 && parameter_types.size == 1 && first.is_a?(::Parfe::TypeChecker::Types::Tuple)
+          types = spread && first.is_a?(::Parfe::TypeChecker::Types::Tuple) ? first.types : parameter_types
           requireds.each_with_index do |parameter, index|
             given = types[index] || nil_type
             parameter_type = closed_type(given, free)
@@ -5737,7 +5743,9 @@ module Parfe
               if during && owned?(declared)
                 inner = inner.held(parameter.name, during.given_from)
               end
-              known = during ? during.given[index] : nil
+              # What the method gives a member of a tuple is of a parameter that takes the member, and not the tuple
+              said = during ? during.given[index] : nil
+              known = said && said.member == spread ? said : nil
               local = inner.get(parameter.name)
               if known && local && local.value
                 inner = inner.assume(known.fact ? ::Parfe::TypeChecker::SMT.conjunction([known.fact, ::Parfe::TypeChecker::SMT.equality(local.value, known.term)].freeze) : ::Parfe::TypeChecker::SMT.equality(local.value, known.term))
@@ -7075,7 +7083,11 @@ module Parfe
           return
         end
         scope = condition_scope(frame)
-        clause.targets.each { |target| @verifier.check_callback_target(target, scope) }
+        clause.targets.each do |target|
+          unless unsaid?(target)
+            @verifier.check_callback_target(target, scope)
+          end
+        end
         if gives_block?(body, clause.block)
           error("`#{clause.block} takes` of `#{frame.method.name}` is proved where `yield` calls the block, so the method calls it only by `yield`", clause.location)
         end
@@ -7092,7 +7104,7 @@ module Parfe
         clause.targets.each_with_index do |target, index|
           # A `yield` without the value is an error of its arguments
           given = values[index]
-          unless given
+          unless given && !unsaid?(target)
             next
           end
           goal = @verifier.given_goal(target, scope, given)
@@ -7102,6 +7114,11 @@ module Parfe
             @verifier.report(@verifier.prove(locals.facts, goal, labels), message, location, labels)
           end
         end
+      end
+
+      # `_` of `blk takes _, entries`, in the place of a parameter of the block of which the method says nothing
+      private def unsaid?(target)
+        target.is_a?(::Parfe::AST::Spec::Variable) && target.name == :_
       end
 
       private def takes_clause(node)
@@ -9046,7 +9063,9 @@ module Parfe
       # block: of the state where it begins, which is the state after the arguments, an element of a sequence, a
       # member of a set, a value of a map, or the value of another term. A method of `extern` says what the block
       # keeps, as `blk keeps self`, so that they are of each round, and a method of the program is proved to give them
-      # where it calls its block, by `yield`.
+      # where it calls its block, by `yield`. A method of `extern` that does not say what its block keeps, as
+      # `Hash#each`, whose block can change the values of the hash, gives them of a receiver that is frozen only, which
+      # does not change.
       private def given_values(method, during, receiver_type, arguments, values, locals)
 
         node = method.node
@@ -9054,9 +9073,15 @@ module Parfe
         clause = found_clause.is_a?(::Parfe::AST::TakesNode) ? found_clause : nil
         type_context = method.type_context
         kept_receiver = during.receiver
-        unless clause && type_context && kept_receiver
+        declared = method.overloads.fetch(0).block
+        declaration = @definitions.environment.declaration(method.owner)
+        steady = !(declaration && declaration.extern) || (declared && !declared.kept.empty?) ||
+          members(receiver_type).all? { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.ownership == :frozen }
+        unless clause && type_context && kept_receiver && declared && steady
           return ::Hash.new()
         end
+        first = declared.function.parameters[0]
+        member = declared.function.parameters.size == 1 && first.is_a?(::Parfe::TypeChecker::Types::Tuple)
         receiver = ::Parfe::TypeChecker::Bound.new(term: kept_receiver.bound.term, type: receiver_type)
         scope = ::Parfe::TypeChecker::SpecScope.new(
           variables: parameter_bounds(method, arguments, locals, values), receiver: receiver, state: locals, post: nil, result: nil,
@@ -9064,13 +9089,19 @@ module Parfe
         )
         given = ::Hash.new()
         clause.targets.each_with_index do |target, index|
+          if unsaid?(target)
+            next
+          end
           # The errors of the term are reported where it is written
           count = @diagnostics.size
           found = @verifier.callback_receiver(target, scope)
           @diagnostics.truncate(count)
           if found
             _type, term, fact = found
-            given[index] = ::Parfe::TypeChecker::Given.new(term: term, fact: fact)
+            # A value that a method of `extern` gives of a map is that of a key, or nil, which is the value of a key
+            # that the map does not have, as `Hash#each_value` gives one of a hash with nil values
+            unsure = !declaration.nil? && declaration.extern && term.is_a?(::Parfe::TypeChecker::SMT::Apply) && term.function == "select".freeze
+            given[index] = ::Parfe::TypeChecker::Given.new(term: term, fact: unsure ? nil : fact, member: member)
           end
         end
         given

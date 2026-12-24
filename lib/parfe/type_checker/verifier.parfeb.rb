@@ -812,8 +812,8 @@ module Parfe
       end
 
       # That `given` is what the block of a method of the program is given, as its `blk takes` says, of the term of the
-      # state of the scope, where the method begins: an element of a sequence, a member of a set, or the value of
-      # another term, or nil after reporting an error. A value of a map is not supported.
+      # state of the scope, where the method begins: an element of a sequence, a member of a set, the value of a key
+      # that a map has, or the value of another term, or nil after reporting an error.
       def given_goal(node, scope, given)
 
         bound = value(node, scope, ::Parfe::Shared::Table.new())
@@ -836,9 +836,14 @@ module Parfe
           array, _member_type = found
           return ::Parfe::TypeChecker::SMT.apply("select".freeze, [array, given].freeze)
         end
-        if map_types(bound.type)
-          error("`#{node.location.text}` is a map, whose values the block of a method of the program is not given", node.location)
-          return nil
+        mapped = map_types(bound.type)
+        if mapped
+          key_type, _value_type = mapped
+          map = ::Parfe::TypeChecker::SMT.map_of(bound.term)
+          keys = ::Parfe::TypeChecker::SMT.apply("map.keys".freeze, [map].freeze)
+          key = ::Parfe::TypeChecker::SMT.named("?#{@binding}")
+          @set_members[keys.to_s] = key_type
+          return ::Parfe::TypeChecker::SMT::Quantifier.new(kind: :exists, variable: key, set: keys, body: ::Parfe::TypeChecker::SMT.equality(::Parfe::TypeChecker::SMT.apply("select".freeze, [map, key].freeze), given))
         end
         ::Parfe::TypeChecker::SMT.equality(bound.term, given)
       end
@@ -2963,13 +2968,15 @@ module Parfe
 
       # --- Terms of `decreases`
       #
-      # A term of `decreases` of a method, a loop, a measure, or a lemma is an integer, which is smaller where it is smaller and is not negative where
-      # it is compared, a set, which is smaller where it is a subset that is not the same set, as a set is finite, or a
-      # value of a `data` or a frozen array of them, which is smaller where it is the value of a field of it, or an
-      # element of a frozen array, as a value of a `data` is made after the values of its fields, and an array is
-      # frozen after its elements are made. Z3 reads the order of these values as `rank.of`, an integer of the values,
-      # which a query says is smaller of the value of a field of a `data`, of the type of a `data` or of a frozen array
-      # of them, than of the value that has it, and of an element of a frozen array than of the array.
+      # A term of `decreases` of a method, a loop, a measure, or a lemma is an integer, which is smaller where it is
+      # smaller and is not negative where it is compared, a set, which is smaller where it is a subset that is not the
+      # same set, as a set is finite, or a value of a `data`, a tuple, or a frozen array or a frozen hash of them,
+      # which is smaller where it is the value of a field of it, an element of a frozen array or of a tuple, or a value
+      # of a frozen hash, as a value of a `data` is made after the values of its fields, and an array or a hash is
+      # frozen after its elements or its values are made. Z3 reads the order of these values as `rank.of`, an integer
+      # of the values, which a query says is smaller of the value of a field of a `data`, of the type of a `data` or of
+      # a frozen array or a frozen hash of them, than of the value that has it, of an element of a frozen array than of
+      # the array, and of a value of a frozen hash than of the hash.
 
       # A term of `decreases` of the `kind`, `:integer`, `:set`, or `:data`, with its term: the number of an integer,
       # and the members of a set
@@ -2994,7 +3001,7 @@ module Parfe
           elsif ranked_values?(bound.type)
             ::Parfe::TypeChecker::Verifier::Ordered.new(kind: :data, term: bound.term)
           else
-            error("`decreases` of #{kind} takes integers, sets, values of `data`, and frozen arrays of them, and `#{term.location.text}` is `#{bound.type}`", term.location)
+            error("`decreases` of #{kind} takes integers, sets, values of `data`, and frozen arrays and hashes of them, and `#{term.location.text}` is `#{bound.type}`", term.location)
             return nil
           end
         end
@@ -3025,27 +3032,25 @@ module Parfe
       end
 
       # Whether the values of the type are values of `data`, or nil
-      private def data_values?(subject)
-        found = @subtyping.opened(subject).reject { |member| member.is_a?(::Parfe::TypeChecker::Types::Nil) }
-        !found.empty? && found.all? { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && data_path?(member.name) }
-      end
-
       private def data_path?(path)
         definition = @definitions.class_definition(path)
         definition ? definition.kind == :data : false
       end
 
       # What the query says of `rank.of`, where it reads it: that it is smaller of the value of each field of a `data`
-      # that it reads, whose values are values of `data`, frozen arrays of them, or nil, than of the value of the
-      # `data` that has it, and of each element that it reads of a frozen array of such values than of the array, and
-      # than of the value of the `data` whose field the array is. Of nil, it is the smallest, of a frozen array, larger
-      # than of its elements, and of a value of a `data`, larger than of those of its fields and of the elements of
-      # its arrays.
+      # that it reads, whose values are values of `data`, frozen arrays or frozen hashes of them, or nil, than of the
+      # value of the `data` that has it, of each element that it reads of a frozen array of such values, or of a tuple,
+      # than of the array, and of each value that it reads of a frozen hash of such values than of the hash, and than
+      # of the value of the `data` whose field the array or the hash is. Of nil, it is the smallest, of a frozen array
+      # or a frozen hash, larger than of its elements or its values, and of a value of a `data`, larger than of those
+      # of its fields and of the elements and the values of its arrays and its hashes.
       #
-      # A frozen array of a field is frozen where the value of the `data` is made, which it was before, and it does
-      # not change: it does not have the value, which a field of `Array⟨T⟩` could be given after. A frozen array has
-      # the elements that it had where it was frozen, which were made before, and its elements are values of `data`,
-      # which are not arrays: it does not have itself.
+      # A frozen array or a frozen hash of a field is frozen where the value of the `data` is made, which it was
+      # before, and it does not change: it does not have the value, which a field of `Array⟨T⟩` or of `Hash⟨K, V⟩`
+      # could be given after. A frozen array has the elements that it had where it was frozen, which were made before,
+      # and its elements are values of `data` or tuples, which are not arrays or hashes that change: it does not have
+      # itself, and neither does a frozen hash, of its values. The value of a key that a hash does not have is nil,
+      # which is not smaller.
       private def rank_facts(given)
 
         assertions = given.dup.freeze
@@ -3073,16 +3078,36 @@ module Parfe
             next
           end
           within = [::Parfe::TypeChecker::SMT.apply("<=".freeze, [::Parfe::TypeChecker::SMT.number(0), index].freeze), ::Parfe::TypeChecker::SMT.apply("<".freeze, [index, ::Parfe::TypeChecker::SMT.apply("seq.len".freeze, [sequence].freeze)].freeze)].freeze
+          # A tuple has as many elements as its type has members
+          tuple = written_type(array)
+          if tuple.is_a?(::Parfe::TypeChecker::Types::Tuple)
+            facts << ::Parfe::TypeChecker::SMT.equality(::Parfe::TypeChecker::SMT.apply("seq.len".freeze, [sequence].freeze), ::Parfe::TypeChecker::SMT.number(tuple.types.size))
+          end
           if ranked_array?(array)
             facts << ::Parfe::TypeChecker::SMT.implication(::Parfe::TypeChecker::SMT.conjunction(within), ::Parfe::TypeChecker::SMT.apply("<".freeze, [::Parfe::TypeChecker::SMT.apply("rank.of".freeze, [element].freeze), ::Parfe::TypeChecker::SMT.apply("rank.of".freeze, [array].freeze)].freeze))
           end
           array_facts(array, element, within, facts)
         end
+        # A value of a frozen hash, which is not nil, as that of a key that the hash does not have is
+        values = ::Array.new()
+        assertions.each { |assertion| collect_selects(assertion, values) }
+        values.uniq.freeze.each do |value|
+          map = value.arguments[0]
+          hash = map ? frozen_entries(map) : nil
+          unless hash
+            next
+          end
+          found = ::Parfe::TypeChecker::SMT.negation(::Parfe::TypeChecker::SMT.equality(value, nil_value))
+          if ranked_array?(hash)
+            facts << ::Parfe::TypeChecker::SMT.implication(found, ::Parfe::TypeChecker::SMT.apply("<".freeze, [::Parfe::TypeChecker::SMT.apply("rank.of".freeze, [value].freeze), ::Parfe::TypeChecker::SMT.apply("rank.of".freeze, [hash].freeze)].freeze))
+          end
+          array_facts(hash, value, [found].freeze, facts)
+        end
         facts.dup
       end
 
-      # That the element of the array is smaller than the value of the `data` whose field the array is, with what
-      # holds where it is an element. A field that each class of a union has is `ite` of those of the classes.
+      # That the element of the array, or the value of the hash, is smaller than the value of the `data` whose field the
+      # array or the hash is, with what holds where it is one. A field that each class of a union has is `ite` of those of the classes.
       private def array_facts(array, element, holding, facts); holding.freeze
 
 
@@ -3102,23 +3127,38 @@ module Parfe
         end
       end
 
-      # Whether the value, where it is an array, is a frozen array of values of `data`, by the type of its name or of its
-      # field
-      private def ranked_array?(value)
-        subject =
-          case value
-          when ::Parfe::TypeChecker::SMT::Name
-            @values.type_of(value.name)
-          when ::Parfe::TypeChecker::SMT::Apply
-            family = @values.family(value.function)
-            version = @values.version(value.function)
-            family ? family.type : (version ? version.type : nil)
+      private def collect_selects(subject, values)
+
+
+        if subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
+          if subject.function == "select".freeze && subject.arguments.size == 2
+            values << subject
           end
+          subject.arguments.each { |argument| collect_selects(argument, values) }
+        end
+      end
+
+      # Whether the value, where it is an array or a hash, is a frozen array or a frozen hash of values of `data`, or a
+      # tuple, by the type of its name or of its field
+      private def ranked_array?(value)
+        subject = written_type(value)
         subject ? ranked_values?(subject) : false
       end
 
+      # The type of the name or of the field that the value is written as, or nil
+      private def written_type(value)
+        case value
+        when ::Parfe::TypeChecker::SMT::Name
+          @values.type_of(value.name)
+        when ::Parfe::TypeChecker::SMT::Apply
+          family = @values.family(value.function)
+          version = @values.version(value.function)
+          family ? family.type : (version ? version.type : nil)
+        end
+      end
+
       # The path of the `data` whose field the application reads, where the field does not change and its values are
-      # values of `data`, frozen arrays of them, or nil, or nil
+      # values of `data`, frozen arrays or frozen hashes of them, or nil, or nil
       private def data_field(application)
         family = @values.family(application.function)
         path, _, _field = application.function.rpartition(".".freeze)
@@ -3146,13 +3186,46 @@ module Parfe
         state.arguments.fetch(0)
       end
 
-      # Whether the values of the type are values of `data`, frozen arrays of values of `data` or nil, or nil
+      # Whether the values of the type are values of `data`, frozen arrays or frozen hashes whose elements or values
+      # are values of `data`, tuples, or nil, tuples, or nil
       private def ranked_values?(subject)
         found = @subtyping.opened(subject).reject { |member| member.is_a?(::Parfe::TypeChecker::Types::Nil) }
         !found.empty? && found.all? do |member|
-          member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) &&
-            (data_path?(member.name) || (member.name == [:Array].freeze && frozen_ownership?(member.ownership) && data_values?(member.arguments.fetch(0))))
+          case member
+          when ::Parfe::TypeChecker::Types::Tuple
+            true
+          when ::Parfe::TypeChecker::Types::ClassInstance
+            data_path?(member.name) ||
+              (member.name == [:Array].freeze && frozen_ownership?(member.ownership) && contained_values?(member.arguments.fetch(0))) ||
+              (member.name == [:Hash].freeze && frozen_ownership?(member.ownership) && contained_values?(member.arguments.fetch(1)))
+          else
+            false
+          end
         end
+      end
+
+      # Whether the values of the type are values of `data`, tuples, or nil: what a frozen array or a frozen hash has,
+      # which were made before it was frozen, and are not arrays or hashes that could have it
+      private def contained_values?(subject)
+        found = @subtyping.opened(subject).reject { |member| member.is_a?(::Parfe::TypeChecker::Types::Nil) }
+        !found.empty? && found.all? { |member| member.is_a?(::Parfe::TypeChecker::Types::Tuple) || (member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && data_path?(member.name)) }
+      end
+
+      # The hash that the entries of a map are of, where they are those of a frozen `Hash` in it, as the field
+      # `(Record.fields t)` of `(map.of (|Hash#entries| (|Hash#frozen| (Record.fields t))))`, or nil
+      private def frozen_entries(map)
+        unless map.is_a?(::Parfe::TypeChecker::SMT::Apply) && map.function == "map.of".freeze
+          return nil
+        end
+        observed = map.arguments.fetch(0)
+        unless observed.is_a?(::Parfe::TypeChecker::SMT::Apply) && observed.function == "Hash#entries".freeze
+          return nil
+        end
+        state = observed.arguments.fetch(0)
+        unless state.is_a?(::Parfe::TypeChecker::SMT::Apply) && @values.frozen_version?(state.function)
+          return nil
+        end
+        state.arguments.fetch(0)
       end
 
       # --- Least predicates and least functions
