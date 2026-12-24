@@ -1178,6 +1178,15 @@ module Parfe
               error("`′` is only in `ensures`".freeze, node.location)
               return nil
             end
+            # The name of a parameter hides that of a model, so `capacity′ = capacity` would say nothing
+            subject = node.subject
+            if subject.is_a?(::Parfe::AST::Spec::Variable) && scope.variables.key?(subject.name)
+              receiver = scope.receiver
+              hidden = receiver && (accessor(receiver.type, subject.name) || defined_method(receiver.type, subject.name))
+              hint = hidden ? "`self.#{subject.name}′` for that of `self`" : "`#{subject.name}`, or `′` after what is read of it, as `xs.size′`"
+              error("`#{subject.name}′` is the variable `#{subject.name}`, which does not change: write #{hint}", node.location)
+              return nil
+            end
             # What the subject reads is of the state after, which its text without `′` does not say
             value(node.subject, scope.with(state: post, post: nil), ::Parfe::Shared::Table.new())
           when ::Parfe::AST::Spec::Nil
