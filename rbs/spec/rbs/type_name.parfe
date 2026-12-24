@@ -28,8 +28,7 @@ module RBS
       ensures names(result.namespace) = names(namespace) ∧ ¬result.absolute?
 
     # The namespace of what the class or the module has
-    pure def to_namespace → Namespace
-      ensures result = Namespace(self, namespace.absolute)
+    pure def to_namespace → Namespace ≜ Namespace(namespace, name, namespace.absolute)
 
     # The name in the namespace `outer`, or itself where it is absolute
     pure def with_prefix(outer :: Namespace) → TypeName

@@ -57,6 +57,7 @@ class RBSPortTest < Minitest::Test
       false nil ::Foo::Bar::_Each
       RuntimeError: Type name must be a class name: _Each
       RuntimeError true
+      RuntimeError: The namespace is not of a class or a module: foo::
       ArgumentError: An alias of a declared name: ::Foo
     OUTPUT
       require "rbs/resolver/type_name_resolver"
@@ -97,6 +98,11 @@ class RBSPortTest < Minitest::Test
         resolver.resolve(name.("Bar"), context: [nil, name.("::Nope")])
       rescue RuntimeError => error
         puts "#{error.class} #{error.message.start_with?("Context must be normalized: ")}"
+      end
+      begin
+        resolver.resolve(name.("foo::Bar"), context: nil)
+      rescue RuntimeError => error
+        puts "#{error.class}: #{error.message}"
       end
       begin
         Resolver::TypeNameResolver.new(names, { name.("::Foo") => [name.("Bar"), nil] })

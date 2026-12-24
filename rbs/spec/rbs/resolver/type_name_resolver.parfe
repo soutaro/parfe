@@ -1,10 +1,13 @@
 module RBS
   module Resolver
+    import Namespace::{names, module_name}
+
     # How RBS resolves a type name, `#resolve`, and the name of a module, `#resolve_namespace`, with the aliases of
     # modules, `module Foo = Bar`, and the names that the resolution depends on, `#resolve_with_dependencies`. What a
     # name means is written as rules, of the parts of the name: `::Foo::Bar` is
-    # `TypeName(Namespace(TypeName(Namespace(nil, true), :Foo, :class), true), :Bar, :class)`, and `_Each` is
-    # `TypeName(Namespace(nil, false), :_Each, :interface)`.
+    # `TypeName(Namespace(Namespace(nil, nil, true), :Foo, true), :Bar, :class)`, and `_Each` is
+    # `TypeName(Namespace(nil, nil, false), :_Each, :interface)`. The namespace of a name is of a module, whose name
+    # `module_name` gives.
 
     # The modules around a declaration: the innermost one, or nil for a module that RBS does not declare, which RBS
     # writes `false`, and the context around it
@@ -36,28 +39,24 @@ module RBS
       # Where a relative name of one word is: in the innermost module of the context that has it, or at the root. A
       # module that RBS does not declare has none.
       least function found(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, ctx :: Context?, x :: Symbol, k :: name_kind) → TypeName?
-        | known(d, a, TypeName(Namespace(nil, true), x, k)) ⟹
-          found(d, a, nil, x, k) = TypeName(Namespace(nil, true), x, k)
-        | m ≠ nil ∧ known(d, a, TypeName(Namespace(m, m.namespace.absolute), x, k)) ⟹
-          found(d, a, Context(outer, m), x, k) = TypeName(Namespace(m, m.namespace.absolute), x, k)
-        | m = nil ∨ ¬known(d, a, TypeName(Namespace(m, m.namespace.absolute), x, k)) ⟹
+        | known(d, a, TypeName(Namespace(nil, nil, true), x, k)) ⟹
+          found(d, a, nil, x, k) = TypeName(Namespace(nil, nil, true), x, k)
+        | m ≠ nil ∧ known(d, a, TypeName(m.to_namespace, x, k)) ⟹
+          found(d, a, Context(outer, m), x, k) = TypeName(m.to_namespace, x, k)
+        | m = nil ∨ ¬known(d, a, TypeName(m.to_namespace, x, k)) ⟹
           found(d, a, Context(outer, m), x, k) = found(d, a, outer, x, k)
 
       # Where a name is: an absolute name of one word at the root, a relative one where it is found, and a name with a
       # namespace in the module that the namespace means
       least function placed(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?) → TypeName?
-        | placed(d, a, TypeName(Namespace(nil, true), x, k), ctx) = TypeName(
-          Namespace(nil, true),
+        | placed(d, a, TypeName(Namespace(nil, nil, true), x, k), ctx) = TypeName(
+          Namespace(nil, nil, true),
           x,
           k
         )
-        | placed(d, a, TypeName(Namespace(nil, false), x, k), ctx) = found(d, a, ctx, x, k)
-        | ns ≠ nil ∧ means(d, a, ns, ctx) = m ⟹
-          placed(d, a, TypeName(Namespace(ns, abs), x, k), ctx) = TypeName(
-            Namespace(m, m.namespace.absolute),
-            x,
-            k
-          )
+        | placed(d, a, TypeName(Namespace(nil, nil, false), x, k), ctx) = found(d, a, ctx, x, k)
+        | module_name(space) = ns ∧ ns ≠ nil ∧ means(d, a, ns, ctx) = m ⟹
+          placed(d, a, TypeName(space, x, k), ctx) = TypeName(m.to_namespace, x, k)
 
       # What a name means: the declared class, module, interface, or type alias where the name is, or what the old name
       # of the alias there means in the context of the alias. A name that leads to nothing declared, or to the alias
@@ -113,18 +112,20 @@ module RBS
       # `placed` and `means` as RBS resolves a name: without the aliases of `v`, the aliases that it is resolving, as it
       # does not go through one of them again, which is a cycle
       least function placed_from(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩) → TypeName?
-        | placed_from(d, a, TypeName(Namespace(nil, true), x, k), ctx, v) = TypeName(
-          Namespace(nil, true),
+        | placed_from(d, a, TypeName(Namespace(nil, nil, true), x, k), ctx, v) = TypeName(
+          Namespace(nil, nil, true),
           x,
           k
         )
-        | placed_from(d, a, TypeName(Namespace(nil, false), x, k), ctx, v) = found(d, a, ctx, x, k)
-        | ns ≠ nil ∧ means_from(d, a, ns, ctx, v) = m ⟹
-          placed_from(d, a, TypeName(Namespace(ns, abs), x, k), ctx, v) = TypeName(
-            Namespace(m, m.namespace.absolute),
-            x,
-            k
-          )
+        | placed_from(d, a, TypeName(Namespace(nil, nil, false), x, k), ctx, v) = found(
+          d,
+          a,
+          ctx,
+          x,
+          k
+        )
+        | module_name(space) = ns ∧ ns ≠ nil ∧ means_from(d, a, ns, ctx, v) = m ⟹
+          placed_from(d, a, TypeName(space, x, k), ctx, v) = TypeName(m.to_namespace, x, k)
 
       least function means_from(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩) → TypeName?
         | placed_from(d, a, name, ctx, v) = full ∧ full ∈ d ⟹ means_from(d, a, name, ctx, v) = full
@@ -137,27 +138,27 @@ module RBS
       # Finding a name of one word looks up only names of `s`: the modules of the context, from the innermost to the one
       # that has the name, with the name in each, or to the root
       least predicate found_within(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, ctx :: Context?, x :: Symbol, k :: name_kind)
-        | TypeName(Namespace(nil, true), x, k) ∈ s ⟹ found_within(d, a, s, nil, x, k)
+        | TypeName(Namespace(nil, nil, true), x, k) ∈ s ⟹ found_within(d, a, s, nil, x, k)
         | m ≠ nil ∧
             m ∈ s ∧
-            TypeName(Namespace(m, m.namespace.absolute), x, k) ∈ s ∧
-            known(d, a, TypeName(Namespace(m, m.namespace.absolute), x, k)) ⟹
+            TypeName(m.to_namespace, x, k) ∈ s ∧
+            known(d, a, TypeName(m.to_namespace, x, k)) ⟹
           found_within(d, a, s, Context(outer, m), x, k)
         | (m = nil ∨
             m ∈ s ∧
-              TypeName(Namespace(m, m.namespace.absolute), x, k) ∈ s ∧
-              ¬known(d, a, TypeName(Namespace(m, m.namespace.absolute), x, k))) ∧
+              TypeName(m.to_namespace, x, k) ∈ s ∧
+              ¬known(d, a, TypeName(m.to_namespace, x, k))) ∧
             found_within(d, a, s, outer, x, k) ⟹
           found_within(d, a, s, Context(outer, m), x, k)
 
       # Placing a name, and resolving it, without the aliases of `v`, look up only names of `s`: the name where it is, and
       # the names of the aliases that it goes through
       least predicate placed_within(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
-        | placed_within(d, a, s, TypeName(Namespace(nil, true), x, k), ctx, v)
+        | placed_within(d, a, s, TypeName(Namespace(nil, nil, true), x, k), ctx, v)
         | found_within(d, a, s, ctx, x, k) ⟹
-          placed_within(d, a, s, TypeName(Namespace(nil, false), x, k), ctx, v)
-        | ns ≠ nil ∧ means_within(d, a, s, ns, ctx, v) ⟹
-          placed_within(d, a, s, TypeName(Namespace(ns, abs), x, k), ctx, v)
+          placed_within(d, a, s, TypeName(Namespace(nil, nil, false), x, k), ctx, v)
+        | module_name(space) = ns ∧ ns ≠ nil ∧ means_within(d, a, s, ns, ctx, v) ⟹
+          placed_within(d, a, s, TypeName(space, x, k), ctx, v)
 
       least predicate means_within(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
         | placed_within(d, a, s, name, ctx, v) ∧ placed_from(d, a, name, ctx, v) = nil ⟹

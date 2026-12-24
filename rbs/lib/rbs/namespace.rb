@@ -1,8 +1,7 @@
 # frozen_string_literal: true
 
-# Takes the place of `rbs/namespace` and `rbs/type_name` of the gem: the classes of the port, and what the callers of
-# the gem expect of them that Parfe does not write. A namespace has the type name of its module, and a type name its
-# namespace, so the two are in one file. No proof reads this file.
+# Takes the place of `rbs/namespace` of the gem: the class of the port, and what the callers of the gem expect of it that
+# Parfe does not write. No proof reads this file.
 
 require_relative "../../build/loader"
 
@@ -12,9 +11,9 @@ module RBS
     module Memo
       attr_reader :path, :hash
 
-      def initialize(type_name:, absolute:)
-        @path = type_name ? [*type_name.namespace.path, type_name.name].freeze : [].freeze
-        @hash = [type_name, absolute].hash
+      def initialize(outer:, last:, absolute:)
+        @path = outer ? [*outer.path, last].freeze : [].freeze
+        @hash = [outer, last, absolute].hash
         super
       end
 
@@ -43,17 +42,13 @@ module RBS
       private_constant :LOCK
 
       # `Namespace.new(path:, absolute:)` of the gem makes an object of its own
-      def new(absolute:, path: nil, type_name: nil)
+      def new(absolute:, path: nil, outer: nil, last: nil)
         return self[path, absolute].dup if path
-        return absolute ? ROOT : EMPTY unless type_name
-        outer = type_name.namespace
-        last = type_name.name
+        return absolute ? ROOT : EMPTY unless outer
         found = INTERNED.dig(outer, last)
         return found if found
-        type_name = TypeName[self[outer.path, outer.absolute], last]
-        LOCK.synchronize do
-          (INTERNED[type_name.namespace] ||= {})[last] ||= super(type_name: type_name, absolute: absolute)
-        end
+        outer = self[outer.path, outer.absolute]
+        LOCK.synchronize { (INTERNED[outer] ||= {})[last] ||= super(outer: outer, last: last, absolute: absolute) }
       end
 
       # Any value is whether it is absolute
@@ -69,64 +64,11 @@ module RBS
     end
 
     prepend Memo
-    ROOT = new(type_name: nil, absolute: true)
-    EMPTY = new(type_name: nil, absolute: false)
+    ROOT = new(outer: nil, last: nil, absolute: true)
+    EMPTY = new(outer: nil, last: nil, absolute: false)
     # The namespaces by the ones around them, and then by their last names
     INTERNED = {}
     private_constant :ROOT, :EMPTY, :INTERNED
-    singleton_class.prepend Interning
-  end
-
-  class TypeName
-    module Memo
-      attr_reader :hash
-
-      def initialize(namespace:, name:, kind:)
-        @hash = [namespace, name].hash
-        super
-      end
-
-      def ==(other)
-        equal?(other) || (other.is_a?(TypeName) && hash == other.hash && super)
-      end
-
-      alias eql? ==
-
-      def to_json(state = nil)
-        to_s.to_json(state)
-      end
-
-      def _dump(_level)
-        Marshal.dump([namespace, name])
-      end
-    end
-
-    module Interning
-      LOCK = Mutex.new
-      private_constant :LOCK
-
-      # `TypeName.new(namespace:, name:)` of the gem makes an object of its own
-      def new(namespace:, name:, kind: nil)
-        return self[namespace, name].dup unless kind
-        found = INTERNED.dig(namespace, name)
-        return found if found
-        namespace = Namespace[namespace.path, namespace.absolute]
-        LOCK.synchronize { (INTERNED[namespace] ||= {})[name] ||= super(namespace: namespace, name: name, kind: kind) }
-      end
-
-      def [](namespace, name)
-        INTERNED.dig(namespace, name) || super
-      end
-
-      def _load(string)
-        self[*Marshal.load(string)]
-      end
-    end
-
-    # The type names by their namespaces, and then by their names
-    INTERNED = {}
-    private_constant :INTERNED
-    prepend Memo
     singleton_class.prepend Interning
   end
 end
