@@ -6206,8 +6206,9 @@ module Parfe
       end
 
       # The objects that a call on the receiver keeps when it changes the representation of the receiver, as the
-      # arguments of `=kept` after the versions: see `Kept`
-      def kept(receiver, inside, locals)
+      # arguments of `=kept` after the versions: see `Kept`. `holding` is whether the receiver has objects of the
+      # representation as its elements, so that one that a local variable has can be one of them.
+      def kept(receiver, inside, holding, locals)
 
         unowned = ::Array.new()
         owned = ::Array.new()
@@ -6215,8 +6216,12 @@ module Parfe
           value = local.value
           if value.is_a?(::Parfe::TypeChecker::SMT::Name)
             case type_ownership(local.current)
-            when :own then owned << value
-            when :shared, :fresh, :unique, :frozen then unowned << value
+            when :own
+              unless holding
+                owned << value
+              end
+            when :shared, :fresh, :unique, :frozen
+              unowned << value
             end
           end
         end

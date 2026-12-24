@@ -6170,6 +6170,333 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A call changes what the `modifies` of the method names, and what the objects of it own: what else the receiver owns
+  # is known after it
+  def test_calls_change_what_modifies_names
+    errors = check(<<~PARFE)
+      class Counter
+        var @count :: Integer
+
+        def initialize → void
+          @count = 0
+        end
+
+        pure def count → Integer ≜ @count
+          @count
+        end
+
+        def bump → void
+          modifies @count
+          @count = @count + 1
+        end
+      end
+
+      class Pair
+        let @left :: own Counter
+        var @right :: own Counter
+        let @all :: own Array⟨own Counter⟩
+        var @steps :: Integer
+
+        def initialize → void
+          @left = new Counter()
+          @right = new Counter()
+          @all = new Array⟨own Counter⟩()
+          @steps = 0
+        end
+
+        pure def left → view Counter ≜ @left
+          @left
+        end
+
+        pure def right → view Counter ≜ @right
+          @right
+        end
+
+        def bump_left → void
+          modifies @left
+          @left.bump
+        end
+
+        # The object of a `var` one changes too
+        def bump_right → void
+          modifies @right
+          @right.bump
+        end
+
+        def step → void
+          modifies @steps
+          @steps = @steps + 1
+        end
+
+        # The elements are of the array
+        def bump_all → void
+          modifies @all
+          @all.each { |counter| counter.bump }
+        end
+
+        def reset → void
+          modifies self
+          @steps = 0
+        end
+
+        private def bump_each(counters :: own Array⟨own Counter⟩) → void
+          modifies counters
+          counters.each { |counter| counter.bump }
+        end
+
+        def on_self → void
+          modifies self
+          let left = @left.count
+          let right = @right.count
+          bump_left
+          assert @right.count = right
+          bump_right
+          assert @right.count = right
+          step
+          bump_all
+          let counter = @all.fetch(0)
+          let count = counter.count
+          bump_each(@all)
+          let after = counter.count
+          assert after = count
+        end
+
+        def loses_left → void
+          modifies self
+          let left = @left.count
+          bump_left
+          assert @left.count = left
+        end
+
+        def loses_all → void
+          modifies self
+          let left = @left.count
+          reset
+          assert @left.count = left
+        end
+      end
+
+      class User
+        def keeps(pair :: Pair) → void
+          modifies pair
+          ensures  pair.right.count′ = pair.right.count
+          pair.bump_left
+          pair.step
+        end
+
+        def loses(pair :: Pair) → void
+          modifies pair
+          ensures  pair.right.count′ = pair.right.count
+          pair.bump_right
+        end
+
+        # The call changes one instance variable, and nothing that the object owns
+        def named(pair :: Pair) → void
+          modifies pair.@steps
+          ensures  pair.left.count′ = pair.left.count
+          pair.step
+        end
+
+        def owning(pair :: Pair) → void
+          modifies pair.@steps
+          pair.bump_left
+        end
+
+        def created → void
+          let pair = new Pair()
+          let left = pair.left.count
+          pair.bump_right
+          pair.step
+          let after = pair.left.count
+          assert after = left
+        end
+      end
+    PARFE
+    assert_equal(
+      [
+        "78:4: cannot prove `@right.count = right`",
+        "85:4: cannot prove `after = count`",
+        "92:4: cannot prove `@left.count = left`",
+        "99:4: cannot prove `@left.count = left`",
+        "114:4: the postcondition `pair.right.count′ = pair.right.count` of `loses` does not hold",
+        "126:9: `bump_left` changes what `pair` owns, which is not in the `modifies` of `owning`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  # A `pure` method, a lambda, and an escaping block change the objects that they create, by a method of the object or by
+  # one that is given it, and a method that they call on such an object changes no other
+  def test_changes_of_objects_that_are_created
+    assert_errors(
+      [
+        "41:4: `pure_given` is `pure`, and cannot call `fill`, which is not pure",
+        "47:11: `pure_receiver` is `pure`, and cannot call `fill`, which is not pure",
+        "52:4: `pure_both` is `pure`, and cannot call `move`, which is not pure",
+        "58:11: `pure_shared` is `pure`, and cannot call `keep`, which is not pure",
+        "63:39: a lambda cannot call `fill`, which is not pure",
+        "83:4: `pure_print` is `pure`, and cannot call `print_size`, which is not pure"
+      ],
+      <<~PARFE
+        class Filler
+          let @kept :: Array⟨Integer⟩
+          let @own :: own Array⟨Integer⟩
+
+          def initialize(kept :: Array⟨Integer⟩) → void
+            @kept = kept
+            @own = new Array⟨Integer⟩()
+          end
+
+          def fill(xs :: Array⟨Integer⟩) → void
+            modifies xs
+            ensures  xs.size′ = xs.size + 1
+            xs << 1
+          end
+
+          def note → void
+            modifies @own
+            @own << 1
+          end
+
+          def keep → void
+            modifies @kept
+            @kept << 1
+          end
+        end
+
+        class User
+          private def fill(xs :: Array⟨Integer⟩) → void
+            modifies xs
+            ensures  xs.size′ = xs.size + 1
+            xs << 1
+          end
+
+          private def move(from :: Array⟨Integer⟩, to :: Array⟨Integer⟩) → void
+            modifies from, to
+            to << from.size
+            from.clear
+          end
+
+          pure def pure_given(xs :: Array⟨Integer⟩) → void
+            fill(xs)
+          end
+
+          # The receiver is created, and the argument is not
+          pure def pure_receiver(xs :: Array⟨Integer⟩) → void
+            let filler = new Filler([1].dup)
+            filler.fill(xs)
+          end
+
+          pure def pure_both(xs :: Array⟨Integer⟩) → void
+            let ys = new Array⟨Integer⟩()
+            move(ys, xs)
+          end
+
+          # What a created object shares is not created
+          pure def pure_shared(xs :: Array⟨Integer⟩) → void
+            let filler = new Filler(xs)
+            filler.keep
+          end
+
+          def lambdas(xs :: Array⟨Integer⟩) → void
+            let filler = new Filler([1].dup)
+            let bad = -> { new Filler([1].dup).fill(xs) }
+          end
+
+          pure def pure_ok → Integer
+            ensures result = 2
+            let xs = new Array⟨Integer⟩()
+            fill(xs)
+            let filler = new Filler([1].dup)
+            filler.fill(xs)
+            filler.note
+            xs.size
+          end
+
+          private def print_size → void
+            raises IOError, SystemCallError
+            puts 1
+          end
+
+          pure def pure_print → void
+            raises IOError, SystemCallError
+            print_size
+          end
+        end
+      PARFE
+    )
+  end
+
+  # The method that takes an object for `unique T` can store it, and then change it where it is: the caller, which has
+  # given it up, does not know it after the call
+  def test_objects_that_are_given_up_change
+    errors = check(<<~PARFE)
+      class Box
+        var @items :: own Array⟨Integer⟩
+
+        def initialize(items :: unique Array⟨Integer⟩) → void
+          @items = items
+          @items << 1
+        end
+
+        def take(items :: unique Array⟨Integer⟩) → void
+          modifies @items
+          @items = items
+          @items << 1
+        end
+
+        def add → void
+          modifies @items
+          @items << 1
+        end
+      end
+
+      class User
+        def given_to_new → void
+          let items = new Array⟨Integer⟩()
+          let before = items.size
+          let box = new Box(items)
+          let after = items.size
+          assert after = before
+        end
+
+        def given_to_a_method(box :: Box) → void
+          modifies box
+          let items = new Array⟨Integer⟩()
+          let before = items.size
+          box.take(items)
+          let after = items.size
+          assert after = before
+        end
+
+        def changed_where_it_is(box :: Box) → void
+          modifies box
+          let items = new Array⟨Integer⟩()
+          box.take(items)
+          let before = items.size
+          box.add
+          let after = items.size
+          assert after = before
+        end
+
+        def others(box :: Box, others :: Array⟨Integer⟩) → void
+          modifies box
+          let mine = new Array⟨Integer⟩()
+          box.take(new Array⟨Integer⟩())
+          box.add
+          assert mine.size = 0
+          let before = others.size
+          box.add
+          assert others.size = before
+        end
+      end
+    PARFE
+    assert_equal(
+      ["27:4: cannot prove `after = before`", "36:4: cannot prove `after = before`", "46:4: cannot prove `after = before`"],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
   # `modifies` says all that a method changes of what was there before it, also what `self` owns: the object in an
   # instance variable of `own T` or `unique T`, an element of one, and a parameter of `own T`. An object that the method
   # creates is not said.
@@ -6179,7 +6506,7 @@ class TypeCheckerTest < Minitest::Test
         "37:11: `<<` changes what `self` owns: add `modifies @items` to `add_quietly`",
         "47:4: `add` changes what `self` owns: add `modifies @items` to `through`",
         "56:23: `bump` changes what `self` owns: add `modifies @counters` to `element`",
-        "60:39: `bump` changes what `self` owns: add `modifies @counters, @first` to `elements`",
+        "60:39: `bump` changes what `self` owns: add `modifies @counters` to `elements`",
         "64:11: `bump` changes what `self` owns: add `modifies @first` to `alias`",
         "68:12: `<<` changes what `self` owns: add `modifies @tokens` to `push`",
         "72:12: `bump` changes what `self` owns: add `modifies counter` to `take`",
@@ -9842,7 +10169,6 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "52:4: `@tokens` can be assigned while `<<` changes its object",
-        "57:17: the block of `each` can change `@tokens` at the end of the block, and `each` says that its block keeps it",
         "77:6: `@tokens` has no object at the end of the loop: a variable took it, so assign `@tokens` before",
         "84:8: `@tokens` has no object at `break`: a variable took it, so assign `@tokens` before",
         "80:4: `@tokens` has no object when `loops` returns: a variable took it, so assign `@tokens` before",
@@ -10063,7 +10389,6 @@ class TypeCheckerTest < Minitest::Test
   def test_unique_instance_variables_in_use
     assert_errors(
       [
-        "80:17: the block of `each` can change `@buffer` at the end of the block, and `each` says that its block keeps it",
         "88:4: `@buffer` can be assigned while `add` changes its object",
         "89:25: `@buffer` is in use before calling `swap_out`: this is the block of a method that is changing its object",
         "89:4: `@buffer` can be assigned while `update` changes its object",
@@ -10371,7 +10696,6 @@ class TypeCheckerTest < Minitest::Test
         "80:4: the postcondition `result = 0` of `taken` does not hold, when result = 1",
         "92:4: the postcondition `result = 0` of `given_in_branch` does not hold, when result = 1",
         "101:4: the postcondition `result = 0` of `given` does not hold, when result = 1",
-        "126:4: the postcondition `result = 0` of `viewed` does not hold, when result = 1",
         "135:4: the postcondition `result = 0` of `handed` does not hold, when result = 1"
       ],
       <<~PARFE
@@ -13996,8 +14320,8 @@ class TypeCheckerTest < Minitest::Test
         "101:4: `Runner.forever` may not end (`diverges`), so `calls_forever`, which calls it, says `diverges` too",
         "110:4: `Kernel#loop` may not end (`diverges`), so `loops`, which calls it, says `diverges` too",
         "124:6: the loop may not end: write `decreases` with what each round makes smaller, as a lambda or an escaping block ends",
-        "127:6: a lambda cannot call `forever`, which is not pure",
         "127:6: `Runner.forever` may not end (`diverges`), and a lambda or an escaping block ends",
+        "127:6: a lambda cannot call `forever`, which is not pure",
         "136:6: the loop may not end: write `decreases` with what each round makes smaller, or say `diverges` of `in_block`",
         "164:15: `step` is not compatible with `Base#step`: it `diverges`, which the parent does not",
         "171:2: `run` is not compatible with `Task`: it `diverges`, which the parent does not",
@@ -17968,6 +18292,12 @@ class TypeCheckerTest < Minitest::Test
           ensures  level′ = level - depth
           @level = @level - depth
         end
+
+        def shift → void
+          modifies self
+          ensures  level′ = level + 1
+          @level = @level + 1
+        end
       end
 
       class Ratchet < Gauge
@@ -18050,21 +18380,14 @@ class TypeCheckerTest < Minitest::Test
     PARFE
     assert_equal(
       [
-        "72:2: the constraint `level ≤ level′` does not hold of `lower`, which `Ratchet` inherits from `Gauge`",
-        "72:2: the constraint `level ≤ level′` does not hold of `touch`, which `Ratchet` inherits from `Gauge`",
-        "72:2: the constraint `level ≤ level′` does not hold of `drop`, which `Ratchet` inherits from `Gauge`, where it raises `Refused`",
-        "72:2: the constraint `level ≤ level′` does not hold of `level=`, which `Ratchet` inherits from `Gauge`",
-        "74:2: the constraint `marks ⊑ marks′` does not hold of `lift`, which `Ratchet` inherits from `Gauge`",
-        "74:2: the constraint `marks ⊑ marks′` does not hold of `lower`, which `Ratchet` inherits from `Gauge`",
-        "74:2: the constraint `marks ⊑ marks′` does not hold of `touch`, which `Ratchet` inherits from `Gauge`",
-        "74:2: the constraint `marks ⊑ marks′` does not hold of `drop`, which `Ratchet` inherits from `Gauge`",
-        "74:2: the constraint `marks ⊑ marks′` does not hold of `drop`, which `Ratchet` inherits from `Gauge`, where it raises `Refused`",
-        "74:2: the constraint `marks ⊑ marks′` does not hold of `refuse`, which `Ratchet` inherits from `Gauge`",
-        "74:2: the constraint `marks ⊑ marks′` does not hold of `sink`, which `Ratchet` inherits from `Gauge`",
-        "74:2: the constraint `marks ⊑ marks′` does not hold of `level=`, which `Ratchet` inherits from `Gauge`",
-        "110:2: the constraint `marks ⊑ marks′` does not hold of `poke`, which `Meter` inherits from `Device`",
-        "131:4: cannot prove `ratchet.read ≥ before`",
-        "138:4: cannot prove `ratchet.read ≥ before`"
+        "78:2: the constraint `level ≤ level′` does not hold of `lower`, which `Ratchet` inherits from `Gauge`",
+        "78:2: the constraint `level ≤ level′` does not hold of `touch`, which `Ratchet` inherits from `Gauge`",
+        "78:2: the constraint `level ≤ level′` does not hold of `drop`, which `Ratchet` inherits from `Gauge`, where it raises `Refused`",
+        "78:2: the constraint `level ≤ level′` does not hold of `level=`, which `Ratchet` inherits from `Gauge`",
+        "79:2: the constraint `steps ≤ steps′` does not hold of `shift`, which `Ratchet` inherits from `Gauge`",
+        "80:2: the constraint `marks ⊑ marks′` does not hold of `shift`, which `Ratchet` inherits from `Gauge`",
+        "137:4: cannot prove `ratchet.read ≥ before`",
+        "144:4: cannot prove `ratchet.read ≥ before`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -27675,7 +27998,7 @@ class TypeCheckerTest < Minitest::Test
           assert after = before
         end
 
-        # A method without `modifies` changes what the object owns only
+        # A method without `modifies` changes nothing, also of what the object owns
         def poked(shape :: Shape, square :: Square) → void
           modifies shape
           let side = square.side
@@ -27832,15 +28155,12 @@ class TypeCheckerTest < Minitest::Test
         "191:8: `water` modifies `self`: add `modifies self` to `initialize`",
         "225:11: `scale` changes `@shape`, which is not in the `modifies` of `grow_without`",
         "235:4: cannot prove `square.side = before`",
-        "258:4: cannot prove `after = before`",
         "262:10: `scale` changes `shape`, which is not in the `modifies` of `none`",
-        "266:10: `poke` changes what `shape` owns, which is not in the `modifies` of `owned`",
         "284:4: cannot prove `square.side = side`",
         "292:4: cannot prove `after = before`",
         "300:4: cannot prove `after = before`",
         "310:6: cannot prove `now = before`",
         "321:4: cannot prove `base.count = before`",
-        "329:4: cannot prove `after = before`",
         "336:4: cannot prove `ring.width = before`",
         "345:10: `scale` changes `shape`, which is not in the `modifies` of `generic_without`",
         "359:4: cannot prove `sub.count = before`",
