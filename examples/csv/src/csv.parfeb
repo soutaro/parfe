@@ -367,6 +367,28 @@ module Csv
   measure reads(t :: text, i :: Integer, rows :: seq⟨row⟩, cells :: seq⟨frozen String⟩, part :: text, place :: place) → bool ≜
     after(t.first(i)) = reading(rows, cells, part, place)
 
+  # The field that is read ends: it is the last one of the row, and the next one has no characters yet
+  private def self.end_field(cells :: Array⟨frozen String⟩, part :: String) → void
+    modifies cells, part
+    ensures  texts(cells->elements′) = texts(cells->elements) + [part->text]
+    ensures  part->text′ = ""
+    let cell = part.dup.freeze
+    assert texts(cells->elements + [cell]) = texts(cells->elements) + [cell->text]
+      by texts_snoc(cells->elements, cell)
+    cells << cell
+    part.clear
+  end
+
+  # The row that is read ends, and the next one has no fields yet
+  private def self.taken_row(cells :: Array⟨frozen String⟩) → row
+    modifies cells
+    ensures  texts(result->elements) = texts(cells->elements)
+    ensures  cells->elements′ = []
+    let row = cells.dup.freeze
+    cells.clear
+    row
+  end
+
   def self.decode(source)
     let characters = source.chars
     let size = characters.size
@@ -407,11 +429,10 @@ module Csv
           "",
           :start
         )
-        let row = cells.dup.freeze
+        let row = taken_row(cells)
         assert table(rows->elements + [row]) = table(rows->elements) + [texts(row->elements)]
           by table_snoc(rows->elements, row)
         rows << row
-        cells.clear
         place = :start
         assert reads(source->text, i + 1, rows->elements, cells->elements, part->text, :start)
       elsif found == :quote
@@ -437,11 +458,7 @@ module Csv
           "",
           :start
         )
-        let cell = part.dup.freeze
-        assert texts(cells->elements + [cell]) = texts(cells->elements) + [cell->text]
-          by texts_snoc(cells->elements, cell)
-        cells << cell
-        part.clear
+        end_field(cells, part)
         place = :start
         assert reads(source->text, i + 1, rows->elements, cells->elements, part->text, :start)
       else
@@ -466,21 +483,16 @@ module Csv
           assert ended(reading(rows->elements, cells->elements, part->text, place)) = texts(
             cells->elements
           ) + [part->text]
-          let cell = part.dup.freeze
-          assert texts(cells->elements + [cell]) = texts(cells->elements) + [cell->text]
-            by texts_snoc(cells->elements, cell)
-          cells << cell
-          part.clear
+          end_field(cells, part)
         end
         assert after(source->text.first(i + 1)) = (if found = :newline
           then Reader(table(rows->elements) + [texts(cells->elements)], [], "", :start)
           else Reader(table(rows->elements), texts(cells->elements), "", :returned))
         if found == :newline
-          let row = cells.dup.freeze
+          let row = taken_row(cells)
           assert table(rows->elements + [row]) = table(rows->elements) + [texts(row->elements)]
             by table_snoc(rows->elements, row)
           rows << row
-          cells.clear
           place = :start
           assert reads(source->text, i + 1, rows->elements, cells->elements, part->text, :start)
         else
@@ -496,11 +508,8 @@ module Csv
     # The last line, which has no newline
     assert texts(cells->elements).size = cells->elements.size by texts_size(cells->elements)
     if place != :start || !cells.empty?
-      let cell = part.dup.freeze
-      assert texts(cells->elements + [cell]) = texts(cells->elements) + [cell->text]
-        by texts_snoc(cells->elements, cell)
-      cells << cell
-      let row = cells.dup.freeze
+      end_field(cells, part)
+      let row = taken_row(cells)
       assert table(rows->elements + [row]) = table(rows->elements) + [texts(row->elements)]
         by table_snoc(rows->elements, row)
       rows << row

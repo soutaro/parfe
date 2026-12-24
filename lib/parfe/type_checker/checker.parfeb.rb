@@ -202,8 +202,10 @@ module Parfe
     # call, and `kept` the objects that the block does not change, as the method, `callee`, says. `given` are the
     # values that the block is given, `Given`s by the indexes of its parameters, where they are known. `single` is whether
     # the call runs one method, and not one of those of a union, whose `blocks` are those of all of them, and `leaving`
-    # what the method says of its block that leaves it.
-    ::Parfe::TypeChecker::During = ::Data.define(:families, :keeps, :receiver, :kept, :callee, :given, :single, :blocks, :leaving); class ::Parfe::TypeChecker::During; def initialize(families:, keeps:, receiver: nil, kept: [].freeze, callee: nil, given: {}.freeze, single: false, blocks: [].freeze, leaving: nil) = super(families: families.freeze, keeps: keeps, receiver: receiver, kept: kept.freeze, callee: callee.freeze, given: given.freeze, single: single, blocks: blocks.freeze, leaving: leaving)
+    # what the method says of its block that leaves it. `given_from` are the instance variables of `self` and the parameters
+    # that the objects of the representation which the block is given are of, or nil where the code does not say.
+    ::Parfe::TypeChecker::During = ::Data.define(:families, :keeps, :receiver, :kept, :callee, :given, :single, :blocks, :leaving, :given_from); class ::Parfe::TypeChecker::During; def initialize(families:, keeps:, receiver: nil, kept: [].freeze, callee: nil, given: {}.freeze, single: false, blocks: [].freeze, leaving: nil, given_from: nil) = super(families: families.freeze, keeps: keeps, receiver: receiver, kept: kept.freeze, callee: callee.freeze, given: given.freeze, single: single, blocks: blocks.freeze, leaving: leaving, given_from: given_from.freeze)
+
 
 
 
@@ -2507,6 +2509,18 @@ module Parfe
         !classes.empty? && classes.all? { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.ownership == :view }
       end
 
+      # The instance variables of `self` and the parameters that the object of the representation which the code gives is
+      # of, or nil where the value is not such an object, or the code does not say
+      private def value_holders(node, subject, locals, context)
+        frame = context.frame
+        frame && owned?(subject) ? (holder_of(frame, locals, node, member_classes(subject))).freeze : (nil).freeze
+      end
+
+      # The classes that an object of the type can be of
+      private def member_classes(subject)
+        members(subject).flat_map { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? related_classes(member.name) : ([].freeze) }
+      end
+
       private def local_declaration(node, locals, context)
 
         typed = taken_value(node.value, locals, context) || synthesize(node.value, locals, context)
@@ -2516,7 +2530,8 @@ module Parfe
           # An annotated value keeps its literal types: `let state = :open :: :open | :closed`
           declared = node.value.is_a?(::Parfe::AST::AnnotationNode) ? typed.type : widen_declared(typed.type)
           declared_locals = declare_local(target.name, node.kind, declared, typed.locals, target.location)
-          ::Parfe::TypeChecker::Typed.new(type: typed.type, locals: declared_locals.assign(target.name, declared, value_term(typed, target.name.to_s)))
+          assigned = declared_locals.assign(target.name, declared, value_term(typed, target.name.to_s))
+          ::Parfe::TypeChecker::Typed.new(type: typed.type, locals: assigned.held(target.name, value_holders(node.value, declared, locals, context)))
         else
           declared_locals = declare_targets(target, node.kind, typed.type, typed.locals)
           ::Parfe::TypeChecker::Typed.new(type: typed.type, locals: tuple_members(target, typed, declared_locals))
@@ -4605,8 +4620,9 @@ module Parfe
         foreign = !receiver.nil? && !receiver.is_a?(::Parfe::AST::SelfNode)
         # The block runs while one of the methods does
         during = block ? during_call(found.map { |member, member_found| ([member, member_found.method].freeze) }, receiver, receiver_value, locals, context) : nil
+        running = during && receiver ? during.with(given_from: block_holders(receiver, arguments, locals, context)) : during
         called = call_overloads(
-          first_receiver, first_found, arguments, argument_types, block, name_location, location, locals, during ? context.with(during: during) : context,
+          first_receiver, first_found, arguments, argument_types, block, name_location, location, locals, running ? context.with(during: running) : context,
           expected, foreign
         )
         # The other members of a union receiver use the types inferred for the first
@@ -5556,6 +5572,9 @@ module Parfe
               annotation = parameter.type
               declared = annotation ? resolve(annotation, context) : parameter_type
               inner = declare_local(parameter.name, :let, handed(declared), inner, parameter.name_location)
+              if during && owned?(declared)
+                inner = inner.held(parameter.name, during.given_from)
+              end
               known = during ? during.given[index] : nil
               local = inner.get(parameter.name)
               if known && local && local.value
@@ -6154,10 +6173,37 @@ module Parfe
             if frame && checked
               check_object_covered(frame, current, whole.term, method, location)
             end
-            current = current.forget_families(whole_families, @verifier.kept(whole.term, false, current))
+            current = current.forget_families(whole_families, @verifier.kept(whole.term, false, holds_owned?(whole.type), current))
           end
         end
-        current
+        forget_handed(parameters, current)
+      end
+
+      # The state after a call that is not `pure`, which can store the objects that it is given for `unique T` and `fresh T`
+      # in its receiver, and then change them where they are: the caller has given them up, and does not know them
+      private def forget_handed(parameters, locals)
+
+        handed_parameters(parameters).freeze.reduce(locals) do |current, parameter|
+          changed = object_changes(parameter.type, parameter.term).reduce(current) do |state, (family, object)|
+            found = @values.family(family)
+            state.update(family, object, found ? found.type : unknown_type)
+          end
+          changed.forget_families(owned_families(parameter.type), @verifier.kept(parameter.term, false, holds_owned?(parameter.type), changed))
+        end
+      end
+
+      # The parameters that take an object from the caller, which is of `unique T` or `fresh T`
+      private def handed_parameters(parameters)
+        parameters.values.select do |parameter|
+          spelled(parameter.type).any? { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && sole?(member.ownership) && !@subtyping.immutable?(member.name) }
+        end
+      end
+
+      # The fields that change of the objects that a call takes from the caller
+      private def handed_families(parameters)
+        handed_parameters(parameters).flat_map do |parameter|
+          object_changes(parameter.type, parameter.term).map { |family, _object| family } + owned_families(parameter.type)
+        end
       end
 
       private def super_node(node, locals, context)
@@ -7670,11 +7716,14 @@ module Parfe
           current = current.update(family, written, found ? found.type : unknown_type)
         end
         changed_objects(method, bound, parameters, pre).freeze.each do |whole|
-          current = current.forget_families(owned_families(whole.type), @verifier.kept(whole.term, false, current))
+          current = current.forget_families(owned_families(whole.type), @verifier.kept(whole.term, false, holds_owned?(whole.type), current))
         end
         bound_type = bound.type
-        if !pure_call?(method, bound_type) && (bound_type.is_a?(::Parfe::TypeChecker::Types::ClassInstance) || bound_type.is_a?(::Parfe::TypeChecker::Types::Interface))
-          current = current.forget_families(represented(bound_type.name), @verifier.kept(object, false, current))
+        if changes_whole?(method) && (bound_type.is_a?(::Parfe::TypeChecker::Types::ClassInstance) || bound_type.is_a?(::Parfe::TypeChecker::Types::Interface))
+          current = current.forget_families(represented(bound_type.name), @verifier.kept(object, false, false, current))
+        end
+        unless pure_call?(method, bound_type)
+          current = forget_handed(parameters, current)
         end
         constraints.dup.freeze.each do |constraint_definition, constraint_type|
           kept_scope = ::Parfe::TypeChecker::SpecScope.new(
@@ -7861,10 +7910,6 @@ module Parfe
         unless reads
           check_taken(current, "before calling `#{method.name}`", location)
         end
-        unless reads
-          # A call without a receiver is of `self`
-          check_impure_call(method, receiver_type, receiver_value || (receiver.nil? && self_value ? ::Parfe::TypeChecker::SMT.named(self_value) : nil), current, location, context)
-        end
         object =
           if on_self && self_value
             ::Parfe::TypeChecker::SMT.named(self_value)
@@ -7907,11 +7952,18 @@ module Parfe
         # `modifies self` of the method is of its receiver as a whole, with the instance variables of the classes
         # that inherit its class, which the method of the call says of the object as a whole too
         whole = !other_class && modifies_self?(method)
+        # The objects in the `modifies` of the method as wholes change with what they own
+        wholes = other_class ? ([].freeze) : changed_objects(method, bound, parameters, pre).reject { |changed| whole && changed.term == object }.freeze
+        unless reads
+          check_impure_call(method, receiver_type, object, parts, changes, wholes, current, location, context)
+        end
         if whole && frame && !owned && !frame.node.pure
           check_whole_covered(frame, current, object, method, location)
         end
+        # Whether the method changes what its receiver owns, which its `modifies` says
+        reaches = changes.any? { |_family, changed| parts.include?(changed) } || wholes.any? { |changed| parts.include?(changed.term) && !owned_families(changed.type).empty? }
         if frame && !frame.node.pure && represents
-          touched = (whole && changeable?(receiver_type)) || changes.any? { |_family, changed| changed == object || parts.include?(changed) }
+          touched = (whole && changeable?(receiver_type)) || reaches || changes.any? { |_family, changed| changed == object }
           if touched
             check_represented(frame, current, receiver, object, receiver_type, method, location)
           end
@@ -7924,36 +7976,50 @@ module Parfe
             if given
               check_represented(frame, current, nil, changed, given.type, method, location)
             else
-              check_covered(frame, current, family, changed, method, location)
+              check_covered(frame, pre, family, changed, method, location)
             end
           end
-          found = @values.family(family)
-          current = current.update(family, changed, found ? found.type : unknown_type)
         end
-        # The objects in the `modifies` of the method as wholes change with what they own, as the receiver does below
-        wholes = other_class ? ([].freeze) : changed_objects(method, bound, parameters, pre).reject { |changed| whole && changed.term == object }.freeze
+        # A receiver that is `self`, of its representation, or new does not own `self`
+        inside = on_self || sole_owned?(receiver_type)
+        # A shared receiver changes with what it owns, which the `modifies` of the caller says
+        if frame && !frame.node.pure && reaches && !inside && !owned && !whole
+          check_object_covered(frame, pre, object, method, location)
+        end
         wholes.each do |changed|
-          whole_families = owned_families(changed.type)
-          unless whole_families.empty?
-            # What the receiver owns changes with the receiver, as above
-            if frame && !frame.node.pure && !parts.include?(changed.term)
-              check_object_covered(frame, current, changed.term, method, location)
+          # What the receiver owns changes with the receiver, as above
+          if frame && !frame.node.pure && !parts.include?(changed.term) && !owned_families(changed.type).empty?
+            given = parameters.values.find { |parameter| parameter.term == changed.term && owned?(parameter.type) }
+            if given
+              check_represented(frame, pre, nil, changed.term, given.type, method, location)
+            else
+              check_object_covered(frame, pre, changed.term, method, location)
             end
-            current = current.forget_families(whole_families, @verifier.kept(changed.term, false, current))
           end
+        end
+        owned_objects = on_self ? owned_parts(object_type, object, pre) : parts
+        changes.each do |family, changed|
+          found = @values.family(family)
+          changed_type = found ? found.type : unknown_type
+          current =
+            if owned_objects.include?(changed)
+              current.update_owned(family, changed, changed_type, @verifier.kept(object, inside, false, current))
+            else
+              current.update(family, changed, changed_type)
+            end
+        end
+        wholes.each do |changed|
+          # An object of the representation, or new, does not own `self`, and one of an object that is shared can
+          apart = sole_owned?(changed.type) && (inside || !parts.include?(changed.term))
+          current = current.forget_families(owned_families(changed.type), @verifier.kept(changed.term, apart, holds_owned?(changed.type), current))
         end
         unless reads
-          # The method can change the representation of its receiver, and not the objects that the receiver does not
-          # own. A receiver that is `self`, of its representation, or new does not own `self`.
-          classes = members(receiver_type).select { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) }
-          inside = on_self || (!classes.empty? && classes.all? { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && (member.ownership == :own || sole?(member.ownership)) })
-          # A method of a class itself changes no object of the class
-          receiver_families = method.singleton ? ([].freeze) : receiver_changes(method, object_type.name)
-          # A shared receiver changes with what it owns, which the `modifies` of the caller says
-          if frame && !frame.node.pure && !inside && !owned && !whole && !receiver_families.empty?
-            check_object_covered(frame, current, object, method, location)
-          end
-          current = current.forget_families(receiver_families, @verifier.kept(object, inside, current))
+          current = forget_handed(parameters, current)
+        end
+        # A method with `modifies self` can change all that its receiver owns, and no object that the receiver does not
+        # own. A method of a class itself changes no object of the class.
+        if !method.singleton && !other_class && changes_whole?(method)
+          current = current.forget_families(represented(object_type.name), @verifier.kept(object, inside, false, current))
         end
         if frame && on_self && !inherited && (!changes.empty? || !reads)
           # The method keeps the invariants, which hold before it: also one that changes only what `self` owns, which
@@ -8238,8 +8304,9 @@ module Parfe
       end
 
       # A view is only read, a frozen object and a tuple or a record, which the Ruby freezes, do not change, and a `pure`
-      # method changes only the objects that it creates
-      private def check_impure_call(method, receiver_type, receiver_value, locals, location, context)
+      # method changes only the objects that it creates, its receiver or those that it is given: `changes` and `wholes` are
+      # what the `modifies` of the called method says that it changes, and `parts` what its receiver, `object`, owns
+      private def check_impure_call(method, receiver_type, object, parts, changes, wholes, locals, location, context)
         read_only = members(receiver_type).find do |member|
           case member
           when ::Parfe::TypeChecker::Types::ClassInstance
@@ -8255,7 +8322,13 @@ module Parfe
           error("`#{method.name}` is not pure, and cannot be called on `#{receiver_type}`, #{reason}", location)
           return
         end
-        created = receiver_value.is_a?(::Parfe::TypeChecker::SMT::Name) && locals.fresh.include?(receiver_value.name)
+        node = method.node
+        targets = node ? modifies_targets(node) : ::Array.new()
+        # A method without `modifies` that is not `pure` writes to a file, or calls a lambda, and one that says that it
+        # changes the state of its receiver changes it also where no contract reads the state
+        reaches = method.attribute.nil? && (targets.empty? || targets.any? { |target| target.is_a?(::Parfe::AST::Spec::Self) || state_target?(target, method, [].freeze) })
+        changed = changes.map { |_family, term| term } + wholes.map { |whole| whole.term } + (reaches ? [object].freeze : [].freeze)
+        created = changed.all? { |term| locals.created?(term) || (parts.include?(term) && locals.created?(object)) }
         # A lambda and an escaping block run later, where no `modifies` says what they change: they change only the
         # objects that they create
         place = context.escaping
@@ -8266,11 +8339,9 @@ module Parfe
           return
         end
         frame = context.frame
-        node = frame ? frame.node : nil
-        if node && node.pure && !node.trusted
-          unless created
-            error("`#{node.name}` is `pure`, and cannot call `#{method.name}`, which is not pure", location)
-          end
+        caller = frame ? frame.node : nil
+        if caller && caller.pure && !caller.trusted && !created
+          error("`#{caller.name}` is `pure`, and cannot call `#{method.name}`, which is not pure", location)
         end
       end
 
@@ -8303,19 +8374,50 @@ module Parfe
         (result_families).freeze
       end
 
-      # The fields of the objects that the receiver of the class owns, which the method can change. A method that every
-      # object has from the core, as `puts`, changes no object, and only a method of the program that takes its place
-      # does.
-      private def receiver_changes(method, path); path.freeze
-        unless extern_method?(method) && [[:BasicObject].freeze, [:Object].freeze, [:Kernel].freeze].freeze.include?(method.owner)
-          return (represented(path)).freeze
-        end
-        (dispatched_name(method.name, false, path).flat_map { |found| represented(found.owner) }.uniq).freeze
+      # Whether a call of the method can change all that its receiver owns: `modifies self` says it, and `initialize`,
+      # which `super` calls, makes what the object owns
+      private def changes_whole?(method)
+        modifies_self?(method) || (method.name == :initialize && !method.singleton)
       end
 
-      # The fields of the objects that an object of the type owns, of a class, a module, or an interface
+      # The fields of the objects that an object of the type owns, of a class, a module, or an interface, and of those
+      # that a collection has, as the counters of `own Array⟨own Counter⟩`
       private def owned_families(subject)
-        members(subject).flat_map { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) || member.is_a?(::Parfe::TypeChecker::Types::Interface) ? represented(member.name) : ([].freeze) }.uniq
+        families = ::Array.new()
+        members(subject).each do |member|
+          if member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) || member.is_a?(::Parfe::TypeChecker::Types::Interface)
+            families.concat(represented(member.name))
+          end
+        end
+        contained_classes(subject).each do |path|
+          families.concat(object_families(path))
+          families.concat(represented(path))
+        end
+        families.uniq
+      end
+
+      # Whether an object of the type has objects of the representation as its elements, by its type arguments: one that
+      # a local variable of `own T` has can be one of them
+      private def holds_owned?(subject)
+        !contained_classes(subject).empty?
+      end
+
+      # The classes that the type arguments of the type have `own` or `unique` of
+      private def contained_classes(subject)
+        members(subject).flat_map do |member|
+          case member
+          when ::Parfe::TypeChecker::Types::ClassInstance, ::Parfe::TypeChecker::Types::Interface
+            member.arguments.flat_map { |argument| owned_classes(argument) }
+          else
+            owned_classes(member)
+          end
+        end
+      end
+
+      # Whether each object of the type is of the representation or one that nothing else changes
+      private def sole_owned?(subject)
+        classes = members(subject).select { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) || member.is_a?(::Parfe::TypeChecker::Types::Interface) }
+        !classes.empty? && classes.all? { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && (member.ownership == :own || sole?(member.ownership)) }
       end
 
       # The class with its ancestors and the classes that inherit it, and an interface with the classes that implement
@@ -9403,11 +9505,13 @@ module Parfe
             family = @verifier.instance_family(method.owner, target.name)
             found = family ? @values.family(family) : nil
             if family && found
-              # A `var` instance variable is assigned, and the object in a `let` one changes
+              # A `var` instance variable is assigned, and the object in a `let` one changes, and so does the object of
+              # the representation in a `var` one
+              if !found.mutable || owned?(found.type)
+                changes.concat(object_changes(found.type, locals.read(family, receiver.term)))
+              end
               if found.mutable
                 changes << [family, receiver.term].freeze
-              else
-                changes.concat(object_changes(found.type, locals.read(family, receiver.term)))
               end
             end
           when ::Parfe::AST::Spec::Variable
@@ -9448,8 +9552,9 @@ module Parfe
         changes.uniq
       end
 
-      # The objects that a call of the method changes as wholes, with what they own: the parameters and the objects in
-      # the `let` instance variables that its `modifies` names, and the receiver of `modifies self`
+      # The objects that a call of the method changes as wholes, with what they own: the parameters, the objects in the
+      # `let` instance variables, and those of the representation in the `var` ones that its `modifies` names, and the
+      # receiver of `modifies self`
       private def changed_objects(method, receiver, parameters, locals); parameters.freeze
         node = method.node
         unless node
@@ -9471,7 +9576,7 @@ module Parfe
         when ::Parfe::AST::Spec::InstanceVariable
           family = target.receiver.nil? ? @verifier.instance_family(method.owner, target.name) : nil
           found = family ? @values.family(family) : nil
-          if family && found && !found.mutable
+          if family && found && (!found.mutable || !owned_classes(found.type).empty?)
             objects << ::Parfe::TypeChecker::Bound.new(term: locals.read(family, receiver.term), type: found.type)
           end
         when ::Parfe::AST::Spec::Variable
@@ -9518,7 +9623,7 @@ module Parfe
         if frame.initializer || frame.footprint.whole
           return
         end
-        paths = members(object_type).flat_map { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? related_classes(member.name) : ([].freeze) }
+        paths = member_classes(object_type)
         holders = (receiver ? holder_of(frame, locals, receiver, paths) : nil) || exact_holder(frame, locals, object) || possible_holders(frame, paths)
         missing = holders.reject { |name| frame.footprint.objects.include?(name) || represented_in?(frame, name) }
         unless missing.empty?
@@ -9564,7 +9669,7 @@ module Parfe
           if current.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && sole?(current.ownership)
             return ([].freeze).freeze
           end
-          (exact_holder(frame, locals, local.value)).freeze
+          (exact_holder(frame, locals, local.value) || local.holders).freeze
         when ::Parfe::AST::CallNode
           receiver = node.receiver
           if receiver.nil? || receiver.is_a?(::Parfe::AST::SelfNode) || node.block || !node.arguments.all? { |argument| gives_none?(argument, locals, paths) }
@@ -9574,14 +9679,25 @@ module Parfe
         end
       end
 
-      # Whether the argument is a literal or a variable that has no object of the representation of the classes
+      # The instance variables and the parameters that the objects which the block of a call is given are of, those of the
+      # receiver, where no argument has an object of the representation
+      private def block_holders(receiver, arguments, locals, context)
+        frame = context.frame
+        if frame.nil? || receiver.is_a?(::Parfe::AST::SelfNode) || !arguments.all? { |argument| gives_none?(argument, locals, nil) }
+          return (nil).freeze
+        end
+        (holder_of(frame, locals, receiver, [].freeze)).freeze
+      end
+
+      # Whether the argument is a literal or a variable that has no object of the representation, of the classes where
+      # they are given
       private def gives_none?(argument, locals, paths)
         case argument
         when ::Parfe::AST::IntegerNode, ::Parfe::AST::SymbolNode, ::Parfe::AST::StringNode, ::Parfe::AST::NilNode
           true
         when ::Parfe::AST::LocalVariableReadNode
           local = locals.get(argument.name)
-          !local.nil? && owned_classes(local.current).none? { |path| paths.include?(path) }
+          !local.nil? && owned_classes(local.current).none? { |path| paths.nil? || paths.include?(path) }
         else
           false
         end
@@ -9649,8 +9765,10 @@ module Parfe
         definition = @definitions.class_definition(frame.method.owner)
         if self_value && definition
           instance_fields(definition).each do |field|
-            if field.variable.kind == :let && object == entry.read(field.family, ::Parfe::TypeChecker::SMT.named(self_value))
-              if footprint.held.include?(field.name) || (owned?(field.variable.type) && (frame.initializer || footprint.whole))
+            represents = !owned_classes(field.variable.type).empty?
+            in_field = object == entry.read(field.family, ::Parfe::TypeChecker::SMT.named(self_value)) || (represents && object == locals.read(field.family, ::Parfe::TypeChecker::SMT.named(self_value)))
+            if in_field && (represents || field.variable.kind == :let)
+              if footprint.held.include?(field.name) || (represents && (frame.initializer || footprint.whole || footprint.fields.include?(field.name)))
                 return nil
               end
               named = named || field.name.to_s
@@ -9754,7 +9872,7 @@ module Parfe
           if definition
             definition.instance_variables.each do |name, variable|
               family = @verifier.instance_family(related, name)
-              if family && owns_all?(variable.type)
+              if family && (sole_owned?(variable.type) || !contained_classes(variable.type).empty?)
                 parts << locals.read(family, object)
               end
             end
@@ -9785,12 +9903,6 @@ module Parfe
           current = superclass.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? @definitions.class_definition(superclass.name) : nil
         end
         fields.dup
-      end
-
-      # Whether the objects of the type are of the representation
-      private def owns_all?(subject)
-        classes = members(subject).select { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) }
-        !classes.empty? && classes.all? { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.ownership == :own }
       end
 
       # Whether a call of the method needs the invariants of the class where it begins: one that is not `pure`, or that
@@ -10314,7 +10426,8 @@ module Parfe
         parameters = named_parameters(method)
         changes = footprint(method, receiver, parameters, ::Parfe::TypeChecker::Locals.empty(@values))
         wholes = changed_objects(method, receiver, parameters, ::Parfe::TypeChecker::Locals.empty(@values))
-        owned = wholes.flat_map { |whole| owned_families(whole.type) } + (node && !node.pure ? represented(only.name) : [].freeze)
+        owned = wholes.flat_map { |whole| owned_families(whole.type) } + (changes_whole?(method) ? represented(only.name) : [].freeze) +
+          (node && node.pure ? [].freeze : handed_families(parameters))
         if owned.empty? && changes.all? { |_family, changed| changed == receiver.term }
           (changes.map { |family, _changed| family }).freeze
         end
@@ -10374,9 +10487,12 @@ module Parfe
         footprint(method, receiver, parameters, ::Parfe::TypeChecker::Locals.empty(@values)).each do |family, _changed|
           families << family
         end
+        if changes_whole?(method)
+          families.concat(represented(definition.name))
+        end
         node = method.node
-        if node && !node.pure
-          families.concat(receiver_changes(method, definition.name))
+        unless node && node.pure
+          families.concat(handed_families(parameters))
         end
         changed_objects(method, receiver, parameters, ::Parfe::TypeChecker::Locals.empty(@values)).each do |whole|
           families.concat(owned_families(whole.type))
@@ -10410,6 +10526,7 @@ module Parfe
             families.concat(owned_families(whole.type))
           end
         end
+        families.concat(handed_families(parameters))
         families.dup
       end
 
