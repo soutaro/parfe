@@ -71,6 +71,7 @@ module Parfe
 
       # The method has a body, whose calls are read: its number
       def enter(method :: MethodDefinition) → Integer
+        modifies @numbers, @methods, @identities, @edges, @made
         let identity = MethodCalls.identity(method)
         let found = @numbers[identity]
         if found
@@ -86,6 +87,7 @@ module Parfe
       end
 
       def add(caller :: MethodDefinition, callee :: MethodDefinition, diagnostics :: frozen Array⟨Diagnostic⟩?) → void
+        modifies @methods, @identities, @edges, @sites, @made, @callees, @numbers
         let from = enter(caller)
         let to = enter(callee)
         unless @edges.fetch(from).include?(to)
@@ -103,6 +105,7 @@ module Parfe
 
       # Reads the methods and the calls that another has read, after its own
       def read(calls :: Calls) → void
+        modifies @numbers, @methods, @identities, @edges, @made, @sites, @callees
         calls.methods.each { |method| enter(method) }
         calls.sites.each { |site| add(site.caller, site.callee, site.diagnostics) }
       end

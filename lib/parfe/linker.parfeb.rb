@@ -183,6 +183,7 @@ module Parfe
 
       def check(statements)
 
+
         statements.body.each do |statement|
           case statement
           when ::Parfe::AST::LemmaNode
@@ -209,6 +210,7 @@ module Parfe
       end
 
       private def check_clause(clause)
+
         case clause
         when ::Parfe::AST::RequiresNode, ::Parfe::AST::EnsuresNode, ::Parfe::AST::LeavesNode
           check_formula(clause.formula)
@@ -229,6 +231,7 @@ module Parfe
       end
 
       private def check_formula(node)
+
 
         case node
         when ::Parfe::AST::Spec::InstanceVariable
@@ -317,12 +320,14 @@ module Parfe
       attr_reader :diagnostics
 
       def method(node, declaration, members); members.freeze
+
         check_signature(node, declaration)
         node.contract.each { |clause| check_clause(clause, declaration, members) }
         check_parameters(node, declaration)
       end
 
       def lemma(node, declaration)
+
         written = node.parameters.map { |parameter| parameter.name }
         declared = declaration.parameters.map { |parameter| parameter.name }
         if node.statement
@@ -338,11 +343,13 @@ module Parfe
       end
 
       private def error(message, location); message.freeze
+
         @diagnostics << ::Parfe::Diagnostic.new(message: message, location: location)
       end
 
       # What the declaration says is not written again
       private def check_signature(node, declaration)
+
         if node.visibility != :public || node.modifier || node.final || node.pure
           error("the modifiers of `#{@name}` are written in the specification", node.name_location)
         end
@@ -362,6 +369,7 @@ module Parfe
 
       # The clauses that the implementation of a method can add, for the proof, are the others of these
       private def check_clause(clause, declaration, members); members.freeze
+
         case clause
         when ::Parfe::AST::ModifiesNode
           unless declaration.trusted
@@ -385,9 +393,11 @@ module Parfe
       end
 
       # The specification says what a method changes, and the implementation adds `modifies` only of what it does not
-      # show: the `var` instance variables that no model is, which no contract reads, and what the `modifies` of the
+      # show: the instance variables that no model is, which no contract reads, those that are `var` and those whose object
+      # is of the representation, of `own T` or `unique T`, which no other object changes, and what the `modifies` of the
       # specification has, as the instance variable of a model that it names, or any of `self` where it says `self`
       private def check_modifies(clause, declaration, members); members.freeze
+
         specified = ::Array.new()
         declaration.contract.each do |declared|
           if declared.is_a?(::Parfe::AST::ModifiesNode)
@@ -405,7 +415,7 @@ module Parfe
           end
         end
         members.each do |statement|
-          if statement.is_a?(::Parfe::AST::InstanceVariableDeclarationNode) && statement.kind == :var && models.none? { |model_node| model_node.variable == statement.name }
+          if statement.is_a?(::Parfe::AST::InstanceVariableDeclarationNode) && (statement.kind == :var || represented?(statement.type)) && models.none? { |model_node| model_node.variable == statement.name }
             hidden << statement.name
           end
         end
@@ -428,16 +438,35 @@ module Parfe
             end
           unless covered
             error(
-              "`modifies #{target.location.text}` of `#{@name}` is not in its specification, which says what it changes: the implementation adds only the `var` instance variables that no model is",
+              "`modifies #{target.location.text}` of `#{@name}` is not in its specification, which says what it changes: the implementation adds only the instance variables that no model is, and only those that are `var` or that `self` owns",
               target.location
             )
           end
         end
       end
 
+      # Whether the type is written with `own T` or `unique T`, without its aliases, as an instance variable whose object
+      # is of the representation is
+      private def represented?(ty)
+
+        case ty
+        when ::Parfe::AST::Types::Name
+          ty.ownership == :own || ty.ownership == :unique
+        when ::Parfe::AST::Types::Optional
+          represented?(ty.type)
+        when ::Parfe::AST::Types::Union
+          ty.types.any? { |member| represented?(member) }
+        when ::Parfe::AST::Types::Refinement
+          represented?(ty.type)
+        else
+          false
+        end
+      end
+
       # The names of the parameters are those of the specification, because its contract reads them, and so are the
       # default values, because the callers read them and Ruby runs them. The types are not written again.
       private def check_parameters(node, declaration)
+
         written = node.parameters
         declared = declaration.parameters
         if written.nil? && declared.nil?
@@ -501,6 +530,7 @@ module Parfe
 
       # A default value is written in both, because the callers read it and Ruby runs it
       private def check_default(parameter, declared)
+
         unless parameter.value.location.text == declared.value.location.text
           error(
             "the default value of `#{parameter.name}` of `#{@name}` is `#{declared.value.location.text}` in the specification",
@@ -604,11 +634,13 @@ module Parfe
 
       private def error(message, location); message.freeze
 
+
         @diagnostics << ::Parfe::Diagnostic.new(message: message, location: location)
       end
 
       # The method or the lemma of the path has errors, so it is not linked
       private def reject(path, errors); path.freeze
+
 
 
         # One is added by itself, which says that there are errors: `concat` says only that the array is not shorter
@@ -618,6 +650,7 @@ module Parfe
       end
 
       def programs(written); written.freeze
+
 
 
 
@@ -639,10 +672,12 @@ module Parfe
       private def program(node)
 
 
+
         node.with(statements: implement(node.statements, [].freeze))
       end
 
       def implement(statements, namespace); namespace.freeze
+
 
 
         body = statements.body
@@ -667,6 +702,7 @@ module Parfe
       private def implemented(node, namespace, members); namespace.freeze; members.freeze
 
 
+
         case node
         when ::Parfe::AST::DefNode
           method(node, namespace, members)
@@ -687,6 +723,7 @@ module Parfe
       private def member(
         node, namespace
       ); namespace.freeze
+
 
         case node
         when ::Parfe::AST::ExternNode
@@ -720,6 +757,7 @@ module Parfe
       private def class_node(node, namespace); namespace.freeze
 
 
+
         path = (namespace + [node.name].freeze).freeze
         if @declared[path].nil?
           return node.with(body: implement(node.body, path))
@@ -735,6 +773,7 @@ module Parfe
       private def module_node(node, namespace); namespace.freeze
 
 
+
         path = (namespace + [node.name].freeze).freeze
         if @declared[path].nil?
           return node.with(body: implement(node.body, path))
@@ -745,6 +784,7 @@ module Parfe
 
       private def check_header(node, path)
 
+
         unless node.type_parameters.empty?
           error("the type parameters of `#{path.join("::".freeze)}` are written in its specification", node.type_parameters_location || node.name_location)
         end
@@ -752,6 +792,7 @@ module Parfe
 
       # The readers and the writers of `attr_reader :name` implement the methods of the specification
       private def attributes(call, namespace); namespace.freeze
+
 
 
         arguments = call.arguments
@@ -777,6 +818,7 @@ module Parfe
 
       # The method `name`, which `argument` of the call defines
       private def attribute(name, call, argument, namespace); namespace.freeze
+
 
 
         path = (namespace + [:instance, name].freeze).freeze
@@ -830,6 +872,7 @@ module Parfe
 
       # A method of an implementation: the one of the specification with its body, or one that the class keeps to itself
       private def method(node, namespace, members); namespace.freeze; members.freeze
+
 
         if node.trusted
           error("`trusted` is written in a specification, a `.parfe` file".freeze, node.name_location)
@@ -912,6 +955,7 @@ module Parfe
       # The proof of a lemma of a specification, with its statement, or a lemma that only the implementation has, which
       # is internal. The implementation of a lemma can add `decreases`.
       private def lemma(node, namespace); namespace.freeze
+
 
         path = (namespace + [node.name].freeze).freeze
         declaration = @declared[path]

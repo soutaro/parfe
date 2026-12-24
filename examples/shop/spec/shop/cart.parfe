@@ -13,6 +13,7 @@ module Shop
 
     def add(item :: item) → void
       requires state = :open
+      modifies items
       ensures  items′ = items + [item]
 
     def total → Integer

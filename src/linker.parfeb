@@ -85,7 +85,7 @@ module Parfe
 
       def collect_programs(programs :: frozen Array⟨AST::ProgramNode⟩) → void
         requires declared = {}
-        modifies declared
+        modifies declared, @diagnostics
         ensures declared′ = declared_by(programs->elements)
         var index = 0
         while index < programs.size
@@ -102,7 +102,7 @@ module Parfe
       # Adds the declarations of the first `count` statements, which are in `namespace`
       def collect(statements :: AST::StatementsNode, count :: Integer, namespace :: frozen Array⟨Symbol⟩) → void
         requires 0 ≤ count ≤ statements.body.size
-        modifies declared
+        modifies declared, @diagnostics
         ensures declared′ = declared_in(statements.body->elements.first(count), namespace->elements, declared)
         decreases statements, count
         if count > 0
@@ -113,7 +113,7 @@ module Parfe
       end
 
       private def add(node :: AST::node, namespace :: frozen Array⟨Symbol⟩) → void
-        modifies declared
+        modifies declared, @diagnostics
         ensures declared′ = declared_with(node, namespace->elements, declared)
         decreases node, 0
         case node
@@ -182,6 +182,7 @@ module Parfe
       attr_reader :diagnostics
 
       def check(statements :: AST::StatementsNode) → void
+        modifies @diagnostics
         decreases statements
         statements.body.each do |statement|
           case statement
@@ -209,6 +210,7 @@ module Parfe
       end
 
       private def check_clause(clause :: AST::node) → void
+        modifies @diagnostics
         case clause
         when AST::RequiresNode, AST::EnsuresNode, AST::LeavesNode
           check_formula(clause.formula)
@@ -229,6 +231,7 @@ module Parfe
       end
 
       private def check_formula(node :: AST::Spec::node) → void
+        modifies @diagnostics
         decreases node
         case node
         when AST::Spec::InstanceVariable
@@ -317,12 +320,14 @@ module Parfe
       attr_reader :diagnostics
 
       def method(node :: AST::DefNode, declaration :: AST::DefNode, members :: frozen Array⟨AST::node⟩) → void
+        modifies @diagnostics
         check_signature(node, declaration)
         node.contract.each { |clause| check_clause(clause, declaration, members) }
         check_parameters(node, declaration)
       end
 
       def lemma(node :: AST::LemmaNode, declaration :: AST::LemmaNode) → void
+        modifies @diagnostics
         let written = node.parameters.map { |parameter| parameter.name }
         let declared = declaration.parameters.map { |parameter| parameter.name }
         if node.statement
@@ -338,11 +343,13 @@ module Parfe
       end
 
       private def error(message :: frozen String, location :: Location) → void
+        modifies @diagnostics
         @diagnostics << new Diagnostic(message: message, location: location)
       end
 
       # What the declaration says is not written again
       private def check_signature(node :: AST::DefNode, declaration :: AST::DefNode) → void
+        modifies @diagnostics
         if node.visibility != :public || node.modifier || node.final || node.pure
           error("the modifiers of `#{@name}` are written in the specification", node.name_location)
         end
@@ -362,6 +369,7 @@ module Parfe
 
       # The clauses that the implementation of a method can add, for the proof, are the others of these
       private def check_clause(clause :: AST::clause, declaration :: AST::DefNode, members :: frozen Array⟨AST::node⟩) → void
+        modifies @diagnostics
         case clause
         when AST::ModifiesNode
           unless declaration.trusted
@@ -385,9 +393,11 @@ module Parfe
       end
 
       # The specification says what a method changes, and the implementation adds `modifies` only of what it does not
-      # show: the `var` instance variables that no model is, which no contract reads, and what the `modifies` of the
+      # show: the instance variables that no model is, which no contract reads, those that are `var` and those whose object
+      # is of the representation, of `own T` or `unique T`, which no other object changes, and what the `modifies` of the
       # specification has, as the instance variable of a model that it names, or any of `self` where it says `self`
       private def check_modifies(clause :: AST::ModifiesNode, declaration :: AST::DefNode, members :: frozen Array⟨AST::node⟩) → void
+        modifies @diagnostics
         let specified = new Array⟨AST::Spec::node⟩()
         declaration.contract.each do |declared|
           if declared.is_a?(AST::ModifiesNode)
@@ -405,7 +415,7 @@ module Parfe
           end
         end
         members.each do |statement|
-          if statement.is_a?(AST::InstanceVariableDeclarationNode) && statement.kind == :var && models.none? { |model_node| model_node.variable == statement.name }
+          if statement.is_a?(AST::InstanceVariableDeclarationNode) && (statement.kind == :var || represented?(statement.type)) && models.none? { |model_node| model_node.variable == statement.name }
             hidden << statement.name
           end
         end
@@ -428,16 +438,35 @@ module Parfe
             end
           unless covered
             error(
-              "`modifies #{target.location.text}` of `#{@name}` is not in its specification, which says what it changes: the implementation adds only the `var` instance variables that no model is",
+              "`modifies #{target.location.text}` of `#{@name}` is not in its specification, which says what it changes: the implementation adds only the instance variables that no model is, and only those that are `var` or that `self` owns",
               target.location
             )
           end
         end
       end
 
+      # Whether the type is written with `own T` or `unique T`, without its aliases, as an instance variable whose object
+      # is of the representation is
+      private pure def represented?(ty :: AST::Types::node) → bool
+        decreases ty
+        case ty
+        when AST::Types::Name
+          ty.ownership == :own || ty.ownership == :unique
+        when AST::Types::Optional
+          represented?(ty.type)
+        when AST::Types::Union
+          ty.types.any? { |member| represented?(member) }
+        when AST::Types::Refinement
+          represented?(ty.type)
+        else
+          false
+        end
+      end
+
       # The names of the parameters are those of the specification, because its contract reads them, and so are the
       # default values, because the callers read them and Ruby runs them. The types are not written again.
       private def check_parameters(node :: AST::DefNode, declaration :: AST::DefNode) → void
+        modifies @diagnostics
         let written = node.parameters
         let declared = declaration.parameters
         if written.nil? && declared.nil?
@@ -501,6 +530,7 @@ module Parfe
 
       # A default value is written in both, because the callers read it and Ruby runs it
       private def check_default(parameter :: AST::OptionalKeywordParameterNode | AST::OptionalParameterNode, declared :: AST::OptionalKeywordParameterNode | AST::OptionalParameterNode) → void
+        modifies @diagnostics
         unless parameter.value.location.text == declared.value.location.text
           error(
             "the default value of `#{parameter.name}` of `#{@name}` is `#{declared.value.location.text}` in the specification",
@@ -603,12 +633,14 @@ module Parfe
       end
 
       private def error(message :: frozen String, location :: Location) → void
+        modifies @diagnostics
         ensures @diagnostics.size′ = @diagnostics.size + 1
         @diagnostics << new Diagnostic(message: message, location: location)
       end
 
       # The method or the lemma of the path has errors, so it is not linked
       private def reject(path :: frozen Array⟨Symbol⟩, errors :: view Array⟨Diagnostic⟩) → void
+        modifies @diagnostics, @found
         requires errors.size > 0
         ensures @diagnostics.size′ > 0
         # One is added by itself, which says that there are errors: `concat` says only that the array is not shorter
@@ -618,6 +650,7 @@ module Parfe
       end
 
       def programs(written :: frozen Array⟨AST::ProgramNode⟩) → fresh Array⟨AST::ProgramNode⟩
+        modifies @found, @models, @links, @diagnostics
         ensures result.size = written.size
         ensures ∀ i ∈ 0...written.size. result->elements[i].location = written->elements[i].location
         ensures @diagnostics.size′ = 0 ⇒ ∀ i ∈ 0...written.size.
@@ -637,12 +670,14 @@ module Parfe
       end
 
       private def program(node :: AST::ProgramNode) → AST::ProgramNode
+        modifies @found, @models, @links, @diagnostics
         ensures result.location = node.location
         ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ linked(result.statements.body->elements, node.statements.body->elements, [], @declared->entries)
         node.with(statements: implement(node.statements, [] :: frozen Array⟨Symbol⟩))
       end
 
       def implement(statements :: AST::StatementsNode, namespace :: frozen Array⟨Symbol⟩) → AST::StatementsNode
+        modifies @found, @models, @links, @diagnostics
         ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ linked(result.body->elements, statements.body->elements, namespace->elements, @declared->entries)
         decreases statements, 0
         let body = statements.body
@@ -665,6 +700,7 @@ module Parfe
 
       # The statement linked to its declaration, or nil where it is an error. `members` are the statements around it.
       private def implemented(node :: AST::node, namespace :: frozen Array⟨Symbol⟩, members :: frozen Array⟨AST::node⟩) → AST::node?
+        modifies @found, @links, @models, @diagnostics
         ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ result ≠ nil ∧ links(result, node, namespace->elements, @declared->entries)
         decreases node, 1
         case node
@@ -687,6 +723,7 @@ module Parfe
       private def member(
         node :: AST::node ∖ (AST::DefNode | AST::LemmaNode | AST::ClassNode | AST::ModuleNode | AST::DataNode), namespace :: frozen Array⟨Symbol⟩
       ) → AST::node?
+        modifies @models, @diagnostics, @found, @links
         ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ result ≠ nil ∧ links(result, node, namespace->elements, @declared->entries)
         case node
         when AST::ExternNode
@@ -718,6 +755,7 @@ module Parfe
       end
 
       private def class_node(node :: AST::ClassNode, namespace :: frozen Array⟨Symbol⟩) → AST::ClassNode
+        modifies @diagnostics, @found, @models, @links
         ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ links(result, node, namespace->elements, @declared->entries)
         decreases node, 0
         let path = (namespace + [node.name]).freeze
@@ -733,6 +771,7 @@ module Parfe
       end
 
       private def module_node(node :: AST::ModuleNode, namespace :: frozen Array⟨Symbol⟩) → AST::ModuleNode
+        modifies @diagnostics, @found, @models, @links
         ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ links(result, node, namespace->elements, @declared->entries)
         decreases node, 0
         let path = (namespace + [node.name]).freeze
@@ -744,6 +783,7 @@ module Parfe
       end
 
       private def check_header(node :: AST::ClassNode | AST::ModuleNode, path :: view Array⟨Symbol⟩) → void
+        modifies @diagnostics
         ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ node.type_parameters.size = 0
         unless node.type_parameters.empty?
           error("the type parameters of `#{path.join("::")}` are written in its specification", node.type_parameters_location || node.name_location)
@@ -752,6 +792,7 @@ module Parfe
 
       # The readers and the writers of `attr_reader :name` implement the methods of the specification
       private def attributes(call :: AST::CallNode, namespace :: frozen Array⟨Symbol⟩) → void
+        modifies @found, @links, @diagnostics
         requires defines_attributes(call)
         ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ reads_declared(call, namespace->elements, @declared->entries)
         let arguments = call.arguments
@@ -777,6 +818,7 @@ module Parfe
 
       # The method `name`, which `argument` of the call defines
       private def attribute(name :: Symbol, call :: AST::CallNode, argument :: AST::SymbolNode, namespace :: frozen Array⟨Symbol⟩) → void
+        modifies @links, @found, @diagnostics
         requires defines_attributes(call) ∧ (call.name = :attr_reader ⇒ name = argument.value)
         ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ namespace->elements + [:instance, name] ∈ @declared->entries
         let path = (namespace + [:instance, name]).freeze
@@ -830,6 +872,7 @@ module Parfe
 
       # A method of an implementation: the one of the specification with its body, or one that the class keeps to itself
       private def method(node :: AST::DefNode, namespace :: frozen Array⟨Symbol⟩, members :: frozen Array⟨AST::node⟩) → AST::node?
+        modifies @found, @links, @diagnostics
         ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ result ≠ nil ∧ links(result, node, namespace->elements, @declared->entries)
         if node.trusted
           error("`trusted` is written in a specification, a `.parfe` file", node.name_location)
@@ -912,6 +955,7 @@ module Parfe
       # The proof of a lemma of a specification, with its statement, or a lemma that only the implementation has, which
       # is internal. The implementation of a lemma can add `decreases`.
       private def lemma(node :: AST::LemmaNode, namespace :: frozen Array⟨Symbol⟩) → AST::node?
+        modifies @links, @found, @diagnostics
         ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ result ≠ nil ∧ links(result, node, namespace->elements, @declared->entries)
         let path = (namespace + [node.name]).freeze
         let declaration = @declared[path]

@@ -272,6 +272,7 @@ module RBS
       # The offset in characters of the offset in bytes, counted from the nearest offset before it that is known, and
       # kept where it is after the last
       def character_offset(content :: String, byte_offset :: Integer) → Integer
+        modifies @bytes, @characters
         # A negative offset is counted from the last, which gives no bytes
         let lo = byte_offset >= 0 ? nearest(byte_offset) : @bytes.size - 1
         let base_byte = @bytes.fetch(lo)

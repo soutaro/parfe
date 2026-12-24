@@ -193,6 +193,7 @@ module Parfe
 
       # The formula that stands for the quantifier, which is written for the side that reads it
       private def atom_of(quantifier, side)
+
         known = @atoms[quantifier]
         name = known || @values.fresh("quantifier".freeze, ::Parfe::TypeChecker::Types::Bool.new()).freeze
         @atoms[quantifier] = name
@@ -212,6 +213,7 @@ module Parfe
       # What the quantifier says where it holds, or where it does not: for every index, which is written later, or for
       # a new one
       private def write(atom, quantifier, holds)
+
         if (quantifier.kind == :forall) == holds
           @universals << ::Parfe::TypeChecker::Quantifiers::Universal.new(atom: atom, quantifier: quantifier, holds: holds)
           return
@@ -244,6 +246,7 @@ module Parfe
 
       # Writes what a quantifier says of an index or a member, with what the unfolding gives of it
       private def add(written)
+
         @pending << written
         unfolding = @unfolding
         if unfolding
@@ -300,6 +303,7 @@ module Parfe
       # That the index is in the range, or the value in the set, and the body for it, or what negates the body where the
       # quantifier does not hold
       private def instance(quantifier, holds, index)
+
         set = quantifier.set
         low = quantifier.low
         high = quantifier.high

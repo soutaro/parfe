@@ -71,6 +71,7 @@ module Parfe
 
       # The method has a body, whose calls are read: its number
       def enter(method)
+
         identity = ::Parfe::TypeChecker::MethodCalls.identity(method)
         found = @numbers[identity]
         if found
@@ -86,6 +87,7 @@ module Parfe
       end
 
       def add(caller, callee, diagnostics); diagnostics.freeze
+
         from = enter(caller)
         to = enter(callee)
         unless @edges.fetch(from).include?(to)
@@ -103,6 +105,7 @@ module Parfe
 
       # Reads the methods and the calls that another has read, after its own
       def read(calls)
+
         calls.methods.each { |method| enter(method) }
         calls.sites.each { |site| add(site.caller, site.callee, site.diagnostics) }
       end

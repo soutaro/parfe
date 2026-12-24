@@ -112,6 +112,7 @@ module Parfe
       # The names of the functions of the measures of a group, by the names of the measures, with the templates of its
       # terms
       def define(templates)
+
         key = templates.map do |template|
           "#{template.measure.join("::".freeze)} #{template.parameters.join(" ".freeze)} #{template.body} #{(template.decreases || ([].freeze)).join(" ".freeze)} #{template.link}"
         end.join("\n".freeze).freeze

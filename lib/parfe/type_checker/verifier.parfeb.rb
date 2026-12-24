@@ -1950,6 +1950,7 @@ module Parfe
       # Keeps the type of an element `(seq.nth s i)` that a formula reads. The variables of two quantifiers can have the
       # same name, so an element of them, as `r[0]` of `∀ r ∈ s. r[0] = 1`, can be of two types: it is of one of them.
       private def element_of(element, ty)
+
         written = element.to_s
         known = ::Parfe::TypeChecker::SMT.bound?(element) ? @elements[written] : nil
         @elements[written] = known ? ::Parfe::TypeChecker::Types.union([known, ty].freeze) : ty

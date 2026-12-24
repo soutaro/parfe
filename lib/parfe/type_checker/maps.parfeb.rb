@@ -70,6 +70,7 @@ module Parfe
       # term are of one function where their sequences are of different types too, as `[r[0] | r ∈ s]`, whose elements
       # are of one of them.
       def function(variable, body, elements, ty)
+
         written = ::Parfe::TypeChecker::SMT.substituted(body, variable.name, ::Parfe::TypeChecker::SMT.named(::Parfe::TypeChecker::Maps::VARIABLE))
         term = written.term
         key = term.to_s.freeze
