@@ -34,7 +34,7 @@ module RBS
       end
 
       # The lines of the bounds, with the ranges of their characters
-      private pure def self.ranged(bounds :: frozen Array⟨Integer⟩, size :: Integer) → Lines
+      private def self.ranged(bounds :: frozen Array⟨Integer⟩, size :: Integer) → Lines
         requires bounds.size = 2 * size
         requires ∀ i ∈ 0...bounds.size. ∀ j ∈ 0...i. bounds->elements[j] ≤ bounds->elements[i]
         ensures  result.bounds = bounds ∧ result.size = size
@@ -124,7 +124,6 @@ module RBS
     end
 
     def line_table
-      modifies @table
       @table ||= Lines.of(@content)
     end
 
@@ -166,7 +165,6 @@ module RBS
     end
 
     def character_offset(byte_offset)
-      modifies  @offsets
       decreases depth
       return top_buffer.character_offset(byte_offset) if @depth > 0
 
@@ -257,7 +255,7 @@ module RBS
       end
 
       # The index of the last of the known offsets in bytes that is not after the offset, which is not negative
-      private pure def nearest(byte_offset :: Integer) → Integer
+      private def nearest(byte_offset :: Integer) → Integer
         requires byte_offset ≥ 0
         ensures  0 ≤ result < @bytes.size ∧ @bytes->elements[result] ≤ byte_offset
         ensures  result + 1 < @bytes.size ⇒ byte_offset < @bytes->elements[result + 1]

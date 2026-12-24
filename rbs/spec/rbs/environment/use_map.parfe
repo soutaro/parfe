@@ -12,7 +12,7 @@ module RBS
         end
 
         # The type names of the environment, which its callers add
-        pure def known_types → Set⟨TypeName⟩
+        def known_types → Set⟨TypeName⟩
 
         # The type names in each namespace but the root, of the names that `compute_children` read
         model children :: map⟨Namespace, Children⟩
@@ -34,7 +34,7 @@ module RBS
               name ∈ known_types->elements ∧ name.namespace = namespace
 
         # The type names of a namespace of the table, or nil where it has none
-        pure def children_of(namespace :: Namespace) → Children?
+        def children_of(namespace :: Namespace) → Children?
           ensures result = children[namespace]
           ensures ∀ name ∈ members(result). name.namespace = namespace
       end
@@ -78,7 +78,7 @@ module RBS
         ensures map′ = {} ∧ types′ = table
 
       # The directives, which the callers add: the clauses are given to `build_map`
-      pure def use_dirs → Array⟨Use⟩
+      def use_dirs → Array⟨Use⟩
 
       # Adds the names of a clause, which take the place of those of the clauses before it
       def build_map(clause :: Use::clause) → UseMap
@@ -90,12 +90,12 @@ module RBS
           map′ = added(map, types->children[clause.namespace.absolute!])
 
       # The type name that the clauses give a type name, or nil where they give none, as of an absolute one
-      pure def resolve?(type_name :: TypeName) → TypeName?
+      def resolve?(type_name :: TypeName) → TypeName?
         ensures result = imported(map, type_name)
         ensures result ≠ nil ⇒ result.absolute?
 
       # The type name that the clauses give a type name, or the type name itself
-      pure def resolve(type_name :: TypeName) → TypeName
+      def resolve(type_name :: TypeName) → TypeName
         ensures result = (if imported(map, type_name) ≠ nil
           then imported(map, type_name)
           else type_name)

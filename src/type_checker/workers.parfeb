@@ -15,7 +15,7 @@ module Parfe
       end
 
       # What the check of the task finds
-      pure def check(task :: Task) → Outcome
+      def check(task :: Task) → Outcome
         @solver.forget
         let checker = new Checker(@definitions.fresh, @solver)
         checker.check_task(task)
@@ -78,7 +78,7 @@ module Parfe
 
       # Checks the tasks of the numbers that the Ractor receives at a port of its own, which it sends to `results`
       # first, until it receives nil, and sends each outcome to `results`. A Ractor of `check` runs it.
-      pure def self.work(definitions :: Definitions, tasks :: frozen Array⟨Task⟩, results :: Ractor::Port⟨Done | Ready⟩, number :: Integer) → void
+      def self.work(definitions :: Definitions, tasks :: frozen Array⟨Task⟩, results :: Ractor::Port⟨Done | Ready⟩, number :: Integer) → void
         diverges
         let inbox = new Ractor::Port⟨Integer?⟩()
         begin

@@ -39,12 +39,12 @@ extern "socket"
     def accept → fresh TCPSocket
       raises  IOError, SystemCallError
       ensures result->history = []
-    pure def local_address → Addrinfo
+    def local_address → Addrinfo
     def close → nil
       raises IOError, SystemCallError
   end
 
   class Addrinfo
-    pure def ip_port → Integer
+    def ip_port → Integer
   end
 end

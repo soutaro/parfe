@@ -1018,8 +1018,8 @@ module Parfe
       # The type parameters of the variances that the type has in a place that their variance does not allow, with the
       # place: `position` is `:out` where the values of the type are given, `:in` where they are taken, and `:both`
       # where they are given and taken, as in a type argument of neither `out` nor `in`. An `Array`, a `Hash`, or a `Set`
-      # that is frozen or only read, as `frozen Array⟨T⟩`, takes no value that it keeps, as its `pure` methods only
-      # compare what they take: it gives the values of its type arguments only.
+      # that is frozen or only read, as `frozen Array⟨T⟩`, takes no value that it keeps, as the methods without
+      # `modifies` only compare what they take: it gives the values of its type arguments only.
       private def misplaced_variables(subject, position, variances, expanded, depth = ::Parfe::TypeChecker::Checker::DEPTH)
 
         if depth <= 0
@@ -1122,7 +1122,7 @@ module Parfe
         end
       end
 
-      # A method with a formula, `pure def balance → Integer ≜ signed_sum(entries)`, is one of the objects that
+      # A method with a formula, `def balance → Integer ≜ signed_sum(entries)`, is one of the objects that
       # changes nothing, and whose body returns the formula: the formulas that call it read its formula, which is
       # what every object of the class returns when no class overrides the method.
       private def check_formula_method(node, context)
@@ -1137,8 +1137,8 @@ module Parfe
         modifier = node.modifier
         if node.singleton
           error("`self.#{node.name}` is a method of the class, which does not have a formula yet", formula.location)
-        elsif !node.pure
-          error("`#{node.name}` is not a `pure def`, and only a `pure def` has a formula", formula.location)
+        elsif !found.unchanging?
+          error("`#{node.name}` has `modifies`, and a method with a formula changes nothing", formula.location)
         elsif modifier == :overridable || modifier == :abstract || modifier == :override
           error("`#{node.name}` is `#{modifier}`, and a method with a formula is one that no class overrides", formula.location)
         end
@@ -1744,7 +1744,7 @@ module Parfe
       end
 
       # A new collection, which can become the representation or shared as a new object, and which the method that
-      # creates it can change, even if it is `pure`. `size` is the number of its elements, `elements` are their
+      # creates it can change, even without `modifies`. `size` is the number of its elements, `elements` are their
       # values, and `entries` the pairs of the values of the keys and of the values of a hash, when the literal tells.
       private def created(typed, label, size, elements, entries = nil)
 
@@ -2173,7 +2173,9 @@ module Parfe
       # the ends of a range
       private def check_implicit_call(name, typed, location, locals, context)
 
+        count = @called_back.value
         callback(name, ::Parfe::TypeChecker::Bound.new(term: typed.value || @verifier.fresh("value".freeze, typed.type), type: typed.type), locals, locals, location, context, 0)
+        check_called_back(count, name, locals, location, context)
       end
 
       # The string of a literal, with its characters as its text, which the Ruby freezes where it is written: a
@@ -2830,16 +2832,14 @@ module Parfe
         members(subject).any? { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.ownership == :unique }
       end
 
-      # The instance variable of `unique T` that the node reads where its object can be taken or changed in place: in a
-      # method that is not `pure`, and not in a lambda or an escaping block, which only read it
+      # The instance variable of `unique T` that the node reads where its object can be changed in place: not in a lambda or
+      # an escaping block, which only read it
       private def handing_variable(node, context)
         unless node.is_a?(::Parfe::AST::InstanceVariableReadNode)
           return nil
         end
         variable = declared_instance_variable(node.name, context)
-        frame = context.frame
-        reading = context.escaping || (frame && frame.node.pure && !frame.node.trusted)
-        variable && handing?(variable.type) && !reading ? variable : nil
+        variable && handing?(variable.type) && !context.escaping ? variable : nil
       end
 
       # The value of an instance variable. One of `unique T` is only read as a value: its object stays where it is,
@@ -3026,9 +3026,10 @@ module Parfe
 
       # `let tokens = @tokens` takes the object of an instance variable of `unique T`: the variable is the only one
       # that changes it from then on, as the variable of the result of `unique T`, and the instance variable has no
-      # object until it is assigned. It is nil for another value.
+      # object until it is assigned. It is nil for another value, and in a method that does not change the instance
+      # variable, which only reads it.
       private def taken_value(node, locals, context)
-        variable = handing_variable(node, context)
+        variable = taken_variable(node, context)
         unless variable && node.is_a?(::Parfe::AST::InstanceVariableReadNode)
           return nil
         end
@@ -3047,6 +3048,18 @@ module Parfe
         ::Parfe::TypeChecker::Typed.new(type: variable.type, locals: current.created(name).take(node.name), value: ::Parfe::TypeChecker::SMT.named(name))
       end
 
+      # The instance variable of `unique T` whose object a variable takes where it is given the node: in a method that has
+      # the instance variable in its `modifies`, as it assigns it again
+      private def taken_variable(node, context)
+        variable = handing_variable(node, context)
+        frame = context.frame
+        unless variable && frame
+          return variable
+        end
+        assigned = frame.initializer || frame.node.trusted || frame.footprint.whole || frame.footprint.fields.include?(variable.name)
+        assigned ? variable : nil
+      end
+
       # The instance variables of `unique T` whose objects the code takes, by the nodes that read them
       private def take_sites(value, sites, context, depth = ::Parfe::TypeChecker::Checker::DEPTH)
 
@@ -3057,7 +3070,7 @@ module Parfe
         case value
         when ::Parfe::AST::LocalVariableDeclarationNode, ::Parfe::AST::LocalVariableWriteNode
           taken = value.value
-          if taken.is_a?(::Parfe::AST::InstanceVariableReadNode) && handing_variable(taken, context)
+          if taken.is_a?(::Parfe::AST::InstanceVariableReadNode) && taken_variable(taken, context)
             sites << taken
           end
           take_sites(taken, sites, context, depth - 1)
@@ -3170,7 +3183,7 @@ module Parfe
       end
 
       # Where the code of others runs, and where the method ends, the instance variables of `unique T` have their
-      # objects: a call that is not `pure` can read them, change their objects, and hand them over
+      # objects: a call that changes something can read them, change their objects, and hand them over
       private def check_taken(locals, place, location)
         locals.taken.each do |name|
           error("`#{name}` has no object #{place}: a variable took it, so assign `#{name}` before", location)
@@ -3208,8 +3221,8 @@ module Parfe
         ::Parfe::TypeChecker::Typed.new(type: stored(typed.type, variable), locals: current.give_back(node.name).assigned(node.name).assign_field(node.name, value, typed.type), value: value)
       end
 
-      # A method assigns only the `var` instance variables in its `modifies`, and an escaping block and a lambda,
-      # which run after the method, assign none
+      # A method assigns only the `var` instance variables in its `modifies`, unless it is `trusted`, and an escaping
+      # block and a lambda, which run after the method, assign none
       private def check_field_assignment(variable, location, context)
         place = context.escaping
         if place
@@ -3217,11 +3230,7 @@ module Parfe
           return
         end
         frame = context.frame
-        if frame && frame.node.pure && !frame.node.trusted
-          error("`#{frame.method.name}` is `pure`, and cannot assign `#{variable.name}`", location)
-          return
-        end
-        if frame && variable.kind == :var && !frame.initializer && !frame.footprint.whole && !frame.footprint.fields.include?(variable.name)
+        if frame && variable.kind == :var && !frame.initializer && !frame.node.trusted && !frame.footprint.whole && !frame.footprint.fields.include?(variable.name)
           error("`#{frame.method.name}` assigns `#{variable.name}`: add `modifies #{variable.name}`", location)
         end
       end
@@ -4163,7 +4172,7 @@ module Parfe
         # its block does not read the instance variable, and the instance variable is not assigned meanwhile
         changing = !in_place.nil? && members(receiver_type).any? do |member|
           found = lookup(member, node.name)
-          !found.nil? && !pure_call?(found.method, receiver_type)
+          !found.nil? && !unchanging_call?(found.method, receiver_type)
         end
         returned = call_method(
           receiver_type, node.name, node.arguments, nil, block, receiver, node.name_location, node.location, current,
@@ -4675,7 +4684,9 @@ module Parfe
           member_bound = ::Parfe::TypeChecker::Bound.new(term: receiver_value || @verifier.fresh("receiver".freeze, member_receiver), type: member_receiver)
           check_requires(member_found.method, member_bound, parameter_bounds(member_found.method, arguments, locals, values), called.entry, name_location)
           check_call_decreases(member_found.method, member_bound, member_receiver, arguments, values, locals, called.entry, true, location, context)
+          count = @called_back.value
           check_callbacks(member_found.method, member_bound, arguments, values, locals, called.entry, location, context, called.type_arguments, argument_types: called.argument_types)
+          check_called_back(count, name, called.entry, name_location, context)
         end
         changed = typed
         found.each do |member_receiver, member_found|
@@ -4769,7 +4780,7 @@ module Parfe
       private def call_overloads(receiver_type, found, arguments, argument_types, block, name_location, location, locals, context, expected, foreign = false)
 
         overloads = found.method.overloads
-        changing = !pure_call?(found.method, receiver_type)
+        changing = !unchanging_call?(found.method, receiver_type)
         freezing = freezing_method?(found.method)
         if overloads.size > 1
           overloads.each_with_index do |overload, index|
@@ -4862,7 +4873,7 @@ module Parfe
       end
 
       # Checks the arguments against a method type. The type parameters of the method are inferred from the arguments
-      # and the block. `changing` says that the method can change its receiver: it is not `pure`.
+      # and the block. `changing` says that the method can change an object.
       #
       # `declaration` is the method of the call, with the declaration of the overload, where it is one of a class.
       private def check_arguments(name, method_type, mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, outer, expected, foreign = false, changing = false, freezing: false, declaration: nil)
@@ -5171,7 +5182,7 @@ module Parfe
           end
         end
         if changing
-          # A method that is not `pure` can give what it takes as `T` to another place of `T`, as an array that it is
+          # A method that changes an object can give what it takes as `T` to another place of `T`, as an array that it is
           # given too, so its `T` is not an object of the representation, which is in one place. The objects of a
           # type parameter that the expected type decided are new.
           method_type.type_parameters.each_with_index do |parameter, index|
@@ -5179,7 +5190,7 @@ module Parfe
             argument = inferred[variable]
             if argument && !taken.include?(variable) && represented?(argument)
               owner = name == :new && receiver_type.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? receiver_type.name.join("::".freeze) : name.to_s
-              error("the type parameter `#{parameter.name}` of `#{owner}` is `#{argument}`, which only a `pure` method takes: another can keep its objects in two places", name_location)
+              error("the type parameter `#{parameter.name}` of `#{owner}` is `#{argument}`, which a method with `modifies` does not take: it can keep the objects in two places", name_location)
             end
           end
         end
@@ -6161,17 +6172,11 @@ module Parfe
       end
 
       # Whether `new` runs code that can read `self` with the invariants of its class: an `initialize` of the program,
-      # which calls the `pure def` methods of the objects that it reaches, as a `pure def` of the program does. No other
-      # object has `self` in an `initialize` that does not give it, and the invariants hold all through a `pure def`.
+      # which calls the methods that read the objects that it reaches. No other object has `self` in an `initialize` that
+      # does not give it, and the invariants hold all through a method that changes nothing.
       private def creation_reads_self?(method, context)
         frame = context.frame
-        unless frame && method.node && !extern_method?(method)
-          return false
-        end
-        if frame.initializer
-          return gives_self?(frame.node, context)
-        end
-        !(frame.node.pure && !frame.node.trusted)
+        frame && method.node && !extern_method?(method) ? open_self?(frame, context) : false
       end
 
       # The state after `initialize` has changed the objects of its `modifies`, which are those that it is given: the
@@ -6185,15 +6190,12 @@ module Parfe
         outside = (changes.map { |_family, changed| changed } + wholes.map { |whole| whole.term }).reject do |changed|
           changed.is_a?(::Parfe::TypeChecker::SMT::Name) && pre.fresh.include?(changed.name)
         end
-        node = frame ? frame.node : nil
         place = context.escaping
         owner = method.owner.join("::".freeze)
         if place && !outside.empty?
           error("#{escaping_place(context)} cannot create `#{owner}`, whose `initialize` changes what it is given", location)
-        elsif node && node.pure && !node.trusted && !outside.empty?
-          error("`#{node.name}` is `pure`, and cannot create `#{owner}`, whose `initialize` changes what it is given", location)
         end
-        checked = frame && place.nil? && !frame.node.pure
+        checked = frame && place.nil? && !frame.node.trusted
         changes.each do |family, changed|
           if frame && checked
             check_covered(frame, current, family, changed, method, location)
@@ -6213,8 +6215,8 @@ module Parfe
         forget_handed(parameters, current)
       end
 
-      # The state after a call that is not `pure`, which can store the objects that it is given for `unique T` and `fresh T`
-      # in its receiver, and then change them where they are: the caller has given them up, and does not know them
+      # The state after a call that takes objects for `unique T` and `fresh T`, which it can store in its receiver, and
+      # change where they are: the caller has given them up, and does not know them
       private def forget_handed(parameters, locals)
 
         handed_parameters(parameters).freeze.reduce(locals) do |current, parameter|
@@ -6619,7 +6621,7 @@ module Parfe
       end
 
       # A method that overrides or implements `other` is called where `other` is, by a caller that reads the contract of
-      # `other` and has an object of the class. So it is `pure` where `other` is; its preconditions hold where those of
+      # `other` and has an object of the class. So its preconditions hold where those of
       # `other` do; what its `modifies` says that a call changes is what that of `other` says; and the postconditions
       # of `other` hold after a call of it as its callers know the call, with its `modifies` and its postconditions,
       # where the block that it takes, the code of the caller, has changed any field before. The invariants of the class
@@ -6630,10 +6632,6 @@ module Parfe
         # A method of the class is called on the class, which has no invariants and no constraints
         self_type = method.singleton ? ::Parfe::TypeChecker::Types::ClassSingleton.new(name: definition.name) : definition.self_type
         invariants = method.singleton || definition.kind == :data ? ([].freeze) : definition.invariants
-        if pure_call?(other, self_type) && !pure_call?(method, self_type)
-          error("#{prefix}: it is not `pure`, which the parent is", location)
-          return
-        end
         if diverges?(method) && !diverges?(other)
           error("#{prefix}: it `diverges`, which the parent does not", location)
           return
@@ -7643,16 +7641,14 @@ module Parfe
         end
       end
 
-      # Whether a call of the method can change what an invariant reads: a method of the objects that is not `pure` and
-      # not a reader. The methods of `extern` read and assign no instance variable of the program.
+      # Whether a call of the method can change what an invariant reads: a method of the objects that changes
+      # something. The methods of `extern` read and assign no instance variable of the program.
       private def changing?(method)
-        node = method.node
-        reader = method.attribute && !method.name.to_s.end_with?("=".freeze)
-        !method.singleton && !(node && node.pure) && !reader && !extern_method?(method)
+        !method.singleton && !method.unchanging? && !extern_method?(method)
       end
 
       # A constraint reads the state where a method begins, and with `′` the state where it leaves. It holds of a method
-      # that changes nothing, so the `pure` methods, which it does not bind, keep it.
+      # that changes nothing, so the methods without `modifies`, which it does not bind, keep it.
       private def check_constraint_formula(node, context)
 
         class_name = context.class_name
@@ -7737,7 +7733,7 @@ module Parfe
 
       # The states of a call of the method that begins in `pre`, on the object and with the values of the parameters.
       # From `changed`, which is `pre` or what the block of the call has made of it, what the `modifies` of the method
-      # says has changed, and what the object owns unless the method is `pure`; and the result is what the constraints,
+      # says has changed, and the objects that it is given for good; and the result is what the constraints,
       # those of the class of the method that it is proved to keep, and its postconditions say, and the field of a
       # reader.
       private def called(method, constraints, bound, parameters, pre, changed); parameters.freeze
@@ -7759,9 +7755,7 @@ module Parfe
         if changes_whole?(method) && (bound_type.is_a?(::Parfe::TypeChecker::Types::ClassInstance) || bound_type.is_a?(::Parfe::TypeChecker::Types::Interface))
           current = current.forget_families(represented(bound_type.name), @verifier.kept(object, false, false, current))
         end
-        unless pure_call?(method, bound_type)
-          current = forget_handed(parameters, current)
-        end
+        current = forget_handed(parameters, current)
         constraints.dup.freeze.each do |constraint_definition, constraint_type|
           kept_scope = ::Parfe::TypeChecker::SpecScope.new(
             variables: {}.freeze, receiver: ::Parfe::TypeChecker::Bound.new(term: object, type: constraint_type), state: pre, post: current, result: nil,
@@ -7800,12 +7794,10 @@ module Parfe
         ::Parfe::TypeChecker::InheritedCall.new(pre: pre, returned: returned, raised: raised.dup, result: result_bound)
       end
 
-      # Whether the constraints of its class bind the method: one of the objects that is not `pure`, private, or
+      # Whether the constraints of its class bind the method: one of the objects that has `modifies` and is not private or
       # `initialize`, whose object has no state before it
       private def constrained?(method)
-        node = method.node
-        reader = method.attribute && !method.name.to_s.end_with?("=".freeze)
-        !method.singleton && method.name != :initialize && method.visibility != :private && !(node && node.pure) && !reader
+        !method.singleton && method.name != :initialize && method.visibility != :private && !method.unchanging?
       end
 
       # The constraints of the class of the type and of its ancestors, each with the type of `self` that its formula
@@ -7916,10 +7908,11 @@ module Parfe
         end
       end
 
-      # The invariant before a call that is not pure or that runs a `pure def` of the program, the precondition, the
-      # fields in the `modifies` of the method, and the postconditions, whose `result` is the value of the call. The value of a reader is its field. `known` is
-      # whether the method is the one that the call runs: a receiver of a union runs one of several, whose
-      # preconditions are proved before, and what each can change is not known after the call.
+      # The invariant before a call that changes something or that runs a method of the program, the precondition, the
+      # fields in the `modifies` of the method, and the postconditions, whose `result` is the value of the call. The
+      # value of a reader is its field. `known` is whether the method is the one that the call runs: a receiver of a
+      # union runs one of several, whose preconditions are proved before, and what each can change is not known after
+      # the call.
       #
       # `entry` is the state where the method begins, after the arguments and before the block of the call, which the
       # method calls: the invariant and the precondition are proved there, and it is what the postconditions read
@@ -7934,11 +7927,13 @@ module Parfe
 
         frame = context.frame
         trust(method, context)
-        if function_call?(method) && !(receiver.is_a?(::Parfe::AST::LocalVariableReadNode) && noescape_local?(receiver, before))
+        # `blk.call` of the block of the method is `yield`, which runs the code of the caller
+        yielding = function_call?(method) && receiver.is_a?(::Parfe::AST::LocalVariableReadNode) && noescape_local?(receiver, before)
+        if function_call?(method) && !yielding
           trust_function(call || location, context)
         end
         current = typed.locals
-        reads = pure_call?(method, receiver_type)
+        reads = unchanging_call?(method, receiver_type) && !yielding
         self_value = current.receiver
         on_self = receiver.nil? || receiver.is_a?(::Parfe::AST::SelfNode)
         needed = needs_invariants?(method, receiver, receiver_type, receiver_value, entry, context)
@@ -7969,8 +7964,8 @@ module Parfe
           check_call_decreases(method, bound, receiver_type, arguments, values, before, entry, !exact && !named, call || location, context)
           count = @called_back.value
           check_callbacks(method, bound, arguments, values, before, entry, call || location, context, inferred, argument_types: argument_types)
-          if frame && closed && @called_back.value != count
-            check_invariants(frame, entry, "before calling `#{method.name}`", location)
+          if !needed || closed
+            check_called_back(count, method.name, entry, location, context)
           end
         end
         pre = entry
@@ -7995,23 +7990,22 @@ module Parfe
         # The objects in the `modifies` of the method as wholes change with what they own
         wholes = other_class ? ([].freeze) : changed_objects(method, bound, parameters, pre).reject { |changed| whole && changed.term == object }.freeze
         unless reads
-          check_impure_call(method, receiver_type, object, parts, changes, wholes, current, location, context)
+          check_changing_call(method, receiver_type, object, parts, changes, wholes, current, location, context)
         end
-        if whole && frame && !owned && !frame.node.pure
+        if whole && frame && !owned && !frame.node.trusted
           check_whole_covered(frame, current, object, method, location)
         end
         # Whether the method changes what its receiver owns, which its `modifies` says
         reaches = changes.any? { |_family, changed| parts.include?(changed) } || wholes.any? { |changed| parts.include?(changed.term) && !owned_families(changed.type).empty? }
-        if frame && !frame.node.pure && represents
+        if frame && !frame.node.trusted && represents
           touched = (whole && changeable?(receiver_type)) || reaches || changes.any? { |_family, changed| changed == object }
           if touched
             check_represented(frame, current, receiver, object, receiver_type, method, location)
           end
         end
         changes.each do |family, changed|
-          # The representation of `self` changes with `self`, a view, which is reported, is not changed, and a
-          # `pure` method, which changes only what it creates, has the errors of its calls
-          if frame && !(owned && changed == object) && !(whole && changed == object) && !parts.include?(changed) && !frame.node.pure
+          # The representation of `self` changes with `self`, and a view, which is reported, is not changed
+          if frame && !(owned && changed == object) && !(whole && changed == object) && !parts.include?(changed) && !frame.node.trusted
             given = parameters.values.find { |parameter| parameter.term == changed && owned?(parameter.type) }
             if given
               check_represented(frame, current, nil, changed, given.type, method, location)
@@ -8023,12 +8017,12 @@ module Parfe
         # A receiver that is `self`, of its representation, or new does not own `self`
         inside = on_self || sole_owned?(receiver_type)
         # A shared receiver changes with what it owns, which the `modifies` of the caller says
-        if frame && !frame.node.pure && reaches && !inside && !owned && !whole
+        if frame && !frame.node.trusted && reaches && !inside && !owned && !whole
           check_object_covered(frame, pre, object, method, location)
         end
         wholes.each do |changed|
           # What the receiver owns changes with the receiver, as above
-          if frame && !frame.node.pure && !parts.include?(changed.term) && !owned_families(changed.type).empty?
+          if frame && !frame.node.trusted && !parts.include?(changed.term) && !owned_families(changed.type).empty?
             given = parameters.values.find { |parameter| parameter.term == changed.term && owned?(parameter.type) }
             if given
               check_represented(frame, pre, nil, changed.term, given.type, method, location)
@@ -8201,9 +8195,9 @@ module Parfe
 
       # The block of a call for the postconditions of a method of `extern`, which call it by the name of the parameter,
       # `blk(x)`. A block of one expression that a formula says too is that formula, in the state of the call, where a
-      # `pure` method, which changes nothing, calls it. Another block is not known, so what the postconditions say with
+      # method that changes nothing calls it. Another block is not known, so what the postconditions say with
       # it is not either. It is nil for a method that declares no block, or that is not of `extern`.
-      private def block_functions(method, block, pure_method, locals, context)
+      private def block_functions(method, block, unchanging, locals, context)
         function = block_declaration(method)
         unless function
           return (nil).freeze
@@ -8214,7 +8208,7 @@ module Parfe
         unless declared
           return (nil).freeze
         end
-        names = block && pure_method ? ::Parfe::TypeChecker::BlockFormula.parameters(block) : nil
+        names = block && unchanging ? ::Parfe::TypeChecker::BlockFormula.parameters(block) : nil
         read = names ? ::Parfe::TypeChecker::BlockFormula.new(locals.variables.keys + names) : nil
         statements = block ? block.body : nil
         body = read && statements.is_a?(::Parfe::AST::StatementsNode) ? read.term(statements) : nil
@@ -8343,10 +8337,11 @@ module Parfe
         conditions.dup
       end
 
-      # A view is only read, a frozen object and a tuple or a record, which the Ruby freezes, do not change, and a `pure`
-      # method changes only the objects that it creates, its receiver or those that it is given: `changes` and `wholes` are
-      # what the `modifies` of the called method says that it changes, and `parts` what its receiver, `object`, owns
-      private def check_impure_call(method, receiver_type, object, parts, changes, wholes, locals, location, context)
+      # A view is only read, and a frozen object and a tuple or a record, which the Ruby freezes, do not change, so a method
+      # whose `modifies` has something of its receiver is not called on one. A lambda and an escaping block run later,
+      # where no `modifies` says what they change: they change only the objects that they create. `changes` and `wholes`
+      # are what the `modifies` of the called method says that it changes, and `parts` what its receiver, `object`, owns.
+      private def check_changing_call(method, receiver_type, object, parts, changes, wholes, locals, location, context)
         read_only = members(receiver_type).find do |member|
           case member
           when ::Parfe::TypeChecker::Types::ClassInstance
@@ -8357,33 +8352,31 @@ module Parfe
             false
           end
         end
-        if read_only
+        if read_only && changes_receiver?(method)
           reason = read_only.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && read_only.ownership == :view ? "which is only read".freeze : "which does not change".freeze
-          error("`#{method.name}` is not pure, and cannot be called on `#{receiver_type}`, #{reason}", location)
+          error("`#{method.name}` changes its receiver, and cannot be called on `#{receiver_type}`, #{reason}", location)
           return
         end
-        node = method.node
-        targets = node ? modifies_targets(node) : ::Array.new()
-        # A method without `modifies` that is not `pure` changes nothing, and can write to a file, which a `pure` method
-        # does not. One that says that it changes the state of its receiver changes it also where no contract reads the
-        # state. A lambda changes only what it creates, so any method calls it.
-        writes = targets.empty? && context.escaping.nil? && !function_call?(method)
-        reaches = method.attribute.nil? && (writes || targets.any? { |target| target.is_a?(::Parfe::AST::Spec::Self) || state_target?(target, method, [].freeze) })
-        changed = changes.map { |_family, term| term } + wholes.map { |whole| whole.term } + (reaches ? [object].freeze : [].freeze)
-        created = changed.all? { |term| locals.created?(term) || (parts.include?(term) && locals.created?(object)) }
-        # A lambda and an escaping block run later, where no `modifies` says what they change: they change only the
-        # objects that they create
-        place = context.escaping
-        if place
-          unless created
-            error("#{escaping_place(context)} cannot call `#{method.name}`, which is not pure", location)
+        if context.escaping
+          changed = changes.map { |_family, term| term } + wholes.map { |whole| whole.term }
+          unless changed.all? { |term| locals.created?(term) || (parts.include?(term) && locals.created?(object)) }
+            error("#{escaping_place(context)} cannot call `#{method.name}`, which changes an object that was there before", location)
           end
-          return
         end
-        frame = context.frame
-        caller = frame ? frame.node : nil
-        if caller && caller.pure && !caller.trusted && !created
-          error("`#{caller.name}` is `pure`, and cannot call `#{method.name}`, which is not pure", location)
+      end
+
+      # Whether the method can change its receiver or what the receiver has: the writer of an attribute, `initialize`, and
+      # a method whose `modifies` has more than its parameters
+      private def changes_receiver?(method)
+        node = method.node
+        unless node && method.name != :initialize
+          return true
+        end
+        parameters = named_parameters(method)
+        modifies_targets(node).any? do |written|
+          target = model_target(written, method.owner, parameters)
+          named = target.is_a?(::Parfe::AST::Spec::InstanceVariable) ? target.receiver : target
+          !(named.is_a?(::Parfe::AST::Spec::Variable) && parameters.key?(named.name))
         end
       end
 
@@ -8922,9 +8915,8 @@ module Parfe
           @called_back.count_up
         end
         running.each do |found|
-          node = found.node
-          if node && !node.pure
-            error("the call runs `#{method_label(found)}`, which is not `pure`: what it changes is not known after the call", call)
+          unless found.unchanging?
+            error("the call runs `#{method_label(found)}`, which has `modifies`: what it changes is not known after the call", call)
           end
         end
         unless running.empty?
@@ -8938,6 +8930,16 @@ module Parfe
           if found && found.method.node && found.method.node.body.nil?
             check_callbacks(found.method, bound.with(type: member), [].freeze, {}.freeze, before, state, call, context, {}.freeze, depth + 1)
           end
+        end
+      end
+
+      # A call that runs methods of the program, which `callback` has counted since `count`, needs the invariants of the
+      # class where it begins, as those methods can read `self`
+      private def check_called_back(count, name, locals, location, context)
+
+        frame = context.frame
+        if frame && @called_back.value != count && open_self?(frame, context)
+          check_invariants(frame, locals, "before calling `#{name}`", location)
         end
       end
 
@@ -9953,14 +9955,18 @@ module Parfe
         fields.dup
       end
 
-      # Whether a call of the method needs the invariants of the class where it begins: one that is not `pure`, or that
-      # can run a `pure def` of `self`
+      # Whether a call of the method needs the invariants of the class where it begins: one that changes something, or
+      # that can run a method of `self`
       private def needs_invariants?(method, receiver, receiver_type, receiver_value, locals, context)
         frame = context.frame
         unless frame
           return false
         end
-        unless pure_call?(method, receiver_type)
+        unless unchanging_call?(method, receiver_type)
+          return true
+        end
+        # A method of the program can take the place of one of `extern`
+        if extern_method?(method) && open_self?(frame, context) && !callback_methods(method.name, receiver_type).empty?
           return true
         end
         self_value = locals.receiver
@@ -9995,7 +10001,7 @@ module Parfe
           # What the receiver owns is of its class, which can inherit the method
           definition = member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? @definitions.class_definition(member.name) : nil
           definition ||= @definitions.class_definition(method.owner)
-          if definition && !pure_call?(method, member)
+          if definition
             families.concat(changed_by(definition, method))
           end
           keeps ||= needs_invariants?(method, receiver, member, receiver_value, locals, context)
@@ -10013,21 +10019,25 @@ module Parfe
         )
       end
 
-      # A reader, a method of `extern` marked `pure`, and the methods of the values that do not change
-      # Whether the call of the method that changes nothing can run a `pure def` of `self`, which reads the fields with
-      # the invariants, as every method does where it begins: a `pure def` of the program, which reads `self` from any
+      # Whether the call of the method that changes nothing can run a method of `self`, which reads the fields with the
+      # invariants, as every method does where it begins: a lambda, a method of the program, which reads `self` from any
       # object that has it, and one without a body too, as an `abstract def` and a method of an interface, whose bodies
       # are in other classes. No other object has `self` in an `initialize` that does not give it, where it is a method of
-      # `self` only. The invariants hold all through a `pure def` that is checked, which changes nothing.
+      # `self` only. The invariants hold all through a method that is checked and changes nothing.
       private def reads_self?(method, on_self, frame, context)
-        called = method.node
-        unless called && called.pure && !extern_method?(method)
+        unless function_call?(method) || (method.node && !extern_method?(method))
           return false
         end
+        (frame.initializer && on_self) || open_self?(frame, context)
+      end
+
+      # Whether another method can read `self` where its invariants do not hold: in a method that changes something, and
+      # in an `initialize` that gives `self` to another object
+      private def open_self?(frame, context)
         if frame.initializer
-          return on_self || gives_self?(frame.node, context) ? true : false
+          return gives_self?(frame.node, context)
         end
-        !(frame.node.pure && !frame.node.trusted)
+        !frame.method.unchanging? || frame.node.trusted
       end
 
       # Whether `initialize` can give `self` to another object, which is known once for its body
@@ -10075,12 +10085,9 @@ module Parfe
         end
       end
 
-      private def pure_call?(method, receiver_type)
-        node = method.node
-        if node && node.pure
-          return true
-        end
-        if method.attribute && !method.name.to_s.end_with?("=".freeze)
+      private def unchanging_call?(method, receiver_type)
+        # A lambda changes only what it creates
+        if method.unchanging? || function_call?(method)
           return true
         end
         # `with` of `data` creates an object
@@ -10475,7 +10482,7 @@ module Parfe
         changes = footprint(method, receiver, parameters, ::Parfe::TypeChecker::Locals.empty(@values))
         wholes = changed_objects(method, receiver, parameters, ::Parfe::TypeChecker::Locals.empty(@values))
         owned = wholes.flat_map { |whole| owned_families(whole.type) } + (changes_whole?(method) ? represented(only.name) : [].freeze) +
-          (node && node.pure ? [].freeze : handed_families(parameters))
+          handed_families(parameters)
         if owned.empty? && changes.all? { |_family, changed| changed == receiver.term }
           (changes.map { |family, _changed| family }).freeze
         end
@@ -10521,7 +10528,7 @@ module Parfe
       end
 
       # The fields that a call of the method of the class can change: those of its `modifies`, and those of what its
-      # receiver and the objects in its `modifies` own, when it is not `pure`
+      # receiver and the objects in its `modifies` own
       private def method_families(definition, name)
         method = definition.methods[name]
         method ? changed_by(definition, method) : ::Array.new()
@@ -10538,10 +10545,7 @@ module Parfe
         if changes_whole?(method)
           families.concat(represented(definition.name))
         end
-        node = method.node
-        unless node && node.pure
-          families.concat(handed_families(parameters))
-        end
+        families.concat(handed_families(parameters))
         changed_objects(method, receiver, parameters, ::Parfe::TypeChecker::Locals.empty(@values)).each do |whole|
           families.concat(owned_families(whole.type))
         end

@@ -499,7 +499,7 @@ module Diff
   end
 
   # Whether to delete the line of `a` at `i`, and not to insert that of `b` at `j`, leaves one change fewer
-  private pure def self.delete?(
+  private def self.delete?(
     a :: frozen Array⟨frozen String⟩,
     b :: frozen Array⟨frozen String⟩,
     fronts :: frozen Array⟨frozen Array⟨Integer⟩⟩,
@@ -571,7 +571,7 @@ module Diff
   end
 
   # Whether a number of changes is enough for all the lines
-  private pure def self.enough?(
+  private def self.enough?(
     a :: frozen Array⟨frozen String⟩,
     b :: frozen Array⟨frozen String⟩,
     front :: frozen Array⟨Integer⟩,
@@ -606,7 +606,7 @@ module Diff
     xs.dup
   end
 
-  private pure def self.start_at(
+  private def self.start_at(
     a :: frozen Array⟨frozen String⟩,
     b :: frozen Array⟨frozen String⟩,
     k :: Integer
@@ -647,7 +647,7 @@ module Diff
   end
 
   # The first of a diagonal of a front
-  private pure def self.first(
+  private def self.first(
     a :: frozen Array⟨frozen String⟩,
     b :: frozen Array⟨frozen String⟩,
     front :: frozen Array⟨Integer⟩,
@@ -664,7 +664,7 @@ module Diff
   end
 
   # The first of a diagonal for one change more, of the firsts of the diagonal and of those before and after it
-  private pure def self.advance_at(
+  private def self.advance_at(
     a :: frozen Array⟨frozen String⟩,
     b :: frozen Array⟨frozen String⟩,
     d :: Integer,
@@ -702,7 +702,7 @@ module Diff
   end
 
   # The last `i` of a diagonal
-  private pure def self.last(
+  private def self.last(
     a :: frozen Array⟨frozen String⟩,
     b :: frozen Array⟨frozen String⟩,
     k :: Integer
@@ -716,7 +716,7 @@ module Diff
   end
 
   # The first `i` of a diagonal from which the lines are the same to those at `x`
-  private pure def self.back(
+  private def self.back(
     a :: frozen Array⟨frozen String⟩,
     b :: frozen Array⟨frozen String⟩,
     k :: Integer,
@@ -748,7 +748,7 @@ module Diff
     i
   end
 
-  private pure def self.same?(
+  private def self.same?(
     a :: frozen Array⟨frozen String⟩,
     i :: Integer,
     b :: frozen Array⟨frozen String⟩,
@@ -863,10 +863,7 @@ module Diff
   end
 
   # Whether Ruby cannot compare the lines by their texts
-  private pure def self.mixed?(
-    a :: frozen Array⟨frozen String⟩,
-    b :: frozen Array⟨frozen String⟩
-  ) → bool
+  private def self.mixed?(a :: frozen Array⟨frozen String⟩, b :: frozen Array⟨frozen String⟩) → bool
     ensures result ⇒ ¬comparable(a->elements, b->elements)
     ensures ¬result ⇒ prepared(a->elements, b->elements)
     assert words(a->elements).size = a.size by words_size(a->elements)
@@ -877,7 +874,7 @@ module Diff
     !coded?(b, encoding)
   end
 
-  private pure def self.coded?(lines :: frozen Array⟨frozen String⟩, encoding :: Encoding) → bool
+  private def self.coded?(lines :: frozen Array⟨frozen String⟩, encoding :: Encoding) → bool
     ensures result ⇒ coded(lines->elements, lines.size, encoding)
     ensures ¬result ⇒ (∃ line ∈ lines->elements. line->coding ≠ encoding)
     var i = 0
@@ -906,7 +903,7 @@ module Diff
   end
 
   # The lines of `patch`, whose contract is of the words
-  private pure def self.applied_to(
+  private def self.applied_to(
     edits :: frozen Array⟨edit⟩,
     a :: frozen Array⟨frozen String⟩
   ) → fresh Array⟨frozen String⟩
@@ -954,7 +951,7 @@ module Diff
   end
 
   # Whether the edit at `j` is of the line of `a` at `i`
-  private pure def self.next?(
+  private def self.next?(
     a :: frozen Array⟨frozen String⟩,
     i :: Integer,
     edits :: frozen Array⟨edit⟩,

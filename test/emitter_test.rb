@@ -1008,17 +1008,17 @@ class EmitterTest < Minitest::Test
       raise "check! failed: account.balance = 70 ∧ account.covers?(70)" unless ((account.balance == 70) && account.covers?(70))
     RUBY
       class Account
-        pure def balance → Integer ≜ signed_sum(entries)
+        def balance → Integer ≜ signed_sum(entries)
           @balance
         end
 
-        pure def covers?(amount :: Integer) → bool ≜
+        def covers?(amount :: Integer) → bool ≜
             amount ≤ balance
           requires amount > 0
           amount <= @balance
         end
 
-        private pure def first → Entry? ≜ if entries.size > 0 then entries[0] else nil # the oldest
+        private def first → Entry? ≜ if entries.size > 0 then entries[0] else nil # the oldest
           @entries.first
         end
       end
@@ -1064,7 +1064,7 @@ class EmitterTest < Minitest::Test
       end
     RUBY
       class Window
-        pure def scaled(
+        def scaled(
           left :: Integer where left ≥ 0,
           by = 2 :: Integer where by > 0,
           offset: 0 :: Integer where offset ≥ 0,
@@ -1074,7 +1074,7 @@ class EmitterTest < Minitest::Test
           left + by + offset
         end
 
-        pure def take(count :: Integer where count ≥ 0) → Integer = count
+        def take(count :: Integer where count ≥ 0) → Integer = count
       end
     PARFE
   end

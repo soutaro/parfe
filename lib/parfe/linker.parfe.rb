@@ -166,7 +166,7 @@ module Parfe
 
 
     # The attribute is as the declaration of its method says: `attr_reader` and the others prove no contract and no
-    # formula, their methods are public, and a writer changes its object. The type checker compares the types.
+    # formula, their methods are public, and a writer changes its object, as its name says. The type checker compares the types.
 
 
 

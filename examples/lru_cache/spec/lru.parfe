@@ -43,10 +43,10 @@ module LRU
     def initialize(capacity :: Integer where capacity ≥ 1) → void
       ensures self->capacity′ = capacity ∧ keys′ = [] ∧ values′ = {}
 
-    pure def size → Integer ≜ keys.size
+    def size → Integer ≜ keys.size
 
     # The keys, from the one that was used least recently
-    pure def to_a → fresh Array⟨Symbol⟩ ≜ keys
+    def to_a → fresh Array⟨Symbol⟩ ≜ keys
 
     # The value of the key, or nil. A key that is found is used.
     def read(key :: Symbol) → frozen String?

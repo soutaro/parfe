@@ -11,25 +11,25 @@ module Parfe
   )
     private new
 
-    pure def self.from_string(content :: frozen String, name: :: frozen String) → Source
+    def self.from_string(content :: frozen String, name: :: frozen String) → Source
       ensures result.name = name ∧ result.content = content
 
     # The 1-origin number of the line of the byte offset: the line begins at the offset or before it, and the next line
     # after it
-    pure def line(pos :: Integer where pos ≥ 0) → Integer
+    def line(pos :: Integer where pos ≥ 0) → Integer
       ensures 1 ≤ result ≤ line_starts.size
       ensures line_starts->elements[result - 1] ≤ pos
       ensures result < line_starts.size ⇒ pos < line_starts->elements[result]
 
     # The 0-origin column of the byte offset, counted in bytes
-    pure def column(pos :: Integer where pos ≥ 0) → Integer
+    def column(pos :: Integer where pos ≥ 0) → Integer
       ensures result ≥ 0
 
     # The text between two byte offsets of the source
-    pure def slice(start_pos :: Integer, end_pos :: Integer) → fresh String
+    def slice(start_pos :: Integer, end_pos :: Integer) → fresh String
       requires 0 ≤ start_pos ∧ start_pos ≤ end_pos ∧ end_pos ≤ content.bytesize
 
-    override pure def inspect → fresh String
+    override def inspect → fresh String
   end
 
   # Byte offsets in the source, from the start to the end, which is not after the end of the source
@@ -41,26 +41,26 @@ module Parfe
     invariant start_pos ≤ end_pos ∧ end_pos ≤ source.content.bytesize
 
     # The text of the source between the offsets
-    pure def text → fresh String
+    def text → fresh String
 
     # The 1-origin number of the line of the start
-    pure def start_line → Integer
+    def start_line → Integer
       ensures 1 ≤ result ≤ source.line_starts.size
 
     # The 0-origin column of the start, counted in bytes
-    pure def start_column → Integer
+    def start_column → Integer
       ensures result ≥ 0
 
     # The 1-origin number of the line of the end
-    pure def end_line → Integer
+    def end_line → Integer
       ensures 1 ≤ result ≤ source.line_starts.size
 
     # The 0-origin column of the end, counted in bytes
-    pure def end_column → Integer
+    def end_column → Integer
       ensures result ≥ 0
 
-    override pure def to_s → fresh String
+    override def to_s → fresh String
 
-    override pure def inspect → fresh String
+    override def inspect → fresh String
   end
 end

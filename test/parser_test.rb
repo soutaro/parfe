@@ -558,7 +558,7 @@ class ParserTest < Minitest::Test
             return_type: [:Unknown],
             contract: [[:RaisesNode, { types: [named(:ParserError)] }]]
           }],
-          [:DefNode, { name: :size, pure: true, return_type: named(:Integer) }]
+          [:DefNode, { name: :size, return_type: named(:Integer) }]
         ] }] }]] }]
       }],
       statement(<<~PARFE)
@@ -567,7 +567,7 @@ class ParserTest < Minitest::Test
             VERSION :: String
             def self.parse(source :: String) → unknown
               raises ParserError
-            pure def size → Integer
+            def size → Integer
           end
         end
       PARFE
@@ -888,7 +888,7 @@ end")[1][:contract]
     )
     assert_equal [:Optional, { type: [:Name, { path: [:Counter], ownership: :view }] }], statement("def first → view Counter?\nend")[1][:return_type]
     assert_equal [:Name, { path: [:Counter], ownership: :unique }], statement("def take → unique Counter\nend")[1][:return_type]
-    assert_equal({ name: :count, pure: true, trusted: true }, statement("trusted pure def count → Integer\n  1\nend")[1].slice(:name, :pure, :trusted))
+    assert_equal({ name: :count, trusted: true }, statement("trusted def count → Integer\n  1\nend")[1].slice(:name, :trusted))
     assert_equal(
       [[:ModifiesNode, { targets: [[:InstanceVariable, { receiver: spec_ivar(:@cart), name: :@state }]] }]],
       statement("def order → void\n  modifies @cart.@state\nend")[1][:contract]
@@ -898,7 +898,8 @@ end")[1][:contract]
       statement("def reset → void\n  modifies self, @state\nend")[1][:contract]
     )
     assert_syntax_error "expected an instance variable, a name, or `self`, but found `1`", "def reset → void\n  modifies 1\nend"
-    assert_syntax_error "`trusted` is for `pure`: write `trusted pure def`", "trusted def count → Integer\nend"
+    assert_syntax_error "a method is not marked `pure`: one without `modifies` changes nothing, so write `def`", "pure def count → Integer\nend"
+    assert_syntax_error "a method is not marked `pure`: one without `modifies` changes nothing, so write `def`", "private trusted pure def count → Integer\nend"
   end
 
   def test_loop_contract
@@ -1528,16 +1529,15 @@ end"
     assert_equal(
       [:DefNode, {
         name: :balance,
-        pure: true,
         return_type: named(:Integer),
         formula: [:Call, { name: :signed_sum, arguments: [spec_var(:entries)] }],
         body: [:StatementsNode, { body: [[:InstanceVariableReadNode, { name: :@balance }]] }]
       }],
-      statement("pure def balance → Integer ≜ signed_sum(entries)
+      statement("def balance → Integer ≜ signed_sum(entries)
   @balance
 end")
     )
-    covers = statement("pure def covers?(amount :: Integer) → bool ≜
+    covers = statement("def covers?(amount :: Integer) → bool ≜
     amount ≤ balance
   requires amount > 0
   amount <= @balance
@@ -1546,25 +1546,25 @@ end")
     assert_equal [[:RequiresNode, { formula: compare(spec_var(:amount), :>, spec_int(0)) }]], covers[1][:contract]
     # A specification has the formula, and the implementation the body
     declared = ::Parfe::Parser.parse(::Parfe::Source.from_string("class Account
-  pure def balance → Integer ≜ signed_sum(entries)
+  def balance → Integer ≜ signed_sum(entries)
 
-  pure def size → Integer
+  def size → Integer
 end", name: "account.parfe"), specification: true).program.statements.body.map { |node| dump(node) }
     assert_equal(
       [
         [:DefNode, {
-          name: :balance, pure: true, return_type: named(:Integer), formula: [:Call, { name: :signed_sum, arguments: [spec_var(:entries)] }]
+          name: :balance, return_type: named(:Integer), formula: [:Call, { name: :signed_sum, arguments: [spec_var(:entries)] }]
         }],
-        [:DefNode, { name: :size, pure: true, return_type: named(:Integer) }]
+        [:DefNode, { name: :size, return_type: named(:Integer) }]
       ],
       declared[0][1][:body][1][:body]
     )
-    assert_syntax_error "expected a formula, but found `end`", "pure def balance → Integer ≜
+    assert_syntax_error "expected a formula, but found `end`", "def balance → Integer ≜
 end"
     assert_syntax_error(
       "a method of `extern` has no body, and a method with a formula has one, which returns it",
       "extern class Array⟨T⟩
-  pure def empty? → bool ≜ size = 0
+  def empty? → bool ≜ size = 0
 end"
     )
   end

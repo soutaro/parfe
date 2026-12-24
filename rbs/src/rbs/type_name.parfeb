@@ -4,7 +4,7 @@ module RBS
       new TypeName(namespace: namespace, name: name, kind: kind_of(name))
     end
 
-    private pure def self.kind_of(name :: Symbol) → name_kind
+    private def self.kind_of(name :: Symbol) → name_kind
       if name.match?(/\A[a-z]/)
         :alias
       elsif name.match?(/\A_/)

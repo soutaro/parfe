@@ -8,7 +8,7 @@ module Shop
       ensures state′ = :open
       ensures items′ = []
 
-    pure def open? → bool
+    def open? → bool
       ensures result ⇔ state = :open
 
     def add(item :: item) → void

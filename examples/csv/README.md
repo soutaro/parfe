@@ -20,7 +20,7 @@ What proves it:
 
 - `read_written` is by induction on the rows, `read_fields` on the fields of a row, and `read_plain` and `read_doubled` on the characters of a field: the reader after some text that is before a field, `at`, is after the field, `past`, when it has read what `field` writes. `after_snoc` gives the reader after one more character by `step`.
 - The loops of `encode`, `line`, and `quoted` add to a string, and say that it is `written`, `fields`, or `doubled` of the first `i` elements, so the measures that take the last element follow `<<`.
-- `decode` creates its arrays and its string, and gives those of the row and the field that it reads to `end_field` and `taken_row`, which change them, `modifies cells, part`: a `pure` method calls such a method with objects that it creates. It adds the rows to the table itself, as an array that is given to a method is not known to be new after it, and `decode` returns a new one, `fresh Array⟨row⟩`.
+- `decode` creates its arrays and its string, and gives those of the row and the field that it reads to `end_field` and `taken_row`, which change them, `modifies cells, part`: a method without `modifies` calls such a method with objects that it creates. It adds the rows to the table itself, as an array that is given to a method is not known to be new after it, and `decode` returns a new one, `fresh Array⟨row⟩`.
 - `decode` says that its arrays, its string, and its `place` are the reader after the first `i` characters, `reads`. Each branch says where `step` puts the reader before it changes them. Where it raises, `refused` says that the text is not of a table, as the reader stays nil to its end, by `stuck`.
 
 What it cannot say, or says in another way:

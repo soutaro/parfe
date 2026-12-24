@@ -350,7 +350,7 @@ module Parfe
       # What the declaration says is not written again
       private def check_signature(node, declaration)
 
-        if node.visibility != :public || node.modifier || node.final || node.pure
+        if node.visibility != :public || node.modifier || node.final
           error("the modifiers of `#{@name}` are written in the specification", node.name_location)
         end
         type_parameters_location = node.type_parameters_location
@@ -837,7 +837,7 @@ module Parfe
           error("`#{label}` is already implemented", argument.location)
           return
         end
-        mismatch = mismatch(declaration, name, argument, label, call.name)
+        mismatch = mismatch(declaration, label, call.name)
         if mismatch
           error(mismatch, argument.location)
         else
@@ -847,8 +847,7 @@ module Parfe
       end
 
       # What the specification says of the method that an attribute does not do
-      private def mismatch(declaration, name, argument, label, definer); label.freeze
-
+      private def mismatch(declaration, label, definer); label.freeze
 
 
         if declaration.modifier == :abstract
@@ -860,14 +859,7 @@ module Parfe
         if declaration.visibility != :public
           return ("`#{label}` is `#{declaration.visibility}` in the specification, and `#{definer}` makes it public: write the method with `def`").freeze
         end
-        read = argument.value
-        unless declaration.pure
-          return (nil).freeze
-        end
-        if name == read
-          return (nil).freeze
-        end
-        ("`#{label}` is `pure` in the specification, and the method of `#{definer}` changes its object").freeze
+        (nil).freeze
       end
 
       # A method of an implementation: the one of the specification with its body, or one that the class keeps to itself
@@ -920,7 +912,6 @@ module Parfe
           visibility: declaration.visibility,
           modifier: declaration.modifier,
           final: declaration.final,
-          pure: declaration.pure,
           trusted: declaration.trusted,
           type_parameters: declaration.type_parameters,
           type_parameters_location: declaration.type_parameters_location,

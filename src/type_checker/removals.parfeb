@@ -60,7 +60,7 @@ module Parfe
       end
 
       # What the sequence, which is written with its elements or its parts, is without the members of the set
-      private pure def self.definition(sequence :: SMT::term, set :: SMT::term) → SMT::term
+      private def self.definition(sequence :: SMT::term, set :: SMT::term) → SMT::term
         return SMT.empty_sequence unless sequence.is_a?(SMT::Apply)
         if sequence.function == "seq.unit"
           return SMT.apply(

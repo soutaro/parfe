@@ -3,8 +3,8 @@
 module Parfe
   module Review
     # A line of what the proofs trust: where it is declared, as `prelude` or the path of the file, its name, as
-    # `Array#last(count)`, and what is trusted of it, in lines: what it returns, with `pure` of one that changes
-    # nothing, and the clauses of its contract, as they are written
+    # `Array#last(count)`, and what is trusted of it, in lines: what it returns, and the clauses of its contract, as
+    # they are written
     data Trusted(origin :: frozen String, name :: frozen String, clauses :: frozen Array⟨frozen String⟩)
     end
 
@@ -28,7 +28,7 @@ module Parfe
     # --- The methods that the proofs trust
 
     # The methods of the first `count` files that the proofs trust for the reason
-    private pure def self.trusted_rows(programs :: frozen Array⟨AST::ProgramNode⟩, count :: Integer, reason :: reason) → fresh Array⟨Declared⟩
+    private def self.trusted_rows(programs :: frozen Array⟨AST::ProgramNode⟩, count :: Integer, reason :: reason) → fresh Array⟨Declared⟩
       requires 0 ≤ count ≤ programs.size
       ensures result->elements = trusted_by(programs->elements.first(count), reason)
       decreases count
@@ -42,7 +42,7 @@ module Parfe
     end
 
     # Those of the first `count` statements, which are in `namespace`
-    private pure def self.rows_in(statements :: AST::StatementsNode, count :: Integer, namespace :: Namespace?, reason :: reason) → fresh Array⟨Declared⟩
+    private def self.rows_in(statements :: AST::StatementsNode, count :: Integer, namespace :: Namespace?, reason :: reason) → fresh Array⟨Declared⟩
       requires 0 ≤ count ≤ statements.body.size
       ensures result->elements = trusted_in(statements.body->elements.first(count), namespace, reason)
       decreases statements, count
@@ -55,7 +55,7 @@ module Parfe
     end
 
     # Those of the statement
-    private pure def self.rows_of(node :: AST::node, namespace :: Namespace?, reason :: reason) → fresh Array⟨Declared⟩
+    private def self.rows_of(node :: AST::node, namespace :: Namespace?, reason :: reason) → fresh Array⟨Declared⟩
       ensures result->elements = trusted_of(node, namespace, reason)
       decreases node, 0
       case node
@@ -72,7 +72,7 @@ module Parfe
       end
     end
 
-    private pure def self.trusts?(method :: AST::DefNode, reason :: reason) → bool
+    private def self.trusts?(method :: AST::DefNode, reason :: reason) → bool
       ensures result ⇔ trusts(method, reason)
       case reason
       when :trusted then method.trusted
@@ -82,7 +82,7 @@ module Parfe
     end
 
     # One of the clauses is `decreases trusted`
-    private pure def self.ends_trusted?(clauses :: frozen Array⟨AST::clause⟩) → bool
+    private def self.ends_trusted?(clauses :: frozen Array⟨AST::clause⟩) → bool
       ensures result ⇔ ∃ clause ∈ clauses->elements. trusted_end(clause)
       var index = 0
       while index < clauses.size
@@ -103,7 +103,7 @@ module Parfe
     # --- The loops and the calls of the lambdas
 
     # The loops or the calls, each with the method of the files whose body has it
-    private pure def self.placed(locations :: frozen Array⟨Location⟩, programs :: frozen Array⟨AST::ProgramNode⟩) → fresh Array⟨Placed⟩
+    private def self.placed(locations :: frozen Array⟨Location⟩, programs :: frozen Array⟨AST::ProgramNode⟩) → fresh Array⟨Placed⟩
       ensures [row.location | row ∈ result->elements] = locations->elements
       let rows = new Array⟨Placed⟩()
       var index = 0
@@ -120,7 +120,7 @@ module Parfe
     end
 
     # The method whose body has the place, or nil of one in the code outside the methods
-    private pure def self.place_of(location :: Location, programs :: frozen Array⟨AST::ProgramNode⟩) → Declared?
+    private def self.place_of(location :: Location, programs :: frozen Array⟨AST::ProgramNode⟩) → Declared?
       let program = programs.find { |candidate| candidate.location.source.name == location.source.name }
       unless program
         return nil
@@ -128,12 +128,12 @@ module Parfe
       declared_methods(program.statements, nil).find { |method| contains?(method.node.location, location) }
     end
 
-    private pure def self.contains?(outer :: Location, inner :: Location) → bool
+    private def self.contains?(outer :: Location, inner :: Location) → bool
       outer.start_pos <= inner.start_pos && inner.end_pos <= outer.end_pos
     end
 
     # The methods that the statements declare, with their classes
-    private pure def self.declared_methods(statements :: AST::StatementsNode, namespace :: Namespace?) → fresh Array⟨Declared⟩
+    private def self.declared_methods(statements :: AST::StatementsNode, namespace :: Namespace?) → fresh Array⟨Declared⟩
       decreases statements
       let found = new Array⟨Declared⟩()
       statements.body.each do |statement|
@@ -150,19 +150,15 @@ module Parfe
     # --- The thin specifications
 
     # The public methods of the specifications that say nothing: without a formula, and without an `ensures` that reads
-    # `result` or a state after the method, `x′`. A `pure` method that returns nothing has nothing to say.
-    private pure def self.thin_methods(specifications :: frozen Array⟨AST::ProgramNode⟩) → fresh Array⟨Declared⟩
+    # `result` or a state after the method, `x′`.
+    private def self.thin_methods(specifications :: frozen Array⟨AST::ProgramNode⟩) → fresh Array⟨Declared⟩
       specifications.flat_map do |program|
         declared_methods(program.statements, nil).select { |method| method.node.visibility == :public && thin?(method.node) }
       end
     end
 
-    private pure def self.thin?(node :: AST::DefNode) → bool
+    private def self.thin?(node :: AST::DefNode) → bool
       if node.formula
-        return false
-      end
-      let return_type = node.return_type
-      if node.pure && (return_type.nil? || return_type.location.text == "void")
         return false
       end
       node.contract.none? do |clause|
@@ -173,7 +169,7 @@ module Parfe
     # --- The code without a specification
 
     # The files with code at the top, which no specification says anything of
-    private pure def self.files_with_code(programs :: frozen Array⟨AST::ProgramNode⟩) → fresh Array⟨AST::ProgramNode⟩
+    private def self.files_with_code(programs :: frozen Array⟨AST::ProgramNode⟩) → fresh Array⟨AST::ProgramNode⟩
       ensures result->elements = with_code(programs->elements)
       let found = new Array⟨AST::ProgramNode⟩()
       var index = 0
@@ -191,7 +187,7 @@ module Parfe
       found
     end
 
-    private pure def self.code?(statements :: frozen Array⟨AST::node⟩) → bool
+    private def self.code?(statements :: frozen Array⟨AST::node⟩) → bool
       ensures result ⇔ has_code(statements->elements)
       var found = false
       var index = 0
@@ -208,7 +204,7 @@ module Parfe
       found
     end
 
-    private pure def self.declaration?(node :: AST::node) → bool
+    private def self.declaration?(node :: AST::node) → bool
       ensures result ⇔ declaration(node)
       case node
       when AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode, AST::ImportNode,
@@ -245,9 +241,9 @@ module Parfe
     # but the methods that it inherits run with its objects as `self`, and call it, which is not checked; the methods
     # and the loops with `decreases trusted`; the calls of the lambdas and of the `escaping` blocks; and the methods of `extern` that the proofs called, those of the prelude
     # after the others
-    private pure def self.trusted_rows_of(project :: Project, report :: Report) → fresh Array⟨Trusted⟩
+    private def self.trusted_rows_of(project :: Project, report :: Report) → fresh Array⟨Trusted⟩
       let declared = new Array⟨Trusted⟩()
-      declared.concat(trusted_lines(project, report.trusted, "trusted pure, which is not checked"))
+      declared.concat(trusted_lines(project, report.trusted, "trusted, what it changes is not checked"))
       declared.concat(trusted_lines(project, report.redefined, "redefine, which the methods that the class inherits call unchecked"))
       declared.concat(trusted_lines(project, report.decreasing, "decreases trusted, whose end is not proved"))
       declared.concat(placed_lines(project, report.loops, "a loop with decreases trusted, whose end is not proved"))
@@ -262,7 +258,7 @@ module Parfe
     end
 
     # The methods, with what is trusted of each
-    private pure def self.trusted_lines(project :: Project, methods :: frozen Array⟨Declared⟩, clause :: frozen String) → fresh Array⟨Trusted⟩
+    private def self.trusted_lines(project :: Project, methods :: frozen Array⟨Declared⟩, clause :: frozen String) → fresh Array⟨Trusted⟩
       methods.map do |method|
         new Trusted(
           origin: origin(project, method.node.location.source.name), name: method_name(names(method.namespace), method.node), clauses: [clause]
@@ -271,7 +267,7 @@ module Parfe
     end
 
     # The places, with the methods whose bodies have them, and what is trusted of each
-    private pure def self.placed_lines(project :: Project, rows :: frozen Array⟨Placed⟩, clause :: frozen String) → fresh Array⟨Trusted⟩
+    private def self.placed_lines(project :: Project, rows :: frozen Array⟨Placed⟩, clause :: frozen String) → fresh Array⟨Trusted⟩
       rows.map do |row|
         let file = origin(project, row.location.source.name)
         let place = row.place
@@ -284,7 +280,7 @@ module Parfe
     end
 
     # The rows in columns, or `(none)`
-    private pure def self.listed(rows :: view Array⟨frozen Array⟨view String⟩⟩) → fresh Array⟨String⟩
+    private def self.listed(rows :: view Array⟨frozen Array⟨view String⟩⟩) → fresh Array⟨String⟩
       if rows.empty?
         return ["  (none)".dup].dup
       end
@@ -302,12 +298,12 @@ module Parfe
     end
 
     # `prelude`, or the path of the file as the project shows it
-    private pure def self.origin(project :: Project, path :: view String) → frozen String
+    private def self.origin(project :: Project, path :: view String) → frozen String
       path == Project::CORE ? PRELUDE : project.relative(path)
     end
 
     # The names of the namespace, from the top
-    private pure def self.names(namespace :: Namespace?) → fresh Array⟨Symbol⟩
+    private def self.names(namespace :: Namespace?) → fresh Array⟨Symbol⟩
       decreases namespace
       if namespace.nil?
         return new Array⟨Symbol⟩()
@@ -318,7 +314,7 @@ module Parfe
     end
 
     # `Array#last(count)`, `Email.parse(text)`
-    private pure def self.method_name(path :: view Array⟨Symbol⟩, node :: AST::DefNode) → fresh String
+    private def self.method_name(path :: view Array⟨Symbol⟩, node :: AST::DefNode) → fresh String
       let parameters = node.parameters
       let names = new Array⟨view String⟩()
       if parameters
@@ -337,20 +333,13 @@ module Parfe
       "#{path.join("::")}#{node.singleton ? "." : "#"}#{node.name}#{names.empty? ? "" : "(#{names.join(", ")})"}"
     end
 
-    # What the declaration says before its contract: `pure → fresh Array⟨T⟩`
-    private pure def self.signature(node :: AST::DefNode) → fresh String
+    # What the declaration says before its contract: `→ fresh Array⟨T⟩`
+    private def self.signature(node :: AST::DefNode) → fresh String
       let return_type = node.return_type
-      let words = new Array⟨view String⟩()
-      if node.pure
-        words << "pure"
-      end
-      if return_type
-        words << "→ #{one_line(return_type.location.text)}"
-      end
-      words.empty? ? "def".dup : words.join(" ")
+      return_type ? "→ #{one_line(return_type.location.text)}" : "def".dup
     end
 
-    private pure def self.one_line(text :: view String) → fresh String
+    private def self.one_line(text :: view String) → fresh String
       text.split.join(" ")
     end
   end

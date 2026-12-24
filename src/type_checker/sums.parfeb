@@ -49,7 +49,7 @@ module Parfe
       attr_reader :origins
 
       # The names of the functions, which are of the sort `(Seq Value)` to the sort `Int`
-      pure def functions → fresh Array⟨frozen String⟩
+      def functions → fresh Array⟨frozen String⟩
         @summands.values.map { |summand| summand.function }
       end
 
@@ -125,7 +125,7 @@ module Parfe
 
       # The term with the variables of its sums named by how deep they are, from `depth`: the inner sums are named
       # first, so that the variable of a sum is not the name of one in its body
-      private pure def normalize(subject :: SMT::term, depth :: Integer) → SMT::term
+      private def normalize(subject :: SMT::term, depth :: Integer) → SMT::term
         decreases subject
         case subject
         when SMT::Sum

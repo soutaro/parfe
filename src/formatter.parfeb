@@ -109,53 +109,53 @@ module Parfe
 
     # --- Documents
 
-    private pure def text(string :: view String) → Doc::doc
+    private def text(string :: view String) → Doc::doc
       ::Parfe::Formatter::Doc.text(string)
     end
 
-    private pure def concat(*parts :: Array⟨Doc::doc | view String⟩) → Doc::doc
+    private def concat(*parts :: Array⟨Doc::doc | view String⟩) → Doc::doc
       concatenated(parts)
     end
 
     # The parts one after another, with the strings as texts
-    private pure def concatenated(parts :: view Array⟨Doc::doc | view String⟩) → Doc::Concat
+    private def concatenated(parts :: view Array⟨Doc::doc | view String⟩) → Doc::Concat
       ::Parfe::Formatter::Doc.concat(parts.map { |part| part.is_a?(::String) ? text(part) : part })
     end
 
-    private pure def line → Doc::doc
+    private def line → Doc::doc
       ::Parfe::Formatter::Doc.line
     end
 
-    private pure def softline → Doc::doc
+    private def softline → Doc::doc
       ::Parfe::Formatter::Doc.softline
     end
 
-    private pure def hardline → Doc::doc
+    private def hardline → Doc::doc
       ::Parfe::Formatter::Doc.hardline
     end
 
-    private pure def nest(*parts :: Array⟨Doc::doc | view String⟩) → Doc::doc
+    private def nest(*parts :: Array⟨Doc::doc | view String⟩) → Doc::doc
       ::Parfe::Formatter::Doc.nest(concatenated(parts))
     end
 
-    private pure def group(*parts :: Array⟨Doc::doc | view String⟩) → Doc::doc
+    private def group(*parts :: Array⟨Doc::doc | view String⟩) → Doc::doc
       ::Parfe::Formatter::Doc.group(concatenated(parts))
     end
 
-    private pure def choice(flat :: Doc::doc, broken :: Doc::doc) → Doc::doc
+    private def choice(flat :: Doc::doc, broken :: Doc::doc) → Doc::doc
       ::Parfe::Formatter::Doc.choice(flat, broken)
     end
 
-    private pure def join(docs :: view Array⟨Doc::doc⟩, separator :: Doc::doc | view String) → Doc::doc
+    private def join(docs :: view Array⟨Doc::doc⟩, separator :: Doc::doc | view String) → Doc::doc
       ::Parfe::Formatter::Doc.join(docs, separator.is_a?(::String) ? text(separator) : separator)
     end
 
-    private pure def empty?(doc :: Doc::doc) → bool
+    private def empty?(doc :: Doc::doc) → bool
       doc.is_a?(::Parfe::Formatter::Doc::Concat) && doc.parts.empty?
     end
 
     # `(a, b)` that breaks into one element per line
-    private pure def list(opening :: view String, docs :: view Array⟨Doc::doc⟩, closing :: view String) → Doc::doc
+    private def list(opening :: view String, docs :: view Array⟨Doc::doc⟩, closing :: view String) → Doc::doc
       if docs.empty?
         return text(opening + closing)
       end
@@ -229,18 +229,18 @@ module Parfe
       comments.drop(1)
     end
 
-    private pure def parenthesize(doc :: Doc::doc, precedence :: Integer, min :: Integer) → Doc::doc
+    private def parenthesize(doc :: Doc::doc, precedence :: Integer, min :: Integer) → Doc::doc
       precedence < min ? concat("(", doc, ")") : doc
     end
 
     # --- Comments
 
-    private pure def next_comment → Location?
+    private def next_comment → Location?
       @comments[@next_comment]
     end
 
     # A comment ends its line: it breaks every group around it, but its width does not break the code before it
-    private pure def comment_doc(comment :: Location) → Doc::doc
+    private def comment_doc(comment :: Location) → Doc::doc
       new ::Parfe::Formatter::Doc::Text(text: comment.text, hard: true)
     end
 
@@ -361,7 +361,7 @@ module Parfe
     end
 
     # The last line of the bodies of the heredocs in the node, which come after the line where the node ends
-    private pure def heredoc_end_line(node :: unknown) → Integer?
+    private def heredoc_end_line(node :: unknown) → Integer?
       decreases trusted
       case node
       when ::Parfe::AST::StringNode, ::Parfe::AST::InterpolatedStringNode
@@ -387,7 +387,7 @@ module Parfe
       concat(" ", comment_doc(comment))
     end
 
-    private pure def first_position(statements :: AST::StatementsNode, fallback :: Integer) → Integer
+    private def first_position(statements :: AST::StatementsNode, fallback :: Integer) → Integer
       let first = statements.body[0]
       first ? first.location.start_pos : fallback
     end
@@ -401,7 +401,7 @@ module Parfe
     end
 
     # `header`, the indented body, and `end`
-    private pure def body_with_end(header :: Doc::doc, body :: Doc::doc) → Doc::doc
+    private def body_with_end(header :: Doc::doc, body :: Doc::doc) → Doc::doc
       if empty?(body)
         concat(header, hardline, "end")
       else
@@ -462,7 +462,7 @@ module Parfe
 
     # Whether the statements can be the body of a modifier, `x if c`: one statement, with no comment before the end of
     # the node
-    private pure def modifier_statement?(statements :: AST::StatementsNode, location :: Location) → bool
+    private def modifier_statement?(statements :: AST::StatementsNode, location :: Location) → bool
       let body = statements.body
       let first = body[0]
       body.size == 1 && !first.nil? && ::Parfe::Formatter.modifier_body?(first) && !comment_before?(location.end_pos)
@@ -480,7 +480,7 @@ module Parfe
       choice(flat, yield)
     end
 
-    private pure def assigns_local?(value :: unknown) → bool
+    private def assigns_local?(value :: unknown) → bool
       decreases trusted
       case value
       when ::Parfe::AST::LocalVariableWriteNode, ::Parfe::AST::MultiWriteNode
@@ -498,13 +498,13 @@ module Parfe
       end
     end
 
-    private pure def comment_before?(pos :: Integer) → bool
+    private def comment_before?(pos :: Integer) → bool
       let comment = next_comment
       !comment.nil? && comment.start_pos < pos
     end
 
     # A call without parentheses at the start of a statement: `puts x`, `attr_reader :name`
-    private pure def command_call?(node :: AST::CallNode) → bool
+    private def command_call?(node :: AST::CallNode) → bool
       node.receiver.nil? && !node.arguments.empty? && node.block.nil? && node.type_arguments.empty? &&
         ::Parfe::Formatter::COMMAND_METHODS.include?(node.name) && command_argument_safe?(node.arguments[0]) &&
         !contains_block?(node.arguments)
@@ -519,7 +519,7 @@ module Parfe
     end
 
     # Whether the expression can start an argument after a space
-    private pure def command_argument_safe?(node :: AST::node) → bool
+    private def command_argument_safe?(node :: AST::node) → bool
       decreases node
       if ::Parfe::Formatter.command_unsafe?(node)
         return false
@@ -541,7 +541,7 @@ module Parfe
     end
 
     # Whether a block is in the nodes, which would need `{ }` if the call has no parentheses
-    private pure def contains_block?(value :: unknown) → bool
+    private def contains_block?(value :: unknown) → bool
       decreases trusted
       case value
       when ::Parfe::AST::BlockNode, ::Parfe::AST::LambdaNode, ::Parfe::AST::RactorNode
@@ -648,7 +648,7 @@ module Parfe
     end
 
     # The end of the arguments: the block is not for them
-    private pure def arguments_limit(node :: AST::CallNode | AST::NewNode | AST::SuperNode) → Integer
+    private def arguments_limit(node :: AST::CallNode | AST::NewNode | AST::SuperNode) → Integer
       let block = node.block
       block.is_a?(::Parfe::AST::BlockNode) ? block.location.start_pos : node.location.end_pos
     end
@@ -870,13 +870,13 @@ module Parfe
     end
 
     # The characters of a string of a heredoc, with the escapes of a string where it is not `raw`
-    private pure def heredoc_text(part :: AST::StringNode, raw :: bool) → fresh String
+    private def heredoc_text(part :: AST::StringNode, raw :: bool) → fresh String
       raw ? part.value.dup : heredoc_escape(part.value)
     end
 
     # The heredoc of `opening` with the lines of the body. A line that would be read as indentation or as the end of
     # the body starts with an escape.
-    private pure def heredoc_body_doc(opening :: view String, body :: view String) → Doc::doc
+    private def heredoc_body_doc(opening :: view String, body :: view String) → Doc::doc
       let found = opening.match(/[A-Za-z_][A-Za-z0-9_]*/)
       let identifier = (found && found[0]) || ""
       let raw = opening.include?("'")
@@ -896,7 +896,7 @@ module Parfe
     end
 
     # The characters of a line of a heredoc, with the escapes of a string, but `"`
-    private pure def heredoc_escape(value :: view String) → fresh String
+    private def heredoc_escape(value :: view String) → fresh String
       value.split("\n", -1).map do |segment|
         (segment.inspect[1..-2] || "").gsub(/\\(.)/m) { |escape| escape == "\\\"" ? "\"" : escape }
       end.join("\n")
@@ -919,13 +919,13 @@ module Parfe
     end
 
     # `/source/options` of a regular expression without interpolation, or `%r{source}options` when the source has `/`
-    private pure def plain_regexp_doc(source :: view String, options :: view String) → Doc::doc
+    private def plain_regexp_doc(source :: view String, options :: view String) → Doc::doc
       let opening, closing = source.match?(%r{(?<!\\)/}) ? ["%r{", "}"] : ["/", "/"]
       concat(opening, text(source), closing, options)
     end
 
     # `:name`, or `:"a b"` of a symbol that is not a name
-    private pure def symbol_doc(value :: Symbol) → Doc::doc
+    private def symbol_doc(value :: Symbol) → Doc::doc
       let plain = value.inspect
       plain.match?(::Parfe::Formatter::PLAIN_SYMBOL) ? text(plain) : text(":#{value.to_s.inspect}")
     end
@@ -966,7 +966,7 @@ module Parfe
     end
 
     # `left op right` of the documents of the operands
-    private pure def binary_doc(left :: Doc::doc, operator :: view String, right :: Doc::doc, precedence :: Integer, min :: Integer) → Doc::doc
+    private def binary_doc(left :: Doc::doc, operator :: view String, right :: Doc::doc, precedence :: Integer, min :: Integer) → Doc::doc
       parenthesize(concat(left, " #{operator} ", right), precedence, min)
     end
 
@@ -995,7 +995,7 @@ module Parfe
     end
 
     # `a, *b, c` of the targets before the rest, the rest, and the targets after it
-    private pure def targets_doc(lefts :: view Array⟨Doc::doc⟩, rest :: Doc::doc?, rights :: view Array⟨Doc::doc⟩) → Doc::doc
+    private def targets_doc(lefts :: view Array⟨Doc::doc⟩, rest :: Doc::doc?, rights :: view Array⟨Doc::doc⟩) → Doc::doc
       join(lefts + (rest ? [concat("*", rest)] : [] :: frozen Array⟨Doc::doc⟩) + rights, ", ")
     end
 
@@ -1286,7 +1286,7 @@ module Parfe
     end
 
     # Where the statements of `begin` end: before its first clause, or at `limit`
-    private pure def begin_statements_limit(node :: AST::BeginNode, limit :: Integer) → Integer
+    private def begin_statements_limit(node :: AST::BeginNode, limit :: Integer) → Integer
       let first_clause = node.rescue_clauses[0]
       let else_clause = node.else_clause
       let ensure_clause = node.ensure_clause
@@ -1400,14 +1400,14 @@ module Parfe
 
     # --- Contracts
 
-    private pure def clause?(node :: AST::node) → bool
+    private def clause?(node :: AST::node) → bool
       node.is_a?(::Parfe::AST::RequiresNode) || node.is_a?(::Parfe::AST::EnsuresNode) || node.is_a?(::Parfe::AST::ModifiesNode) ||
         node.is_a?(::Parfe::AST::RaisesNode) || node.is_a?(::Parfe::AST::DecreasesNode) || node.is_a?(::Parfe::AST::DivergesNode) ||
         node.is_a?(::Parfe::AST::KeepsNode) || node.is_a?(::Parfe::AST::TakesNode) || node.is_a?(::Parfe::AST::LeavesNode) ||
         node.is_a?(::Parfe::AST::CallsNode) || node.is_a?(::Parfe::AST::InvariantNode)
     end
 
-    private pure def clause_keyword(node :: AST::node) → view String
+    private def clause_keyword(node :: AST::node) → view String
       case node
       when ::Parfe::AST::RequiresNode then "requires"
       when ::Parfe::AST::EnsuresNode then "ensures"
@@ -1422,7 +1422,7 @@ module Parfe
     # The keywords of the clauses are padded to the longest one, so that what follows them starts in one column.
     # `blk keeps self`, `blk takes elements`, and `blk leaves ensures φ` begin with the name of the block, and
     # `calls to_s of elements` with a name, and they are not padded.
-    private pure def clause_width(contract :: frozen Array⟨AST::node⟩) → Integer
+    private def clause_width(contract :: frozen Array⟨AST::node⟩) → Integer
       let padded = contract.reject do |clause|
         clause.is_a?(::Parfe::AST::KeepsNode) || clause.is_a?(::Parfe::AST::TakesNode) || clause.is_a?(::Parfe::AST::LeavesNode) ||
           clause.is_a?(::Parfe::AST::CallsNode)
@@ -1678,7 +1678,7 @@ module Parfe
     end
 
     # The operands after the first are indented when they break
-    private pure def logical_doc(operands :: view Array⟨Doc::doc⟩, operator :: Symbol) → Doc::doc
+    private def logical_doc(operands :: view Array⟨Doc::doc⟩, operator :: Symbol) → Doc::doc
       group(operands.fetch(0), nest(*operands.drop(1).map { |operand| concat(" #{operator}", line, operand) }))
     end
 
@@ -1700,7 +1700,7 @@ module Parfe
       arguments.empty? ? concat(receiver_doc, ".", node.name.to_s) : concat(receiver_doc, ".", node.name.to_s, list("(", arguments, ")"))
     end
 
-    private pure def visibility_doc(visibility :: :private | :protected | :public) → Doc::doc
+    private def visibility_doc(visibility :: :private | :protected | :public) → Doc::doc
       visibility == :public ? text("") : text("#{visibility} ")
     end
 
@@ -1716,9 +1716,6 @@ module Parfe
       end
       if node.trusted
         header << text("trusted ")
-      end
-      if node.pure
-        header << text("pure ")
       end
       header << text(node.singleton ? "def self." : "def ")
       header << text(node.name.to_s)
@@ -1961,7 +1958,7 @@ module Parfe
       concat(*parts)
     end
 
-    private pure def parameters_empty?(node :: AST::ParametersNode) → bool
+    private def parameters_empty?(node :: AST::ParametersNode) → bool
       node.requireds.empty? && node.optionals.empty? && node.rest.nil? && node.keywords.empty? &&
         node.keyword_rest.nil? && node.block.nil?
     end

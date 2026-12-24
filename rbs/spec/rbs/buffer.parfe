@@ -18,28 +18,28 @@ module RBS
 
       # The lines of the text, with an empty line after the end of a last line: one line at least, the first of them
       # from 0
-      pure def self.of(content :: view String) → Lines
+      def self.of(content :: view String) → Lines
         ensures result.size ≥ 1
         ensures result.start_of(0) = 0
         ensures result.last_position ≤ content.size
 
-      pure def size → Integer ≜ ranges.size
+      def size → Integer ≜ ranges.size
 
       # Where the line of the index, counted from 0, begins
-      pure def start_of(index :: Integer) → Integer ≜ bounds->elements[2 * index]
+      def start_of(index :: Integer) → Integer ≜ bounds->elements[2 * index]
         requires 0 ≤ index
 
       # Where the line of the index, counted from 0, ends
-      pure def end_of(index :: Integer) → Integer ≜ bounds->elements[2 * index + 1]
+      def end_of(index :: Integer) → Integer ≜ bounds->elements[2 * index + 1]
         requires 0 ≤ index
 
       # The end of the last line
-      pure def last_position → Integer ≜ if size = 0 then 0 else end_of(size - 1)
+      def last_position → Integer ≜ if size = 0 then 0 else end_of(size - 1)
 
       # The line of the position, counted from 1, and the column of the position in it, counted from 0. The line is
       # the first that does not end before the position, and the column is from where it begins; where each line ends
       # before the position, it is the line after the last, and the column is 0.
-      pure def loc(pos :: Integer) → loc
+      def loc(pos :: Integer) → loc
         ensures 1 ≤ result->elements[0] ≤ size + 1
         ensures ∀ i ∈ 0...result->elements[0] - 1. end_of(i) < pos
         ensures result->elements[0] ≤ size ⇒ pos ≤ end_of(result->elements[0] - 1)
@@ -48,7 +48,7 @@ module RBS
         ensures result->elements[0] > size ⇒ result->elements[1] = 0
 
       # The position of the column of the line, or the end of the last line of a line after it
-      pure def pos(loc :: loc) → Integer
+      def pos(loc :: loc) → Integer
         ensures 1 ≤ loc->elements[0] ≤ size ⇒
           result = start_of(loc->elements[0] - 1) + loc->elements[1]
         ensures loc->elements[0] > size ⇒ result = last_position
@@ -66,66 +66,66 @@ module RBS
       parent: nil :: [Buffer, Array⟨Range⟨Integer⟩⟩]?
     ) → void
 
-    pure def name → unknown
+    def name → unknown
 
-    pure def content → String
+    def content → String
 
-    pure def parent → [Buffer, Array⟨Range⟨Integer⟩⟩]?
+    def parent → [Buffer, Array⟨Range⟨Integer⟩⟩]?
 
     # The first of `parent`: the buffer that the lines are of
-    pure def parent_buffer → Buffer?
+    def parent_buffer → Buffer?
 
-    pure def depth → level
+    def depth → level
 
     # The lines of the content, which are read where they are first asked for, and kept: the content does not change
     # after it
-    trusted pure def line_table → Lines
+    trusted def line_table → Lines
 
     # The lines of the content, without their ends
-    pure def lines → fresh Array⟨String⟩
+    def lines → fresh Array⟨String⟩
 
-    pure def line_count → Integer
+    def line_count → Integer
 
     # The characters of each line, without its end
-    pure def ranges → frozen Array⟨Range⟨Integer⟩⟩
+    def ranges → frozen Array⟨Range⟨Integer⟩⟩
 
     # The line and the column of the position, which is `loc` of `line_table`
-    pure def pos_to_loc(pos :: Integer) → loc
+    def pos_to_loc(pos :: Integer) → loc
 
     # The position of the line and the column, which is `pos` of `line_table`
-    pure def loc_to_pos(loc :: loc) → Integer
+    def loc_to_pos(loc :: loc) → Integer
 
-    pure def last_position → Integer
+    def last_position → Integer
 
-    override pure def inspect → fresh String
+    override def inspect → fresh String
 
     # The offset in characters of an offset in bytes of the content of the top buffer, which keeps the offsets that it
     # has counted, to count from them: the content does not change after it
-    trusted pure def character_offset(byte_offset :: Integer) → Integer
+    trusted def character_offset(byte_offset :: Integer) → Integer
 
     # The location in the top buffer of the bytes from the start of `location` to its end, or to that of `loc2`
-    pure def rbs_location(location :: Prism::Location, loc2 = nil :: Prism::Location?) → Location
+    def rbs_location(location :: Prism::Location, loc2 = nil :: Prism::Location?) → Location
 
     # A buffer of lines of the buffer, which are its characters in the ranges, or its bytes in those of the hint
-    pure def sub_buffer(
+    def sub_buffer(
       lines: :: Array⟨Range⟨Integer⟩⟩,
       byte_lines_hint: nil :: Array⟨Range⟨Integer⟩⟩?
     ) → Buffer
 
     # The position in the parent of a position, or nil of one after the last
-    pure def parent_position(position :: Integer) → Integer?
+    def parent_position(position :: Integer) → Integer?
 
     # The position in the top buffer of a position, which is the position itself of a buffer without a parent, or nil
     # of one after the last of a buffer on the way
-    pure def absolute_position(position :: Integer) → Integer?
+    def absolute_position(position :: Integer) → Integer?
       ensures depth = 0 ⇒ result = position
 
     # The buffer that has no parent, through the parents
-    pure def top_buffer → Buffer
+    def top_buffer → Buffer
       ensures result.depth = 0
       ensures depth = 0 ⇒ result = self
 
     # A buffer of the name and the content, without the parent
-    pure def detach → Buffer
+    def detach → Buffer
   end
 end

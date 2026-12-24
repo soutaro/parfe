@@ -105,7 +105,7 @@ module Parfe
       end
 
       # The name of the function of a measure in the calls of a term before it has one
-      pure def self.placeholder(measure_name :: view Array⟨Symbol⟩) → frozen String
+      def self.placeholder(measure_name :: view Array⟨Symbol⟩) → frozen String
         "rec?#{measure_name.join("::")}".freeze
       end
 
@@ -138,14 +138,14 @@ module Parfe
         defined
       end
 
-      pure def function(name :: view String) → Function?
+      def function(name :: view String) → Function?
         @functions[name]
       end
 
       # What the functions are of the calls of the assertions, and of the calls of what this writes, `rounds` times,
       # and of the calls whose numbers of `decreases` are known and smaller until they end, except the functions of
       # `ending`. Where there is a `goal`, one of the assertions, the calls are those of it only.
-      pure def expand(assertions :: view Array⟨SMT::term⟩, ending :: view Array⟨frozen String⟩, rounds = ROUNDS :: Integer, goal = nil :: SMT::term?) → Expanded
+      def expand(assertions :: view Array⟨SMT::term⟩, ending :: view Array⟨frozen String⟩, rounds = ROUNDS :: Integer, goal = nil :: SMT::term?) → Expanded
         let origins = new Array⟨[frozen String, frozen String]⟩()
         let written = new Array⟨SMT::term⟩()
         written.concat(assertions)
@@ -194,7 +194,7 @@ module Parfe
 
       # What the functions are of the calls of the term that are not in `defined` yet, except the functions of
       # `ending`: their terms, whose calls are not unfolded, of a term that a quantifier writes for an element
-      pure def unfold(term :: SMT::term, ending :: view Array⟨frozen String⟩, defined :: view Hash⟨frozen String, bool⟩) → Unfolded
+      def unfold(term :: SMT::term, ending :: view Array⟨frozen String⟩, defined :: view Hash⟨frozen String, bool⟩) → Unfolded
         let facts = new Array⟨SMT::term⟩()
         let added = new Hash⟨frozen String, bool⟩()
         let origins = new Array⟨[frozen String, frozen String]⟩()
@@ -218,13 +218,13 @@ module Parfe
 
       # That the derivation of a height of the call is one of its least predicate, `link`, or that a least function
       # has the value of a derivation of a height
-      private pure def linked(link :: frozen String, function :: Function, call :: SMT::Apply) → SMT::term
+      private def linked(link :: frozen String, function :: Function, call :: SMT::Apply) → SMT::term
         let whole = SMT.apply(link, call.arguments.drop(1))
         function.sort == "Bool" ? SMT.implication(call, whole) : SMT.implication(derived(call), SMT.equality(whole, call))
       end
 
       # That a call of a least function has a value
-      private pure def derived(call :: SMT::Apply) → SMT::term
+      private def derived(call :: SMT::Apply) → SMT::term
         SMT.negation(SMT.equality(call, SMT.named("v.nil")))
       end
 
@@ -233,7 +233,7 @@ module Parfe
 
       # That the derivations of a least predicate of a height are of any greater height, of each two calls of the
       # function of the derivations of the same predicate in the assertions, whose arguments can be the same
-      private pure def taller(assertions :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+      private def taller(assertions :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         let calls = new Array⟨SMT::Apply⟩()
         assertions.each { |assertion| calls.concat(calls_of(assertion)) }
         let seen = new Hash⟨frozen String, bool⟩()
@@ -265,7 +265,7 @@ module Parfe
       end
 
       # That each term of the first is the one of the second at its index
-      pure def self.equalities(left :: view Array⟨SMT::term⟩, right :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+      def self.equalities(left :: view Array⟨SMT::term⟩, right :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         let found = new Array⟨SMT::term⟩()
         var index = 0
         while index < left.size && index < right.size
@@ -277,7 +277,7 @@ module Parfe
       end
 
       # The integers of `decreases` of the call, which it computes of its arguments, or nil when one is not a number
-      private pure def numbers(call :: SMT::Apply) → fresh Array⟨Integer⟩ | nil
+      private def numbers(call :: SMT::Apply) → fresh Array⟨Integer⟩ | nil
         let found = @functions.fetch(call.function)
         let decreasing = found.decreases
         unless decreasing
@@ -299,7 +299,7 @@ module Parfe
       # Whether the numbers are smaller than those of the call whose term has the call: one is smaller than the one of
       # the other that is not negative, after the same ones, as the decreases check of the measures proves of the
       # calls that are made
-      private pure def smaller?(numbers :: view Array⟨Integer⟩, before :: view Array⟨Integer⟩) → bool
+      private def smaller?(numbers :: view Array⟨Integer⟩, before :: view Array⟨Integer⟩) → bool
         var index = 0
         while index < numbers.size && index < before.size
           decreases numbers.size - index
@@ -312,7 +312,7 @@ module Parfe
       end
 
       # The term with the arguments for the parameters, one after another, as `SMT.substituted` writes each
-      pure def self.substituted(body :: SMT::term, parameters :: view Array⟨frozen String⟩, arguments :: view Array⟨SMT::term⟩) → SMT::Substituted
+      def self.substituted(body :: SMT::term, parameters :: view Array⟨frozen String⟩, arguments :: view Array⟨SMT::term⟩) → SMT::Substituted
         var term = body
         let origins = new Array⟨[frozen String, frozen String]⟩()
         var index = 0
@@ -327,7 +327,7 @@ module Parfe
       end
 
       # What the function is of the arguments of the call: its term, with what it computes of the literals
-      private pure def definition(call :: SMT::Apply) → SMT::Substituted
+      private def definition(call :: SMT::Apply) → SMT::Substituted
         let found = @functions.fetch(call.function)
         let written = Recursions.substituted(found.body, found.parameters, call.arguments)
         new SMT::Substituted(term: SMT.equality(call, compute(written.term)), origins: written.origins)
@@ -343,7 +343,7 @@ module Parfe
       end
 
       # What the literal is, whose parts are written in several ways, and nil of another term
-      private pure def value_of(subject :: SMT::term) → Literal?
+      private def value_of(subject :: SMT::term) → Literal?
         decreases subject, 1
         case subject
         when SMT::Number
@@ -370,7 +370,7 @@ module Parfe
 
       # What the elements of a sequence that is written with them are, of `seq.none`, `seq.unit`, and `seq.++`, and nil
       # of another term or where one is not a literal
-      private pure def sequence_values(subject :: SMT::term) → fresh Array⟨Literal⟩ | nil
+      private def sequence_values(subject :: SMT::term) → fresh Array⟨Literal⟩ | nil
         decreases subject, 0
         case subject
         when SMT::Name
@@ -398,7 +398,7 @@ module Parfe
 
       # The elements of a sequence that is written with them, of `seq.none`, `seq.unit`, and `seq.++`, and `nil` of
       # another term
-      private pure def elements(subject :: SMT::term) → fresh Array⟨SMT::term⟩ | nil
+      private def elements(subject :: SMT::term) → fresh Array⟨SMT::term⟩ | nil
         decreases subject
         case subject
         when SMT::Name
@@ -424,7 +424,7 @@ module Parfe
       end
 
       # The sequence of the elements
-      private pure def sequence(found :: view Array⟨SMT::term⟩) → SMT::term
+      private def sequence(found :: view Array⟨SMT::term⟩) → SMT::term
         case found.size
         when 0
           SMT.empty_sequence
@@ -437,7 +437,7 @@ module Parfe
 
       # The `count` characters from the offset, or those that the text has, as `str.substr` gives them: none where the
       # offset is not within the text or the count is not positive
-      private pure def part(value :: frozen String, offset :: Integer, count :: Integer) → frozen String
+      private def part(value :: frozen String, offset :: Integer, count :: Integer) → frozen String
         if offset < 0 || count <= 0
           return ""
         end
@@ -445,12 +445,12 @@ module Parfe
       end
 
       # The digits of the number, as `str.from_int` writes them: none of a negative number
-      private pure def digits(number :: Integer) → fresh String
+      private def digits(number :: Integer) → fresh String
         number >= 0 ? number.to_s : "".dup
       end
 
       # The numbers of the terms, or nil where one is not a number
-      private pure def numbers_of(terms :: view Array⟨SMT::term⟩) → fresh Array⟨Integer⟩ | nil
+      private def numbers_of(terms :: view Array⟨SMT::term⟩) → fresh Array⟨Integer⟩ | nil
         let values = new Array⟨Integer⟩()
         var all = true
         terms.each do |term|
@@ -464,7 +464,7 @@ module Parfe
       end
 
       # The characters of the terms, or nil where one is not characters
-      private pure def characters_of(terms :: view Array⟨SMT::term⟩) → fresh String | nil
+      private def characters_of(terms :: view Array⟨SMT::term⟩) → fresh String | nil
         let text = "".dup
         var all = true
         terms.each do |term|
@@ -481,7 +481,7 @@ module Parfe
       # of numbers, `=` of literals, `¬`, `∧`, `∨`, the branch of `ite` whose condition is a literal, the size, the
       # elements, the parts, and the joining of sequences that are written with their elements, and the joining, the
       # size, and the digits of texts
-      private pure def compute(subject :: SMT::term) → SMT::term
+      private def compute(subject :: SMT::term) → SMT::term
         decreases subject
         unless subject.is_a?(SMT::Apply)
           return subject
@@ -602,7 +602,7 @@ module Parfe
 
       # The calls of the functions in the term, without those of the variables of a quantifier or a sum, each after
       # the calls in its arguments
-      private pure def calls_of(subject :: SMT::term) → fresh Array⟨SMT::Apply⟩
+      private def calls_of(subject :: SMT::term) → fresh Array⟨SMT::Apply⟩
         decreases subject
         let calls = new Array⟨SMT::Apply⟩()
         case subject
@@ -634,12 +634,12 @@ module Parfe
 
       # Whether the term has a variable of a quantifier, of a sum, or of the terms of the functions, whose names begin
       # with `?`
-      private pure def bound?(subject :: SMT::Apply) → bool
+      private def bound?(subject :: SMT::Apply) → bool
         SMT.bound?(subject)
       end
 
       # The term with the names of the functions for the placeholders
-      private pure def rename(subject :: SMT::term, names :: view Hash⟨frozen String, frozen String⟩) → SMT::term
+      private def rename(subject :: SMT::term, names :: view Hash⟨frozen String, frozen String⟩) → SMT::term
         decreases subject
         case subject
         when SMT::Apply

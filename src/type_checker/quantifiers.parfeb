@@ -91,7 +91,7 @@ module Parfe
 
       # Whether the assertions have no quantifier that says something of every index or member, for which more rounds
       # can write more
-      pure def whole? → bool
+      def whole? → bool
         @universals.empty?
       end
 
@@ -258,7 +258,7 @@ module Parfe
       end
 
       # The sequence and the element of `x ∈ s`, which is `∃ i ∈ 0...s.size. s[i] = x`, or nil for another quantifier
-      private pure def membership(quantifier :: SMT::Quantifier) → [SMT::term, SMT::term]?
+      private def membership(quantifier :: SMT::Quantifier) → [SMT::term, SMT::term]?
         let body = quantifier.body
         unless quantifier.kind == :exists && body.is_a?(SMT::Apply) && body.function == "=" && body.arguments.size == 2
           return nil
@@ -273,7 +273,7 @@ module Parfe
 
       # Whether the element is one of the sequence by what the names say: it is `(seq.nth r k)`, where `k` is the name
       # for where an element of the sequence is in `r`
-      private pure def found?(sequence :: SMT::term, element :: SMT::term) → bool
+      private def found?(sequence :: SMT::term, element :: SMT::term) → bool
         unless element.is_a?(SMT::Apply) && element.function == "seq.nth" && element.arguments.size == 2
           return false
         end

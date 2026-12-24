@@ -45,7 +45,7 @@ module Parfe
       fields :: frozen Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨Symbol⟩⟩
     )
       # The declaration of a method with its types: the one of a specification, or the method itself
-      pure def declaration(node :: AST::DefNode) → AST::DefNode
+      def declaration(node :: AST::DefNode) → AST::DefNode
         let found = declarations[AST.key(node)]
         found.is_a?(::Parfe::AST::DefNode) ? found : node
       end
@@ -280,7 +280,7 @@ module Parfe
 
     # A class where the mark of the exceptions changes, which is not there where the code does not define it: one of
     # the core is defined everywhere
-    private pure def boundary_class(path :: view Array⟨Symbol⟩) → fresh String
+    private def boundary_class(path :: view Array⟨Symbol⟩) → fresh String
       let name = absolute(path)
       @environment.core?(path) ? name : "*(defined?(#{name}) ? [#{name}] : [])"
     end
@@ -379,7 +379,7 @@ module Parfe
     end
 
     # The names of the parameters of `frozen T`, but the rest, which are arrays that the call creates
-    private pure def frozen_parameters(node :: AST::ParametersNode) → fresh Array⟨Symbol⟩
+    private def frozen_parameters(node :: AST::ParametersNode) → fresh Array⟨Symbol⟩
       let names = new Array⟨Symbol⟩()
       node.requireds.each do |parameter|
         if parameter.is_a?(::Parfe::AST::RequiredParameterNode) && ::Parfe::AST::Types.freezing?(parameter.type)
@@ -411,7 +411,7 @@ module Parfe
 
     # An array, a hash, or a string literal, which the Ruby freezes where it is written: a string without interpolation,
     # and one of literals written next to each other, `"a" "b"`
-    private pure def literal?(node :: AST::node?) → bool
+    private def literal?(node :: AST::node?) → bool
       case node
       when ::Parfe::AST::ArrayNode, ::Parfe::AST::HashNode, ::Parfe::AST::StringNode
         true
@@ -446,14 +446,14 @@ module Parfe
     end
 
     # `%w[a b]` and `%W[a b]`, whose words are strings that the Ruby does not freeze
-    private pure def words?(node :: AST::ArrayNode) → bool
+    private def words?(node :: AST::ArrayNode) → bool
       let text = node.location.text
       text.start_with?("%w") || text.start_with?("%W")
     end
 
     # What freezes the words of `%w[a b]` that are literals, after it: `%W[a#{b}]` has a word with interpolation, a new
     # string
-    private pure def words_freeze(node :: AST::ArrayNode) → frozen String
+    private def words_freeze(node :: AST::ArrayNode) → frozen String
       unless words?(node)
         return ""
       end
@@ -474,7 +474,7 @@ module Parfe
 
     # The insertions that freeze the literal: `.freeze` after it, and the brackets of one that has none, as the values
     # of `a, b = 1, 2` and the keywords of `[a: 1]`. A heredoc is frozen after `<<~EOS`, where its location ends.
-    private pure def literal_edges(node :: AST::node) → frozen Array⟨[Integer, frozen String]⟩
+    private def literal_edges(node :: AST::node) → frozen Array⟨[Integer, frozen String]⟩
       case node
       when ::Parfe::AST::ArrayNode
         let first = node.elements.first
@@ -661,7 +661,7 @@ module Parfe
       body(statements, inner_context(path, context))
     end
 
-    private pure def inner_context(path :: frozen Array⟨Symbol⟩, context :: Context) → Context
+    private def inner_context(path :: frozen Array⟨Symbol⟩, context :: Context) → Context
       let scope = new ::Parfe::Environment::Scope(namespace: path, imports: {} :: frozen Hash⟨Symbol, frozen Array⟨Symbol⟩⟩)
       new ::Parfe::Emitter::Context(scopes: [scope] + context.scopes, singleton: false, load_time: true, frozen_fields: @freezing.fields[path] || ([] :: frozen Array⟨Symbol⟩))
     end
@@ -960,7 +960,7 @@ module Parfe
       path
     end
 
-    private pure def absolute(path :: view Array⟨Symbol⟩) → fresh String
+    private def absolute(path :: view Array⟨Symbol⟩) → fresh String
       "::" + path.join("::")
     end
 
@@ -1035,11 +1035,11 @@ module Parfe
     end
 
     # A space or a tab
-    private pure def space?(byte :: Integer?) → bool
+    private def space?(byte :: Integer?) → bool
       byte == 32 || byte == 9
     end
 
-    private pure def apply → fresh String
+    private def apply → fresh String
       let output = "".dup
       var position = 0
       # An insertion comes before a replacement where it is

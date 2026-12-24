@@ -1717,9 +1717,6 @@ module Parfe
       if node.trusted
         header << text("trusted ".freeze)
       end
-      if node.pure
-        header << text("pure ".freeze)
-      end
       header << text(node.singleton ? "def self.".freeze : "def ".freeze)
       header << text(node.name.to_s)
       header << type_parameters_doc(node.type_parameters)

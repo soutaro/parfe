@@ -3,7 +3,7 @@
 module Parfe
   # What a person reads to review a project, which `parfe review` prints: the specifications; what their proofs trust,
   # the methods of `extern` that the bodies of the methods call, with their contracts, the `trusted` methods, whose
-  # `pure` is not checked, the `redefine` methods, which the methods that their classes inherit call unchecked, and the
+  # changes are not checked, the `redefine` methods, which the methods that their classes inherit call unchecked, and the
   # methods and the loops with `decreases trusted`, and the calls of the lambdas and of the `escaping` blocks, whose end is
   # not proved; the public methods of the specifications
   # that say nothing of what they return or change; and the code without a specification, at the top of the files.

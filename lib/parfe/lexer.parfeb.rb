@@ -76,7 +76,7 @@ module Parfe
 
     PARFE_KEYWORDS = [
       "let".freeze, "var".freeze, "new".freeze, "interface".freeze, "implements".freeze, "data".freeze, "type".freeze, "import".freeze, "as".freeze, "extern".freeze,
-      "mix".freeze, "overridable".freeze, "abstract".freeze, "override".freeze, "redefine".freeze, "final".freeze, "pure".freeze, "escaping".freeze, "private".freeze,
+      "mix".freeze, "overridable".freeze, "abstract".freeze, "override".freeze, "redefine".freeze, "final".freeze, "escaping".freeze, "private".freeze,
       "protected".freeze, "ractor".freeze, "bool".freeze, "void".freeze, "unknown".freeze, "instance".freeze, "own".freeze, "view".freeze, "fresh".freeze, "unique".freeze,
       "frozen".freeze, "trusted".freeze,
       # Contracts and refinements
@@ -90,7 +90,7 @@ module Parfe
     # followed by a parenthesized expression, as `assert(x > 0)`, or are not names of methods, as `new`
     KEYWORDS_BEFORE_PARENTHESES = [
       "new".freeze, "ractor".freeze, "let".freeze, "var".freeze, "assert".freeze, "check!".freeze, "requires".freeze, "ensures".freeze, "modifies".freeze, "raises".freeze, "decreases".freeze, "diverges".freeze, "invariant".freeze,
-      "constraint".freeze, "where".freeze, "private".freeze, "protected".freeze, "overridable".freeze, "abstract".freeze, "override".freeze, "redefine".freeze, "final".freeze, "pure".freeze,
+      "constraint".freeze, "where".freeze, "private".freeze, "protected".freeze, "overridable".freeze, "abstract".freeze, "override".freeze, "redefine".freeze, "final".freeze,
       "trusted".freeze
     ].freeze
 

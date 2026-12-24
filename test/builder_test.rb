@@ -309,16 +309,16 @@ class BuilderTest < Minitest::Test
         class Index
           def initialize(names :: frozen Array⟨Symbol⟩, counts: :: frozen Hash⟨Symbol, Integer⟩) → void
 
-          pure def names → frozen Array⟨Symbol⟩
+          def names → frozen Array⟨Symbol⟩
 
-          pure def kept → frozen Set⟨Symbol⟩
+          def kept → frozen Set⟨Symbol⟩
 
           def keep(name :: Symbol) → void
             modifies self
 
-          pure def labels → frozen Array⟨String⟩
+          def labels → frozen Array⟨String⟩
 
-          pure def entry → Entry
+          def entry → Entry
 
           def reset → void
             modifies self
@@ -400,7 +400,7 @@ class BuilderTest < Minitest::Test
             raises IOError ensures level′ = 5
             ensures level′ = 5
 
-          pure def count → Integer
+          def count → Integer
             ensures result = level
         end
 
@@ -415,7 +415,7 @@ class BuilderTest < Minitest::Test
             modifies self
             raises IOError, SystemCallError
 
-          pure def small → Integer
+          def small → Integer
             ensures result ≤ 10
         end
       PARFE
@@ -771,7 +771,7 @@ class BuilderTest < Minitest::Test
       "extern/shellwords.parfe" => <<~PARFE,
         extern "shellwords"
           class String
-            pure def shellescape → String
+            def shellescape → String
           end
 
           module Shellwords
@@ -874,7 +874,7 @@ class BuilderTest < Minitest::Test
           module Shop
             class Till
               def initialize → void
-              pure def total → Integer
+              def total → Integer
             end
           end
         end

@@ -36,7 +36,7 @@ class CacheTest < Minitest::Test
         step
       end
 
-      pure def twice → Integer
+      def twice → Integer
         ensures result = @count * 2
         @count * 2
       end
