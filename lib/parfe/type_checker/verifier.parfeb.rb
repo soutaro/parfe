@@ -562,7 +562,7 @@ module Parfe
         @values.mutable_families
       end
 
-      # Whether the class is one of `extern` whose objects have states, which their methods that are not `pure` change
+      # Whether the class is one of `extern` whose objects have states, which their methods with `modifies` change
       def observed?(path)
         @observed.include?(path)
       end
@@ -585,15 +585,16 @@ module Parfe
         @observed.find { |path| family == "#{path.join("::".freeze)}#" }
       end
 
-      # A method of an observed class that reads its state: `pure`, without parameters and a block, and of an integer or
+      # A method of an observed class that reads its state: without `modifies`, parameters, and a block, and of an integer or
       # a boolean
       def observer?(method)
         node = method.node
+        endless = node && node.contract.any? { |clause| clause.is_a?(::Parfe::AST::DivergesNode) }
         method_type = method.overloads.fetch(0)
         parameters = method_type.parameters
         return_type = method_type.return_type
         value = return_type.is_a?(::Parfe::TypeChecker::Types::Bool) || (return_type.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && return_type.name == [:Integer].freeze)
-        node ? node.pure && method.overloads.size == 1 && method_type.block.nil? && value && parameters.requireds.empty? && parameters.optionals.empty? && parameters.rest.nil? && parameters.required_keywords.empty? && parameters.optional_keywords.empty? && parameters.keyword_rest.nil? : false
+        node && !endless ? method.unchanging? && method.overloads.size == 1 && method_type.block.nil? && value && parameters.requireds.empty? && parameters.optionals.empty? && parameters.rest.nil? && parameters.required_keywords.empty? && parameters.optional_keywords.empty? && parameters.keyword_rest.nil? : false
       end
 
       # The field that a reader or a field of `data` of the type reads, or the observer of the state of an object, as
@@ -1589,7 +1590,7 @@ module Parfe
       # --- Blocks
       #
       # `blk(x)` in a postcondition of a method of `extern` is what the block of the call gives for `x`: the formula that
-      # the expression of the block is, with `x` for its parameter, in the state of the call. A `pure` method changes
+      # the expression of the block is, with `x` for its parameter, in the state of the call. A method without `modifies` changes
       # nothing, so the block gives it each time the method calls it with `x`. A call whose block is not such a formula
       # does not know the postcondition.
 
@@ -4302,7 +4303,7 @@ module Parfe
 
       # --- Methods with formulas
       #
-      # `pure def balance → Integer ≜ signed_sum(entries)` returns what its formula is, and a call of it in a formula,
+      # `def balance → Integer ≜ signed_sum(entries)` returns what its formula is, and a call of it in a formula,
       # `account.balance`, is the formula with the object for `self` and the arguments for the parameters, in the
       # state of the call. Such a method is not overridden, and does not call itself.
 

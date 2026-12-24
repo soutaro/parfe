@@ -186,7 +186,7 @@ module Parfe
         @components = new Array()
       end
 
-      pure def components → fresh Array⟨frozen Array⟨Integer⟩⟩
+      def components → fresh Array⟨frozen Array⟨Integer⟩⟩
         @components.dup
       end
 

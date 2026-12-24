@@ -68,7 +68,7 @@ module Parfe
       end
 
       # The names of the parameters of the block, or nil for a block that takes more than values by their names
-      pure def self.parameters(block :: AST::BlockNode) → frozen Array⟨Symbol⟩?
+      def self.parameters(block :: AST::BlockNode) → frozen Array⟨Symbol⟩?
         let parameters = block.parameters
         unless parameters
           return []
@@ -81,7 +81,7 @@ module Parfe
       end
 
       # The formula of the body of a block, or nil for one that a formula does not say
-      pure def term(node :: AST::StatementsNode) → AST::Spec::node?
+      def term(node :: AST::StatementsNode) → AST::Spec::node?
         let last = returned(node)
         let found = last ? expression(last) : nil
         found && all_read? ? found : nil
@@ -89,7 +89,7 @@ module Parfe
 
       # The text of the string that the body of a block gives, or nil for one that is not known to give a string with a
       # text that a formula says
-      pure def text(node :: AST::StatementsNode) → writing?
+      def text(node :: AST::StatementsNode) → writing?
         let last = returned(node)
         let found = last ? written(last) : nil
         found && all_read? ? found : nil
@@ -99,13 +99,13 @@ module Parfe
       # the block gives: then the latter is written with the expressions of all of them. `Verifier` reads what it is
       # written with, where a call that is not of a reader or of a method with a formula is an error, and the
       # expression of a variable that nothing reads, which can be any call, would not be read.
-      private pure def all_read? → bool
+      private def all_read? → bool
         (@values.keys + @texts.keys).all? { |name| @read.include?(name) }
       end
 
       # The expression that the body of a block gives, after the `let` variables before it, which are read for their
       # names in it. It is nil for a body with another statement.
-      private pure def returned(node :: AST::StatementsNode) → AST::node?
+      private def returned(node :: AST::StatementsNode) → AST::node?
         @values.clear
         @texts.clear
         @read.truncate(0)
@@ -135,7 +135,7 @@ module Parfe
       end
 
       # The text of the string that the expression gives
-      private pure def written(node :: AST::node) → writing?
+      private def written(node :: AST::node) → writing?
         decreases node, 3
         case node
         when AST::StatementsNode
@@ -199,7 +199,7 @@ module Parfe
 
       # The text that `#{x}` and `x.to_s` write of the value of the expression, which is its text for a string, so
       # `x.to_s` is written as `x` is
-      private pure def printed(node :: AST::node) → writing?
+      private def printed(node :: AST::node) → writing?
         decreases node, 4
         case node
         when AST::StatementsNode
@@ -219,13 +219,13 @@ module Parfe
         term ? new Printed(term: term) : written(node)
       end
 
-      private pure def read(node :: AST::node) → Read?
+      private def read(node :: AST::node) → Read?
         let term = expression(node)
         term ? new Read(term: term) : nil
       end
 
       # The formula of the expression, or nil for one that a formula does not say
-      private pure def expression(node :: AST::node) → AST::Spec::node?
+      private def expression(node :: AST::node) → AST::Spec::node?
         decreases node, 1
         case node
         when AST::StatementsNode
@@ -275,7 +275,7 @@ module Parfe
       end
 
       # `a && b` and `a || b`
-      private pure def joined(operator :: Symbol, node :: AST::AndNode | AST::OrNode) → AST::Spec::Binary?
+      private def joined(operator :: Symbol, node :: AST::AndNode | AST::OrNode) → AST::Spec::Binary?
         decreases node, 0
         let left = expression(node.left)
         let right = expression(node.right)
@@ -284,7 +284,7 @@ module Parfe
 
       # An operator of the formulas, a reader, or a method with a formula. `x.to_s` is none: it gives a string, whose
       # text a formula says.
-      private pure def call(node :: AST::CallNode) → AST::Spec::node?
+      private def call(node :: AST::CallNode) → AST::Spec::node?
         decreases node, 0
         unless node.block.nil? && !node.safe_navigation && node.type_arguments.empty?
           return nil

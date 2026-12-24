@@ -15,7 +15,7 @@ module Parfe
     # The key of a method or a lemma in a table: the name of its file and where it begins there. Only the parser makes
     # them, so two of a file do not begin at the same place. A node that `with` makes of it has its key too, as the
     # method of an implementation that the linker gives the types of its declaration.
-    pure def self.key(node :: DefNode | LemmaNode) → [frozen String, Integer]
+    def self.key(node :: DefNode | LemmaNode) → [frozen String, Integer]
 
     # A node of the syntax tree
     type node = ProgramNode | StatementsNode | NilNode | TrueNode | FalseNode | SelfNode | IntegerNode | FloatNode
@@ -492,14 +492,14 @@ module Parfe
     # - `singleton` is true for `def self.foo`.
     # - `visibility` is `:public`, `:private`, or `:protected`.
     # - `modifier` is nil, `:overridable`, `:abstract`, `:override`, or `:redefine`.
-    # - `pure` is a method that changes nothing, which the checker checks unless it is `trusted`. `final` is for
+    # - `trusted` is a method that the checker does not check to change only what its `modifies` says. `final` is for
     #   `extern`.
     # - `type_parameters_location` is of `⟨ ⟩`.
     # - `contract` are the clauses in the lines after the signature: `RequiresNode`s, `EnsuresNode`s, `ModifiesNode`s,
     #   `RaisesNode`s, `DecreasesNode`s, `DivergesNode`s, `KeepsNode`s, `TakesNode`s, `LeavesNode`s, and `CallsNode`s, and
     #   `contract_location` is of their lines.
     # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
-    # - `formula` is the term of `pure def balance → Integer ≜ signed_sum(entries)`, of `Spec`: what the method
+    # - `formula` is the term of `def balance → Integer ≜ signed_sum(entries)`, of `Spec`: what the method
     #   returns, which the contracts read where they call it. It is nil for the other methods.
     data DefNode(
       name :: Symbol,
@@ -508,7 +508,6 @@ module Parfe
       visibility :: :private | :protected | :public,
       modifier :: :abstract | :overridable | :override | :redefine | nil,
       final :: bool,
-      pure :: bool,
       trusted :: bool,
       type_parameters :: frozen Array⟨TypeParameterNode⟩,
       type_parameters_location :: Location?,
@@ -834,7 +833,7 @@ module Parfe
     # The body of a method, or the proof of a lemma, in the declarations that the check of another body reads: it is
     # there, and what it is is not read. A walk of the fields of the nodes that comes to it raises.
     data ElidedNode(location :: Location)
-      override pure def to_h → Hash⟨Symbol, unknown⟩
+      override def to_h → Hash⟨Symbol, unknown⟩
     end
   end
 end

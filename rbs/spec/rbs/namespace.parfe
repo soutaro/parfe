@@ -36,56 +36,56 @@ module RBS
     lemma same: ∀ a, b :: Namespace. names(a) = names(b) ∧ a.absolute = b.absolute ⇒ a = b
 
     # The namespace of the names
-    pure def self.[](path :: view Array⟨Symbol⟩, absolute :: bool) → Namespace
+    def self.[](path :: view Array⟨Symbol⟩, absolute :: bool) → Namespace
       ensures names(result) = path->elements ∧ result.absolute = absolute
 
-    pure def self.empty → Namespace
+    def self.empty → Namespace
       ensures result = Namespace(nil, nil, false)
 
-    pure def self.root → Namespace
+    def self.root → Namespace
       ensures result = Namespace(nil, nil, true)
 
-    pure def self.parse(string :: view String) → Namespace
+    def self.parse(string :: view String) → Namespace
 
-    pure def path → frozen Array⟨Symbol⟩
+    def path → frozen Array⟨Symbol⟩
       ensures result->elements = names(self)
 
-    pure def empty? → bool ≜ last = nil
+    def empty? → bool ≜ last = nil
 
-    pure def absolute? → bool ≜ absolute
+    def absolute? → bool ≜ absolute
 
-    pure def relative? → bool ≜ ¬absolute
+    def relative? → bool ≜ ¬absolute
 
     # The other namespace in this one, or itself where it is absolute
-    pure def +(other :: Namespace) → Namespace
+    def +(other :: Namespace) → Namespace
       ensures other.absolute ⇒ result = other
       ensures ¬other.absolute ⇒
         names(result) = names(self) + names(other) ∧ result.absolute = absolute
 
-    pure def append(component :: Symbol) → Namespace ≜ Namespace(self, component, absolute)
+    def append(component :: Symbol) → Namespace ≜ Namespace(self, component, absolute)
 
     # The namespace without its last name. An empty one stops the program.
-    pure def parent → Namespace
+    def parent → Namespace
       ensures result = outer
 
-    pure def absolute! → Namespace ≜ rooted(self)
+    def absolute! → Namespace ≜ rooted(self)
 
-    pure def relative! → Namespace
+    def relative! → Namespace
       ensures names(result) = names(self) ∧ ¬result.absolute
 
     # The namespace without its last name, and the last name, or nil of an empty one
-    pure def split → [Namespace, Symbol] | nil
+    def split → [Namespace, Symbol] | nil
       ensures result = nil ⇔ empty?
 
     # The name of the class or the module of the namespace. An empty one stops the program, and so does one whose last
     # name is not the name of a class or a module, as `foo` of `::foo::`, which RBS does not write.
-    pure def to_type_name → TypeName
+    def to_type_name → TypeName
       ensures result = module_name(self)
 
-    override pure def to_s → fresh String
+    override def to_s → fresh String
 
     # Gives the block the namespace, and those around it, the innermost first, to the empty one
-    pure def ascend(&blk :: λ(Namespace) → void) → Namespace
+    def ascend(&blk :: λ(Namespace) → void) → Namespace
       ensures result = self
   end
 end

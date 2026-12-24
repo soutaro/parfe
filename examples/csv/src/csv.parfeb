@@ -234,7 +234,7 @@ module Csv
   # What a character means to a reader
   type mark = :comma | :quote | :newline | :return | :other
 
-  private pure def self.mark(c :: view String) → mark
+  private def self.mark(c :: view String) → mark
     requires c->text.size = 1
     ensures  result = :comma ⇔ c->text = ","
     ensures  result = :quote ⇔ c->text = "\""
@@ -250,7 +250,7 @@ module Csv
   # Whether the two characters are the same. `==` of two strings that are not known to be of one encoding says nothing
   # of their texts where it is false, as they can be of two encodings that it does not compare, and `include?` raises
   # there.
-  private pure def self.same?(c :: view String, other :: view String) → bool
+  private def self.same?(c :: view String, other :: view String) → bool
     requires c->text.size = 1 ∧ other->text.size = 1
     ensures  result ⇔ c->text = other->text
     c.include?(other)
@@ -292,7 +292,7 @@ module Csv
   end
 
   # The fields of a line
-  private pure def self.line(row :: row) → fresh String
+  private def self.line(row :: row) → fresh String
     ensures result->text = fields(texts(row->elements))
     let out = "".dup
     var i = 0
@@ -330,7 +330,7 @@ module Csv
   end
 
   # A field, in quotes where it needs them
-  private pure def self.quoted(cell :: frozen String) → fresh String
+  private def self.quoted(cell :: frozen String) → fresh String
     ensures result->text = field(cell->text)
     let characters = cell.chars
     let out = "".dup

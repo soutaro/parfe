@@ -13,11 +13,11 @@ module RBS
 
         # `Foo::Bar`, which is `Bar` in the file, or `Foo::Bar as FBar`, which is `FBar`
         class SingleClause
-          pure def type_name → TypeName
+          def type_name → TypeName
 
-          pure def new_name → Symbol?
+          def new_name → Symbol?
 
-          pure def location → Location?
+          def location → Location?
 
           def initialize(
             type_name: :: TypeName,
@@ -31,17 +31,17 @@ module RBS
 
         # `Foo::Baz::*`, each type of the namespace, by its name
         class WildcardClause
-          pure def namespace → Namespace
+          def namespace → Namespace
 
-          pure def location → Location?
+          def location → Location?
 
           def initialize(namespace: :: Namespace, location: :: Location?) → void
             ensures self.namespace′ = namespace ∧ self.location′ = location
         end
 
-        pure def clauses → Array⟨clause⟩
+        def clauses → Array⟨clause⟩
 
-        pure def location → Location?
+        def location → Location?
 
         def initialize(clauses: :: Array⟨clause⟩, location: :: Location?) → void
           ensures self.clauses′ = clauses ∧ self.location′ = location
@@ -49,9 +49,9 @@ module RBS
 
       # `# resolve-type-names: false`, of a file whose type names are written as they are resolved
       class ResolveTypeNames < Base
-        pure def location → Location?
+        def location → Location?
 
-        pure def value → bool
+        def value → bool
 
         def initialize(value: :: bool, location: :: Location?) → void
           ensures self.value′ = value ∧ self.location′ = location

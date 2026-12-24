@@ -54,51 +54,51 @@ module Parfe
       began = nil :: Began?
     )
 
-      pure def self.empty(values :: Values) → Locals
+      def self.empty(values :: Values) → Locals
         new Locals(variables: {}, heap: {}, facts: [], values: values, receiver: nil, owner: nil, fresh: [])
       end
 
-      pure def get(name :: Symbol) → Local?
+      def get(name :: Symbol) → Local?
         variables[name]
       end
 
-      pure def declare(name :: Symbol, kind :: :let | :var, declared :: Types::ty) → Locals
+      def declare(name :: Symbol, kind :: :let | :var, declared :: Types::ty) → Locals
         declare_value(name, kind, declared, SMT.named(values.fresh(name.to_s, declared)))
       end
 
       # A variable whose value is the term
-      pure def declare_value(name :: Symbol, kind :: :let | :var, declared :: Types::ty, value :: SMT::Name) → Locals
+      def declare_value(name :: Symbol, kind :: :let | :var, declared :: Types::ty, value :: SMT::Name) → Locals
         let local = new Local(kind: kind, declared: declared, current: declared, noescape: false, value: value)
         with(variables: variables.merge({ name => local }))
       end
 
       # A block parameter that does not escape
-      pure def declare_block(name :: Symbol, declared :: Types::ty) → Locals
+      def declare_block(name :: Symbol, declared :: Types::ty) → Locals
         let local = new Local(kind: :let, declared: declared, current: declared, noescape: true, value: SMT.named(values.fresh(name.to_s, declared)))
         with(variables: variables.merge({ name => local }))
       end
 
       # The variable has `current` until it is assigned again
-      pure def narrow(name :: Symbol, current :: Types::ty) → Locals
+      def narrow(name :: Symbol, current :: Types::ty) → Locals
         let local = variables[name]
         local ? with(variables: variables.merge({ name => local.with(current: current) })) : self
       end
 
       # The variable is assigned the value
-      pure def assign(name :: Symbol, current :: Types::ty, value :: SMT::term) → Locals
+      def assign(name :: Symbol, current :: Types::ty, value :: SMT::term) → Locals
         let local = variables[name]
         local ? with(variables: variables.merge({ name => local.with(current: current, value: value, holders: nil) })) : self
       end
 
       # The object of the representation in the variable is of the instance variables and the parameters
-      pure def held(name :: Symbol, holders :: frozen Array⟨Symbol⟩ | nil) → Locals
+      def held(name :: Symbol, holders :: frozen Array⟨Symbol⟩ | nil) → Locals
         let local = variables[name]
         local && holders ? with(variables: variables.merge({ name => local.with(holders: holders) })) : self
       end
 
       # The variables have their declared types and unknown values again, as after a loop or a block that can assign
       # them
-      pure def reset(names :: view Array⟨Symbol⟩) → Locals
+      def reset(names :: view Array⟨Symbol⟩) → Locals
         let reset_variables = variables.dup
         names.each do |name|
           let local = variables[name]
@@ -110,7 +110,7 @@ module Parfe
       end
 
       # The variables have unknown values, and keep their types
-      pure def havoc(names :: view Array⟨Symbol⟩) → Locals
+      def havoc(names :: view Array⟨Symbol⟩) → Locals
         let havoced = variables.dup
         names.each do |name|
           let local = variables[name]
@@ -122,7 +122,7 @@ module Parfe
       end
 
       # The current version of the field
-      pure def version(family :: view String) → frozen String
+      def version(family :: view String) → frozen String
         heap[family] || values.base(family)
       end
 
@@ -130,7 +130,7 @@ module Parfe
       # it, a field that the method has changed has the value that it had for an object that was there, and the value
       # that it has where the method leaves for an object that the method created; for another object, which can be
       # either, it is of a version that no fact is of.
-      pure def read(family :: view String, object :: SMT::term) → SMT::Apply
+      def read(family :: view String, object :: SMT::term) → SMT::Apply
         let beginning = began
         let unknown_function = beginning ? beginning.unknown[family] : nil
         let left = beginning ? beginning.left[family] : nil
@@ -144,13 +144,13 @@ module Parfe
       end
 
       # The family of an instance variable of `self`
-      pure def own_family(name :: Symbol) → frozen String | nil
+      def own_family(name :: Symbol) → frozen String | nil
         let path = owner
         path ? "#{path.join("::")}#{name}" : nil
       end
 
       # The value of an instance variable of `self`
-      pure def field(name :: Symbol) → SMT::Apply?
+      def field(name :: Symbol) → SMT::Apply?
         let family = own_family(name)
         let object = receiver
         family && object ? read(family, SMT.named(object)) : nil
@@ -158,7 +158,7 @@ module Parfe
 
       # A new version of the field, which changes only for the object when it is given, and for any object otherwise.
       # Its values are of the type, with the values of the version before it.
-      pure def update(family :: frozen String, object :: SMT::term?, subject :: Types::ty) → Locals
+      def update(family :: frozen String, object :: SMT::term?, subject :: Types::ty) → Locals
         let previous = version(family)
         let found = values.version(previous)
         let version_type = found ? Types.union([found.type, subject]) : subject
@@ -173,12 +173,12 @@ module Parfe
 
       # Whether the field is of an instance variable of `self` whose object a local variable took: what the versions
       # of the field that are made meanwhile have for `self` is not an object of the instance variable
-      pure def lacking?(family :: view String) → bool
+      def lacking?(family :: view String) → bool
         taken.any? { |name| own_family(name) == family }
       end
 
       # The instance variable of `self` is assigned the value
-      pure def assign_field(name :: Symbol, value :: SMT::term, subject :: Types::ty) → Locals
+      def assign_field(name :: Symbol, value :: SMT::term, subject :: Types::ty) → Locals
         let family = own_family(name)
         let object = receiver
         unless family && object
@@ -190,7 +190,7 @@ module Parfe
       end
 
       # The instance variables of `self` have unknown values of their types
-      pure def havoc_fields(names :: view Array⟨Symbol⟩) → Locals
+      def havoc_fields(names :: view Array⟨Symbol⟩) → Locals
         var current = self
         let object = receiver
         names.each do |name|
@@ -204,7 +204,7 @@ module Parfe
       end
 
       # The fields have unknown values for any object
-      pure def havoc_families(names :: view Array⟨frozen String⟩) → Locals
+      def havoc_families(names :: view Array⟨frozen String⟩) → Locals
         var current = self
         names.each do |name|
           let found = values.family(name)
@@ -216,14 +216,14 @@ module Parfe
       end
 
       # The fields have unknown values for any object after the block of the method has run, which `written` says once
-      pure def call_block(names :: view Array⟨frozen String⟩) → Locals
+      def call_block(names :: view Array⟨frozen String⟩) → Locals
         let present = written.any? { |written_family, written_object| written_family == "yield" && written_object.nil? }
         havoc_families(names).with(written: present ? written : written + [["yield", nil]])
       end
 
       # The fields have unknown values for the objects that the receiver of a call can own, and keep them for the
       # others, which `kept` tells: the receiver and what the types at the call say about the owners of the objects
-      pure def forget_families(names :: view Array⟨frozen String⟩, kept :: view Array⟨SMT::term⟩) → Locals
+      def forget_families(names :: view Array⟨frozen String⟩, kept :: view Array⟨SMT::term⟩) → Locals
         var current = self
         names.each do |name|
           let found = values.family(name)
@@ -239,47 +239,47 @@ module Parfe
 
       # A new version of the field, which changes only for the object, one that the receiver of a call owns: the objects
       # that the receiver cannot own, which `kept` tells, keep the field also where they are not known from the object
-      pure def update_owned(family :: frozen String, object :: SMT::term, subject :: Types::ty, kept :: view Array⟨SMT::term⟩) → Locals
+      def update_owned(family :: frozen String, object :: SMT::term, subject :: Types::ty, kept :: view Array⟨SMT::term⟩) → Locals
         let updated = update(family, object, subject)
         let versions = [SMT.named(updated.version(family)), SMT.named(version(family))] :: frozen Array⟨SMT::term⟩
         updated.assume(SMT.apply("=kept", versions + kept))
       end
 
-      pure def assume(fact :: SMT::term) → Locals
+      def assume(fact :: SMT::term) → Locals
         SMT.true?(fact) ? self : with(facts: facts + [fact])
       end
 
-      pure def created(object :: frozen String) → Locals
+      def created(object :: frozen String) → Locals
         with(fresh: self.fresh + [object])
       end
 
       # Whether the value is of an object that the method created, which it changes without `modifies`
-      pure def created?(value :: SMT::term) → bool
+      def created?(value :: SMT::term) → bool
         value.is_a?(SMT::Name) && self.fresh.include?(value.name)
       end
 
       # A local variable takes the object of the instance variable
-      pure def take(name :: Symbol) → Locals
+      def take(name :: Symbol) → Locals
         taken.include?(name) ? self : with(taken: taken + [name])
       end
 
       # The instance variable is assigned, and has an object again
-      pure def give_back(name :: Symbol) → Locals
+      def give_back(name :: Symbol) → Locals
         taken.include?(name) ? with(taken: taken - [name]) : self
       end
 
       # `initialize` has assigned the instance variable, or has called `super` for `:super`
-      pure def assigned(name :: Symbol) → Locals
+      def assigned(name :: Symbol) → Locals
         unassigned.include?(name) ? with(unassigned: unassigned - [name]) : self
       end
 
       # A method changes the object of the instance variable in place, and has it until it returns
-      pure def lend(name :: Symbol) → Locals
+      def lend(name :: Symbol) → Locals
         lent.include?(name) ? self : with(lent: lent + [name])
       end
 
       # The method that changes the object of the instance variable has returned
-      pure def return_lent(name :: Symbol) → Locals
+      def return_lent(name :: Symbol) → Locals
         lent.include?(name) ? with(lent: lent - [name]) : self
       end
 
@@ -288,7 +288,7 @@ module Parfe
       # branches are the facts before them, and the facts of one branch or the other. The value of an object that each
       # branch created is one that the method created. An instance variable whose object one branch took has no object,
       # and one that one branch did not assign is not assigned.
-      pure def join(other :: Locals) → Locals
+      def join(other :: Locals) → Locals
         let common = common_facts(other)
         let mine = facts.drop(common)
         let theirs = other.facts.drop(common)
@@ -340,7 +340,7 @@ module Parfe
       end
 
       # The number of the facts that both have from before the branches
-      private pure def common_facts(other :: Locals) → Integer
+      private def common_facts(other :: Locals) → Integer
         var count = 0
         let limit = [facts.size, other.facts.size].min || 0
         while count < limit && facts.fetch(count).equal?(other.facts.fetch(count))

@@ -12,18 +12,18 @@ module Parfe
 
     # The names of the methods of the class at `namespace`
     module Names
-      pure def self.path_of(namespace :: view Array⟨Symbol⟩, node :: AST::DefNode) → frozen Array⟨Symbol⟩
+      def self.path_of(namespace :: view Array⟨Symbol⟩, node :: AST::DefNode) → frozen Array⟨Symbol⟩
         ensures result->elements = method_path(namespace->elements, node)
         namespace + [node.singleton ? :self : :instance, node.name]
       end
 
       # `Shop::Cart#add`, for the errors
-      pure def self.method_name(namespace :: view Array⟨Symbol⟩, node :: AST::DefNode) → fresh String
+      def self.method_name(namespace :: view Array⟨Symbol⟩, node :: AST::DefNode) → fresh String
         "#{namespace.join("::")}#{node.singleton ? "." : "#"}#{node.name}"
       end
 
       # Whether the call is of `attr_reader`, `attr_writer`, or `attr_accessor`
-      pure def self.attributes?(node :: AST::CallNode) → bool
+      def self.attributes?(node :: AST::CallNode) → bool
         ensures result ⇔ defines_attributes(node)
         unless node.receiver.nil?
           return false
@@ -71,14 +71,14 @@ module Parfe
       attr_reader :diagnostics
 
       # The declarations of the programs, without the errors
-      pure def self.table_of(programs :: frozen Array⟨AST::ProgramNode⟩) → frozen Hash⟨frozen Array⟨Symbol⟩, AST::node⟩
+      def self.table_of(programs :: frozen Array⟨AST::ProgramNode⟩) → frozen Hash⟨frozen Array⟨Symbol⟩, AST::node⟩
         ensures result->entries = declared_by(programs->elements)
         let declarations = new Declarations()
         declarations.collect_programs(programs)
         declarations.table
       end
 
-      pure def table → frozen Hash⟨frozen Array⟨Symbol⟩, AST::node⟩
+      def table → frozen Hash⟨frozen Array⟨Symbol⟩, AST::node⟩
         ensures result->entries = declared
         @declared.dup
       end
@@ -350,7 +350,7 @@ module Parfe
       # What the declaration says is not written again
       private def check_signature(node :: AST::DefNode, declaration :: AST::DefNode) → void
         modifies @diagnostics
-        if node.visibility != :public || node.modifier || node.final || node.pure
+        if node.visibility != :public || node.modifier || node.final
           error("the modifiers of `#{@name}` are written in the specification", node.name_location)
         end
         let type_parameters_location = node.type_parameters_location
@@ -447,7 +447,7 @@ module Parfe
 
       # Whether the type is written with `own T` or `unique T`, without its aliases, as an instance variable whose object
       # is of the representation is
-      private pure def represented?(ty :: AST::Types::node) → bool
+      private def represented?(ty :: AST::Types::node) → bool
         decreases ty
         case ty
         when AST::Types::Name
@@ -504,7 +504,7 @@ module Parfe
       end
 
       # The names of the parameters as they are written, as `amount`, `limit = `, `*rest`, `memo:`, `**options`, `&blk`
-      private pure def names(parameters :: AST::ParametersNode) → fresh Array⟨view String⟩
+      private def names(parameters :: AST::ParametersNode) → fresh Array⟨view String⟩
         let names = new Array⟨view String⟩()
         parameters.requireds.each do |parameter|
           names << (parameter.is_a?(AST::RequiredParameterNode) ? parameter.name.to_s : "(…)")
@@ -582,7 +582,7 @@ module Parfe
         @attributes[path] = attribute
       end
 
-      pure def linkage → Linkage
+      def linkage → Linkage
         ensures result.links->entries = links ∧ result.attributes->entries = attributes
         ensures ∀ path ∈ result.links->entries.
           result.links->entries[path].declaration = @declared->entries[path] ∧ result.links->entries[path].written = @written->entries[path]
@@ -622,7 +622,7 @@ module Parfe
 
       attr_reader :declared, :diagnostics
 
-      pure def linkage → Linkage
+      def linkage → Linkage
         ensures result.links->entries = @links->links ∧ result.attributes->entries = @links->attributes
         ensures ∀ path ∈ result.links->entries.
           result.links->entries[path].declaration = @declared->entries[path] ∧ result.links->entries[path].written = @written->entries[path]
@@ -837,7 +837,7 @@ module Parfe
           error("`#{label}` is already implemented", argument.location)
           return
         end
-        let mismatch = mismatch(declaration, name, argument, label, call.name)
+        let mismatch = mismatch(declaration, label, call.name)
         if mismatch
           error(mismatch, argument.location)
         else
@@ -847,10 +847,9 @@ module Parfe
       end
 
       # What the specification says of the method that an attribute does not do
-      private pure def mismatch(declaration :: AST::DefNode, name :: Symbol, argument :: AST::SymbolNode, label :: frozen String, definer :: Symbol) → frozen String?
+      private def mismatch(declaration :: AST::DefNode, label :: frozen String, definer :: Symbol) → frozen String?
         ensures result = nil ⇒
-          declaration.contract.size = 0 ∧ declaration.formula = nil ∧ declaration.visibility = :public ∧ declaration.modifier ≠ :abstract ∧
-            (declaration.pure ⇒ name = argument.value)
+          declaration.contract.size = 0 ∧ declaration.formula = nil ∧ declaration.visibility = :public ∧ declaration.modifier ≠ :abstract
         if declaration.modifier == :abstract
           return "`#{label}` is `abstract` in the specification, and has no body"
         end
@@ -860,14 +859,7 @@ module Parfe
         if declaration.visibility != :public
           return "`#{label}` is `#{declaration.visibility}` in the specification, and `#{definer}` makes it public: write the method with `def`"
         end
-        let read = argument.value
-        unless declaration.pure
-          return nil
-        end
-        if name == read
-          return nil
-        end
-        "`#{label}` is `pure` in the specification, and the method of `#{definer}` changes its object"
+        nil
       end
 
       # A method of an implementation: the one of the specification with its body, or one that the class keeps to itself
@@ -914,13 +906,12 @@ module Parfe
       end
 
       # The declaration with the body of the method
-      private pure def completed(node :: AST::DefNode, declaration :: AST::DefNode) → AST::DefNode
+      private def completed(node :: AST::DefNode, declaration :: AST::DefNode) → AST::DefNode
         ensures fulfills(result, node, declaration)
         node.with(
           visibility: declaration.visibility,
           modifier: declaration.modifier,
           final: declaration.final,
-          pure: declaration.pure,
           trusted: declaration.trusted,
           type_parameters: declaration.type_parameters,
           type_parameters_location: declaration.type_parameters_location,
@@ -932,7 +923,7 @@ module Parfe
       end
 
       # The clauses that the implementation adds, for the proof
-      private pure def method_clauses(node :: AST::DefNode) → fresh Array⟨AST::clause⟩
+      private def method_clauses(node :: AST::DefNode) → fresh Array⟨AST::clause⟩
         ensures ∀ clause ∈ result->elements. method_clause(clause)
         let clauses = new Array⟨AST::clause⟩()
         var index = 0
@@ -985,19 +976,19 @@ module Parfe
       end
 
       # The declaration with the proof of the lemma
-      private pure def proven(node :: AST::LemmaNode, declaration :: AST::LemmaNode) → AST::LemmaNode
+      private def proven(node :: AST::LemmaNode, declaration :: AST::LemmaNode) → AST::LemmaNode
         ensures proves(result, node, declaration)
         node.with(parameters: declaration.parameters, statement: declaration.statement, decreases: declaration.decreases || node.decreases)
       end
 
-      private pure def declared_paths → fresh Array⟨frozen Array⟨Symbol⟩⟩
+      private def declared_paths → fresh Array⟨frozen Array⟨Symbol⟩⟩
         ensures ∀ path ∈ @declared->entries. ∃ found ∈ result->elements. found->elements = path
         @declared.keys
       end
 
       # The methods of the specifications that are not implemented, but the abstract ones, and the models that no
       # instance variable is given to
-      pure def missing → fresh Array⟨Diagnostic⟩
+      def missing → fresh Array⟨Diagnostic⟩
         ensures @diagnostics.size = 0 ∧ result.size = 0 ⇒
           ∀ path ∈ @declared->entries. required(@declared->entries, path) ⇒ path ∈ @links->links ∨ path ∈ @links->attributes
         let paths = declared_paths

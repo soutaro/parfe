@@ -117,13 +117,11 @@ module Parfe
       end
 
       def count_up
-
         @count += 1
         @count
       end
 
       def set(value)
-
         @count = value
       end
     end
@@ -145,7 +143,6 @@ module Parfe
       end
 
       def ask(text, ending)
-
         io = start
         unless io
           return nil
@@ -174,7 +171,6 @@ module Parfe
       end
 
       def tell(text)
-
         io = @io
         if io
           begin
@@ -191,7 +187,6 @@ module Parfe
       end
 
       def close
-
         io = @io
         @io = nil
         if io

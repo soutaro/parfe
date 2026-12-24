@@ -76,7 +76,7 @@ module Parfe
 
     PARFE_KEYWORDS = [
       "let", "var", "new", "interface", "implements", "data", "type", "import", "as", "extern",
-      "mix", "overridable", "abstract", "override", "redefine", "final", "pure", "escaping", "private",
+      "mix", "overridable", "abstract", "override", "redefine", "final", "escaping", "private",
       "protected", "ractor", "bool", "void", "unknown", "instance", "own", "view", "fresh", "unique",
       "frozen", "trusted",
       # Contracts and refinements
@@ -90,7 +90,7 @@ module Parfe
     # followed by a parenthesized expression, as `assert(x > 0)`, or are not names of methods, as `new`
     KEYWORDS_BEFORE_PARENTHESES = [
       "new", "ractor", "let", "var", "assert", "check!", "requires", "ensures", "modifies", "raises", "decreases", "diverges", "invariant",
-      "constraint", "where", "private", "protected", "overridable", "abstract", "override", "redefine", "final", "pure",
+      "constraint", "where", "private", "protected", "overridable", "abstract", "override", "redefine", "final",
       "trusted"
     ] :: frozen Array⟨frozen String⟩
 

@@ -73,9 +73,9 @@ class SignaturesTest < Minitest::Test
               modifies items
               raises Full
 
-            pure def total → Integer ≜ total_of(items)
-            pure def self.empty(owner :: unique String) → fresh Cart
-            protected pure def raw → view Array⟨Integer⟩
+            def total → Integer ≜ total_of(items)
+            def self.empty(owner :: unique String) → fresh Cart
+            protected def raw → view Array⟨Integer⟩
           end
 
           measure total_of(items :: seq⟨Integer⟩) → Integer ≜ Σ item ∈ items. item
@@ -143,11 +143,11 @@ class SignaturesTest < Minitest::Test
         )
           invariant weight ≥ 0
 
-          pure def depth → Integer
+          def depth → Integer
         end
 
         data Pair⟨out A, B < Comparable⟩(first :: A, second :: B) private new
-          pure def self.of(value :: Integer) → Pair⟨Integer, Integer⟩
+          def self.of(value :: Integer) → Pair⟨Integer, Integer⟩
         end
       PARFE
         type tree = Leaf | Node

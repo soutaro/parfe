@@ -590,6 +590,7 @@ module Parfe
 
 
 
+      check_not_pure
       if peek.type == :invariant
         unless @declaration_body
           raise syntax_error("`invariant` must be in a class body or after the condition of `while`".freeze, peek)
@@ -1718,7 +1719,7 @@ module Parfe
       when :yield then parse_yield
       when :super then parse_super
       when :new then parse_new
-      when :def, :private, :protected, :overridable, :abstract, :override, :redefine, :final, :pure, :trusted
+      when :def, :private, :protected, :overridable, :abstract, :override, :redefine, :final, :trusted
         parse_modified_declaration
       when :class
         parse_class(start, :public)
@@ -2588,6 +2589,20 @@ module Parfe
 
     # --- Declarations
 
+    # `pure def` is how a method that changes nothing was written
+    private def check_not_pure
+
+
+
+      token = peek
+      unless token.type == :identifier && token.value == "pure".freeze
+        return
+      end
+      if [:def, :private, :protected, :overridable, :abstract, :override, :redefine, :final, :trusted].freeze.include?(peek_second(:expr_beg).type)
+        raise syntax_error("a method is not marked `pure`: one without `modifies` changes nothing, so write `def`".freeze, token)
+      end
+    end
+
     # `def`, and the declarations after `private` and the method modifiers
     private def parse_modified_declaration
 
@@ -2598,7 +2613,6 @@ module Parfe
       visibility = :public
       modifier = nil
       marked_final = false
-      marked_pure = false
       marked_trusted = false
 
       _remaining_before_loop = remaining
@@ -2625,8 +2639,6 @@ module Parfe
             end
         when :final
           marked_final = true
-        when :pure
-          marked_pure = true
         when :trusted
           marked_trusted = true
         else
@@ -2635,14 +2647,12 @@ module Parfe
         advance
       end
 
-      if marked_trusted && !marked_pure
-        raise syntax_error("`trusted` is for `pure`: write `trusted pure def`".freeze, peek)
-      end
+      check_not_pure
       if peek.type == :def
-        return parse_def(start, visibility, modifier, marked_final, marked_pure, marked_trusted)
+        return parse_def(start, visibility, modifier, marked_final, marked_trusted)
       end
 
-      if modifier || marked_final || marked_pure
+      if modifier || marked_final || marked_trusted
         raise expected("`def`".freeze)
       end
       if visibility == :public
@@ -2660,7 +2670,7 @@ module Parfe
       end
     end
 
-    private def parse_def(start, visibility, modifier, marked_final, marked_pure, marked_trusted)
+    private def parse_def(start, visibility, modifier, marked_final, marked_trusted)
 
 
 
@@ -2703,7 +2713,7 @@ module Parfe
         return_type = parse_type
       end
 
-      # `pure def balance → Integer ≜ signed_sum(entries)`
+      # `def balance → Integer ≜ signed_sum(entries)`
       formula = nil
       if peek.type == :"≜"
         if @in_extern
@@ -2761,7 +2771,6 @@ module Parfe
         visibility: visibility,
         modifier: modifier,
         final: marked_final,
-        pure: marked_pure,
         trusted: marked_trusted,
         type_parameters: type_parameters,
         type_parameters_location: type_parameters_location,

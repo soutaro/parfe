@@ -251,7 +251,7 @@ module Parfe
       end
 
       # Whether the members have one that is equal to the type, which the table has where there are many
-      private pure def self.known?(parts :: view Array⟨member⟩, seen :: view Hash⟨ty, bool⟩, large :: bool, part :: member) → bool
+      private def self.known?(parts :: view Array⟨member⟩, seen :: view Hash⟨ty, bool⟩, large :: bool, part :: member) → bool
         ensures parts.size = 0 ⇒ ¬result
         if parts.size == 0
           return false

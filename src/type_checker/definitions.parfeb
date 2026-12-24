@@ -66,7 +66,7 @@ module Parfe
     )
 
       # The method of one of the overloads, with its declaration
-      pure def overload(index :: Integer) → MethodDefinition
+      def overload(index :: Integer) → MethodDefinition
         let nodes = overload_nodes
         let found = overloads[index]
         unless nodes && found
@@ -75,8 +75,18 @@ module Parfe
         with(overloads: [found].freeze, node: nodes[index], overload_nodes: nil)
       end
 
+      # Whether a call of the method changes nothing that was there before it, but the objects that it is given for good:
+      # it has no `modifies`, and it is not `initialize`, which makes its object, or the writer of an attribute
+      def unchanging? → bool
+        if attribute
+          return !name.to_s.end_with?("=")
+        end
+        let nodes = overload_nodes || [node]
+        (singleton || name != :initialize) && nodes.all? { |found| !found.nil? && found.contract.none? { |clause| clause.is_a?(AST::ModifiesNode) } }
+      end
+
       # The method as it is declared, without its body
-      pure def outline → MethodDefinition
+      def outline → MethodDefinition
         let declared = node
         unless declared && declared.body
           return self
@@ -131,7 +141,7 @@ module Parfe
       scopes :: frozen Array⟨Environment::Scope⟩
     )
       # The lemma as it is stated, without its proof
-      pure def outline → LemmaDefinition
+      def outline → LemmaDefinition
         node.body ? with(node: node.with(body: new AST::ElidedNode(location: node.location))) : self
       end
     end
@@ -186,7 +196,7 @@ module Parfe
       fields = [] :: frozen Array⟨FieldDefinition⟩
     )
       # With a method of `def`, which is an overload of the method before it in `extern`
-      pure def with_method(method :: MethodDefinition, node :: AST::DefNode) → ClassDefinition
+      def with_method(method :: MethodDefinition, node :: AST::DefNode) → ClassDefinition
         let table = node.singleton ? singleton_methods : methods
         let existing = table[method.name]
         let existing_node = existing ? existing.node : nil
@@ -200,25 +210,25 @@ module Parfe
       end
 
       # With a method that the class does not write with `def`: a reader, a writer, and the methods of `data`
-      pure def with_defined(method :: MethodDefinition) → ClassDefinition
+      def with_defined(method :: MethodDefinition) → ClassDefinition
         with(methods: methods.merge({ method.name => method }))
       end
 
-      pure def with_instance_variable(variable :: InstanceVariable) → ClassDefinition
+      def with_instance_variable(variable :: InstanceVariable) → ClassDefinition
         with(instance_variables: instance_variables.merge({ variable.name => variable }))
       end
 
-      pure def with_model(declared_model :: Model) → ClassDefinition
+      def with_model(declared_model :: Model) → ClassDefinition
         with(models: models.merge({ declared_model.name => declared_model }))
       end
 
       # The instance type with its own type parameters
-      pure def self_type → Types::ClassInstance
+      def self_type → Types::ClassInstance
         new Types::ClassInstance(name: name, arguments: type_parameters.map { |parameter| new Types::Variable(name: parameter.name) })
       end
 
       # The class as it is declared, with its methods without their bodies
-      pure def outline → ClassDefinition
+      def outline → ClassDefinition
         with(
           methods: methods.transform_values { |method| method.outline },
           singleton_methods: singleton_methods.transform_values { |method| method.outline }
@@ -240,7 +250,7 @@ module Parfe
       dispatching :: Shared::Table⟨[bool, frozen Array⟨Symbol⟩], frozen Array⟨ClassDefinition⟩⟩
     )
       # Memos that have nothing
-      pure def self.empty → Memos
+      def self.empty → Memos
         new Memos(
           ancestors: new Shared::Table⟨Types::ClassInstance, frozen Array⟨Types::ClassInstance⟩⟩(),
           supertypes: new Shared::Table⟨Types::ClassInstance, frozen Array⟨Types::ClassInstance⟩⟩(),
@@ -269,7 +279,7 @@ module Parfe
       memos :: Memos
     )
       # Tables that have nothing
-      pure def self.empty → Tables
+      def self.empty → Tables
         new Tables(
           classes: new Shared::Table⟨frozen Array⟨Symbol⟩, ClassDefinition⟩(),
           aliases: new Shared::Table⟨frozen Array⟨Symbol⟩, AliasDefinition⟩(),
@@ -350,12 +360,12 @@ module Parfe
         @differences_checked = differences_checked
       end
 
-      pure def private_type?(name :: view Array⟨Symbol⟩) → bool
+      def private_type?(name :: view Array⟨Symbol⟩) → bool
         @private_types.key?(name)
       end
 
       # A private type is seen in the lexical scope of the namespace that declares it
-      pure def visible?(name :: view Array⟨Symbol⟩, scopes :: view Array⟨Environment::Scope⟩) → bool
+      def visible?(name :: view Array⟨Symbol⟩, scopes :: view Array⟨Environment::Scope⟩) → bool
         unless private_type?(name)
           return true
         end
@@ -366,12 +376,12 @@ module Parfe
       attr_reader :environment, :diagnostics, :self_givers, :memos
 
       # The type of the constant at the absolute path
-      pure def constant(path :: view Array⟨Symbol⟩) → Types::ty?
+      def constant(path :: view Array⟨Symbol⟩) → Types::ty?
         @constants[path]
       end
 
       # The classes of `extern` that have models: their objects have states, which the models read
-      pure def observed_classes → frozen Array⟨frozen Array⟨Symbol⟩⟩
+      def observed_classes → frozen Array⟨frozen Array⟨Symbol⟩⟩
         let modeled = @classes.values.select do |definition|
           let declaration = definition.models.empty? ? nil : @environment.declaration(definition.name)
           declaration ? declaration.extern : false
@@ -380,28 +390,28 @@ module Parfe
       end
 
       # The others see the classes as views
-      pure def class_definitions → fresh Array⟨ClassDefinition⟩
+      def class_definitions → fresh Array⟨ClassDefinition⟩
         @classes.values
       end
 
-      pure def class_count → Integer
+      def class_count → Integer
         @classes.size
       end
 
-      pure def class_definition(name :: view Array⟨Symbol⟩) → ClassDefinition?
+      def class_definition(name :: view Array⟨Symbol⟩) → ClassDefinition?
         @classes[name]
       end
 
-      pure def alias_definition(name :: view Array⟨Symbol⟩) → AliasDefinition?
+      def alias_definition(name :: view Array⟨Symbol⟩) → AliasDefinition?
         @aliases[name]
       end
 
-      pure def measure_definitions → fresh Array⟨MeasureDefinition⟩
+      def measure_definitions → fresh Array⟨MeasureDefinition⟩
         @measures.values
       end
 
       # The measure of the name, which is looked up like a type alias: in each namespace and then in its imports
-      pure def resolve_measure(name :: Symbol, scopes :: view Array⟨Environment::Scope⟩) → MeasureDefinition?
+      def resolve_measure(name :: Symbol, scopes :: view Array⟨Environment::Scope⟩) → MeasureDefinition?
         scopes.each do |scope|
           let path = scope.namespace + [name]
           if @measures.key?(path)
@@ -415,17 +425,17 @@ module Parfe
         nil
       end
 
-      pure def lemma_definitions → fresh Array⟨LemmaDefinition⟩
+      def lemma_definitions → fresh Array⟨LemmaDefinition⟩
         @lemmas.values
       end
 
       # The lemma at the absolute path
-      pure def lemma_definition(name :: view Array⟨Symbol⟩) → LemmaDefinition?
+      def lemma_definition(name :: view Array⟨Symbol⟩) → LemmaDefinition?
         @lemmas[name]
       end
 
       # The lemma of the name, which is looked up as a measure is
-      pure def resolve_lemma(name :: Symbol, scopes :: view Array⟨Environment::Scope⟩) → LemmaDefinition?
+      def resolve_lemma(name :: Symbol, scopes :: view Array⟨Environment::Scope⟩) → LemmaDefinition?
         scopes.each do |scope|
           let path = scope.namespace + [name]
           if @lemmas.key?(path)
@@ -439,16 +449,16 @@ module Parfe
         nil
       end
 
-      pure def top_scopes → frozen Array⟨Environment::Scope⟩
+      def top_scopes → frozen Array⟨Environment::Scope⟩
         [new Environment::Scope(namespace: [], imports: {})].freeze
       end
 
-      pure def error(message :: frozen String, location :: Location) → void
+      def error(message :: frozen String, location :: Location) → void
         @diagnostics << new Diagnostic(message: message, location: location)
       end
 
       # The tables of the definitions
-      private pure def tables → Tables
+      private def tables → Tables
         new Tables(
           classes: @classes, aliases: @aliases, measures: @measures, lemmas: @lemmas, constants: @constants, private_types: @private_types,
           alias_types: @alias_types, supertype_names: @supertype_names, subtype_names: @subtype_names, memos: @memos
@@ -458,7 +468,7 @@ module Parfe
       # The definitions of the same declarations with no error reported: they report the errors of the types that are
       # read with them, those that are reported here too. So what a check that begins with them finds is what it finds
       # whatever was checked before it.
-      pure def fresh → Definitions
+      def fresh → Definitions
         new Definitions(@environment, @linkage, tables, @self_givers, @differences_checked)
       end
 
@@ -473,7 +483,7 @@ module Parfe
       # lemmas without their proofs, with no links to them, and what is read from the bodies where the declarations are
       # read, the classes whose methods give `self`, is as it was read. The check of a body or of a proof reads them and
       # the code that it checks, so what it finds is the same whatever the other bodies and proofs are.
-      pure def outline → Definitions
+      def outline → Definitions
         let classes = new Shared::Table⟨frozen Array⟨Symbol⟩, ClassDefinition⟩()
         @classes.values.each { |definition| classes[definition.name] = definition.outline }
         let lemmas = new Shared::Table⟨frozen Array⟨Symbol⟩, LemmaDefinition⟩()
@@ -485,7 +495,7 @@ module Parfe
       # of the declarations only do not have, and not what is found when they are read, as the errors, the types of the
       # aliases, which are of the declarations, the ancestors of the classes that the differences read, and the memos of
       # the checks
-      pure def contents → frozen Array⟨unknown⟩
+      def contents → frozen Array⟨unknown⟩
         [@environment, @classes, @aliases, @measures, @lemmas, @constants, @private_types, @self_givers]
       end
 
@@ -569,12 +579,12 @@ module Parfe
         declare(body, name, inner_scopes(name, scopes))
       end
 
-      pure def inner_scopes(name :: view Array⟨Symbol⟩, scopes :: view Array⟨Environment::Scope⟩) → frozen Array⟨Environment::Scope⟩
+      def inner_scopes(name :: view Array⟨Symbol⟩, scopes :: view Array⟨Environment::Scope⟩) → frozen Array⟨Environment::Scope⟩
         [new Environment::Scope(namespace: name.dup, imports: {})] + scopes
       end
 
       # `import A::B` adds `B` to the innermost scope
-      pure def with_import(node :: AST::ImportNode, scopes :: frozen Array⟨Environment::Scope⟩) → frozen Array⟨Environment::Scope⟩
+      def with_import(node :: AST::ImportNode, scopes :: frozen Array⟨Environment::Scope⟩) → frozen Array⟨Environment::Scope⟩
         let names, absolute = constant_names(node.namespace)
         let base = @environment.resolve(names, absolute, scopes)
         unless base
@@ -591,7 +601,7 @@ module Parfe
       end
 
       # The names of `A::B` and whether it starts with `::`
-      pure def constant_names(node :: AST::ConstantPathNode | AST::ConstantReadNode) → [frozen Array⟨Symbol⟩, bool]
+      def constant_names(node :: AST::ConstantPathNode | AST::ConstantReadNode) → [frozen Array⟨Symbol⟩, bool]
         let names = new Array⟨Symbol⟩()
         var current = node :: AST::node?
         while current.is_a?(AST::ConstantPathNode)
@@ -668,7 +678,7 @@ module Parfe
 
       # Where the class or the module of `extern` at the path is declared first, with its members, when the declaration
       # at the location, of the body, is another one with members, which adds its methods to it
-      private pure def added_to(name :: frozen Array⟨Symbol⟩, location :: Location, body :: AST::StatementsNode) → Location?
+      private def added_to(name :: frozen Array⟨Symbol⟩, location :: Location, body :: AST::StatementsNode) → Location?
         let declaration = @environment.declaration(name)
         unless declaration && declaration.extern && declaration.definition && declaration.location != location
           return nil
@@ -690,7 +700,7 @@ module Parfe
 
       # A declaration of `extern` that adds to a class writes the type parameters of the class as its first declaration
       # has them, whose bounds are written there
-      private pure def check_added_parameters(name :: frozen Array⟨Symbol⟩, parameters :: view Array⟨AST::TypeParameterNode⟩, added :: Added) → void
+      private def check_added_parameters(name :: frozen Array⟨Symbol⟩, parameters :: view Array⟨AST::TypeParameterNode⟩, added :: Added) → void
         let declared = @classes.fetch(name).type_parameters
         var same = declared.size == parameters.size
         var index = 0
@@ -720,7 +730,7 @@ module Parfe
 
       # The type parameters with their upper bounds, which can refer to the parameters. A parameter whose bound is the
       # parameter itself, through the bounds of the others, has no bound.
-      private pure def type_parameters(nodes :: view Array⟨AST::TypeParameterNode⟩, context :: TypeContext) → fresh Array⟨TypeParameter⟩
+      private def type_parameters(nodes :: view Array⟨AST::TypeParameterNode⟩, context :: TypeContext) → fresh Array⟨TypeParameter⟩
         let bounds = new Hash⟨Symbol, Types::ty⟩()
         nodes.each do |node|
           let bound = node.upper_bound
@@ -755,7 +765,7 @@ module Parfe
       end
 
       # The type variables that a value of the type can be a value of: the type itself, and the members of a union
-      private pure def bound_variables(subject :: Types::ty, depth = DEPTH :: Integer) → fresh Array⟨Symbol⟩
+      private def bound_variables(subject :: Types::ty, depth = DEPTH :: Integer) → fresh Array⟨Symbol⟩
         decreases depth
         if depth <= 0
           return new Array⟨Symbol⟩()
@@ -942,7 +952,7 @@ module Parfe
       end
 
       # What a declaration of `extern` adds to a class that another one declares: methods, and what a body nests
-      private pure def addition?(statement :: AST::node) → bool
+      private def addition?(statement :: AST::node) → bool
         statement.is_a?(AST::DefNode) || statement.is_a?(AST::ConstantDeclarationNode) || Environment.nested?(statement)
       end
 
@@ -964,7 +974,7 @@ module Parfe
         @differences.truncate(0).each { |difference, location| check_difference(difference, location) }
       end
 
-      private pure def check_difference(difference :: Types::Alias, location :: Location) → void
+      private def check_difference(difference :: Types::Alias, location :: Location) → void
         let message = difference(difference, [difference], DEPTH).message
         if message
           error(message, location)
@@ -973,13 +983,13 @@ module Parfe
 
       # The names of the classes and the modules that a class is a subtype of, as `Subtyping#supertypes` has them: a
       # class with a `redefine` method is not a subtype of its superclass, but it is an `Object`
-      pure def supertype_names(name :: view Array⟨Symbol⟩) → view Array⟨frozen Array⟨Symbol⟩⟩
+      def supertype_names(name :: view Array⟨Symbol⟩) → view Array⟨frozen Array⟨Symbol⟩⟩
         @supertype_names[name] || collect_supertype_names(name, DEPTH)
       end
 
       # A class that inherits itself, which is an error of its declaration, has the names that are found as deep as
       # `depth`
-      private pure def collect_supertype_names(name :: view Array⟨Symbol⟩, depth :: Integer) → fresh Array⟨frozen Array⟨Symbol⟩⟩
+      private def collect_supertype_names(name :: view Array⟨Symbol⟩, depth :: Integer) → fresh Array⟨frozen Array⟨Symbol⟩⟩
         decreases depth
         let names = new Array⟨frozen Array⟨Symbol⟩⟩()
         names << name.dup.freeze
@@ -1011,7 +1021,7 @@ module Parfe
       # A member of a class is taken away with its subclasses; one whose values are only some of those of a member
       # taken away, as `Object ∖ nil` or `Symbol ∖ :a`, is an error, as a type without negation cannot write the rest.
       # `expanding` has the aliases expanded around it, of which an alias of its members would be a cycle.
-      private pure def difference(subject :: Types::Alias, expanding :: view Array⟨Types::Alias⟩, depth :: Integer) → Split
+      private def difference(subject :: Types::Alias, expanding :: view Array⟨Types::Alias⟩, depth :: Integer) → Split
         decreases depth, 1, subject
         let ty = subject.arguments.fetch(0)
         let removed = subject.arguments.fetch(1)
@@ -1052,7 +1062,7 @@ module Parfe
 
       # The members of the type, with the aliases expanded, or nil where an alias is a member of itself, or where the
       # aliases are deeper than `depth`
-      private pure def flat_members(subject :: Types::ty, expanding :: view Array⟨Types::Alias⟩, depth :: Integer) → fresh Array⟨Types::ty⟩ | nil
+      private def flat_members(subject :: Types::ty, expanding :: view Array⟨Types::Alias⟩, depth :: Integer) → fresh Array⟨Types::ty⟩ | nil
         decreases depth, 0, subject
         case subject
         when Types::Alias
@@ -1084,7 +1094,7 @@ module Parfe
       end
 
       # The classes of the values of a member of a difference, or nil of one of any class
-      private pure def value_classes(member :: Types::ty) → fresh Array⟨Types::ClassInstance⟩ | nil
+      private def value_classes(member :: Types::ty) → fresh Array⟨Types::ClassInstance⟩ | nil
         decreases member
         case member
         when Types::ClassInstance
@@ -1111,7 +1121,7 @@ module Parfe
       end
 
       # How much of the values of a member a member of the removed type takes: `:all`, `:some`, or `:none`
-      private pure def removal(member :: Types::ty, classes :: view Array⟨Types::ClassInstance⟩, away :: Types::ty) → :all | :none | :some
+      private def removal(member :: Types::ty, classes :: view Array⟨Types::ClassInstance⟩, away :: Types::ty) → :all | :none | :some
         let base = member.is_a?(Types::Refinement) ? member.base : member
         let away_classes =
           case away
@@ -1156,7 +1166,7 @@ module Parfe
       end
 
       # Whether a class of the program has both as ancestors
-      private pure def sharing_class?(left :: Types::ClassInstance, right :: Types::ClassInstance) → bool
+      private def sharing_class?(left :: Types::ClassInstance, right :: Types::ClassInstance) → bool
         if supertype_names(right.name).include?(left.name)
           return true
         end
@@ -1210,7 +1220,7 @@ module Parfe
       end
 
       # The type of the model of the object, of a class of `extern`, or nil where its class has no model of the name
-      private pure def extern_model(object :: Types::ty, name :: Symbol) → Types::ty?
+      private def extern_model(object :: Types::ty, name :: Symbol) → Types::ty?
         unless object.is_a?(Types::ClassInstance)
           return nil
         end
@@ -1229,7 +1239,7 @@ module Parfe
       end
 
       # The model of the object in the instance variable that the model without `->` is, as the entries of a `Hash`
-      private pure def whole_part(object :: Types::ty, declared_model :: Model) → Symbol?
+      private def whole_part(object :: Types::ty, declared_model :: Model) → Symbol?
         let declared = declared_model.type
         if declared.nil? || declared_model.member
           return nil
@@ -1241,7 +1251,7 @@ module Parfe
       end
 
       # Whether the sequence is of the elements of the `Array`: `seq⟨T⟩` of `Array⟨T⟩`
-      private pure def elements_of?(sequence :: Types::ty, array :: Types::ty) → bool
+      private def elements_of?(sequence :: Types::ty, array :: Types::ty) → bool
         sequence.is_a?(Types::ClassInstance) && sequence.name == [:seq] && array.is_a?(Types::ClassInstance) && array.name == [:Array] &&
           sequence.arguments == array.arguments
       end
@@ -1249,7 +1259,7 @@ module Parfe
       # Whether the map is of the entries of the `Hash`, `map⟨K, V⟩` of `Hash⟨K, V⟩`, with `seq⟨T⟩` for keys that the
       # hash finds by their contents, as `map⟨seq⟨Symbol⟩, V⟩` of `Hash⟨frozen Array⟨Symbol⟩, V⟩`, or the set of the
       # members of the `Set`, `set⟨T⟩` of `Set⟨T⟩`
-      private pure def entries_of?(map :: Types::ty, hash :: Types::ty) → bool
+      private def entries_of?(map :: Types::ty, hash :: Types::ty) → bool
         unless map.is_a?(Types::ClassInstance) && hash.is_a?(Types::ClassInstance)
           return false
         end
@@ -1262,12 +1272,12 @@ module Parfe
       end
 
       # The type without `own` and `unique`, which a model does not say
-      private pure def shared(subject :: Types::ty) → Types::ty
+      private def shared(subject :: Types::ty) → Types::ty
         subject.is_a?(Types::ClassInstance) && (subject.ownership == :own || subject.ownership == :unique) ? subject.with(ownership: nil) : subject
       end
 
       # The instance variable of the model of the class, or nil when the class has no model of the name
-      pure def model_variable(path :: view Array⟨Symbol⟩, name :: Symbol) → Symbol?
+      def model_variable(path :: view Array⟨Symbol⟩, name :: Symbol) → Symbol?
         var definition = @classes[path]
         # A class that inherits itself, which is an error of its declaration, is read as deep as the ancestors are
         var depth = DEPTH
@@ -1313,7 +1323,7 @@ module Parfe
 
       # The type of an instance variable as its reader gives it: the object of one of `unique T` stays where it is, and
       # is only read
-      private pure def reading(subject :: Types::ty) → Types::ty
+      private def reading(subject :: Types::ty) → Types::ty
         decreases subject
         case subject
         when Types::Union
@@ -1326,7 +1336,7 @@ module Parfe
       end
 
       # A reader or a writer that a specification declares has the type of its declaration
-      private pure def check_declared_attribute(definition :: ClassDefinition, attribute :: MethodDefinition, argument :: AST::SymbolNode) → void
+      private def check_declared_attribute(definition :: ClassDefinition, attribute :: MethodDefinition, argument :: AST::SymbolNode) → void
         let declared = definition.methods[attribute.name]
         let node = declared ? declared.node : nil
         if declared && node && node.body.nil? && declared.overloads != attribute.overloads
@@ -1338,17 +1348,17 @@ module Parfe
         end
       end
 
-      private pure def method_with_type(name :: Symbol, owner :: frozen Array⟨Symbol⟩, singleton :: bool, visibility :: :private | :protected | :public, method_type :: MethodType) → MethodDefinition
+      private def method_with_type(name :: Symbol, owner :: frozen Array⟨Symbol⟩, singleton :: bool, visibility :: :private | :protected | :public, method_type :: MethodType) → MethodDefinition
         new MethodDefinition(name: name, owner: owner, singleton: singleton, visibility: visibility, overloads: [method_type], node: nil)
       end
 
       # A method with positional parameters and no block
-      pure def simple_method(requireds :: frozen Array⟨Types::ty⟩, return_type :: Types::ty) → MethodType
+      def simple_method(requireds :: frozen Array⟨Types::ty⟩, return_type :: Types::ty) → MethodType
         let parameters = new Parameters(requireds: requireds, optionals: [], rest: nil, required_keywords: {}, optional_keywords: {}, keyword_rest: nil)
         new MethodType(type_parameters: [], parameters: parameters, block: nil, return_type: return_type, raises: [])
       end
 
-      private pure def method_definition(node :: AST::DefNode, owner :: frozen Array⟨Symbol⟩, context :: TypeContext) → MethodDefinition
+      private def method_definition(node :: AST::DefNode, owner :: frozen Array⟨Symbol⟩, context :: TypeContext) → MethodDefinition
         let inner = context.with(variables: context.variables + node.type_parameters.map { |parameter| parameter.name })
         let type_parameters = type_parameters(node.type_parameters, inner)
         let return_type = node.return_type
@@ -1372,7 +1382,7 @@ module Parfe
       end
 
       # The checked exceptions in the `raises` clauses of the method
-      private pure def raised_types(node :: AST::DefNode) → fresh Array⟨AST::Types::Name⟩
+      private def raised_types(node :: AST::DefNode) → fresh Array⟨AST::Types::Name⟩
         let types = new Array⟨AST::Types::Name⟩()
         node.contract.each do |clause|
           if clause.is_a?(AST::RaisesNode)
@@ -1382,7 +1392,7 @@ module Parfe
         types
       end
 
-      private pure def parameters_type(node :: AST::ParametersNode?, context :: TypeContext) → Parameters
+      private def parameters_type(node :: AST::ParametersNode?, context :: TypeContext) → Parameters
         let requireds = new Array⟨Types::ty⟩()
         let optionals = new Array⟨Types::ty⟩()
         var rest = nil :: Types::ty?
@@ -1423,7 +1433,7 @@ module Parfe
         )
       end
 
-      private pure def block_type(definition :: AST::DefNode, context :: TypeContext) → Block?
+      private def block_type(definition :: AST::DefNode, context :: TypeContext) → Block?
         let node = definition.parameters
         let parameter = node ? node.block : nil
         let keeps = new Array⟨AST::KeepsNode⟩()
@@ -1463,7 +1473,7 @@ module Parfe
 
       # `blk takes elements, object` names the block of the method once, and gives as many of its parameters as it has
       # or fewer, the first ones
-      private pure def check_takes(definition :: AST::DefNode, parameter :: AST::BlockParameterNode, function :: Types::Function, takes :: view Array⟨AST::TakesNode⟩) → void
+      private def check_takes(definition :: AST::DefNode, parameter :: AST::BlockParameterNode, function :: Types::Function, takes :: view Array⟨AST::TakesNode⟩) → void
         takes.each_with_index do |clause, index|
           if clause.block != parameter.name
             error("the block of `#{definition.name}` is `#{parameter.name}`: write `#{parameter.name} takes`", clause.block_location)
@@ -1477,7 +1487,7 @@ module Parfe
       end
 
       # `blk leaves ensures φ` names the block of the method, which runs while the method does
-      private pure def check_leaves(definition :: AST::DefNode, parameter :: AST::BlockParameterNode, leaves :: view Array⟨AST::LeavesNode⟩) → void
+      private def check_leaves(definition :: AST::DefNode, parameter :: AST::BlockParameterNode, leaves :: view Array⟨AST::LeavesNode⟩) → void
         leaves.each do |clause|
           if clause.block != parameter.name
             error("the block of `#{definition.name}` is `#{parameter.name}`: write `#{parameter.name} leaves`", clause.block_location)
@@ -1490,7 +1500,7 @@ module Parfe
       end
 
       # The objects of `blk keeps self, xs`, which the block of the method does not change each time it is called
-      private pure def kept_objects(definition :: AST::DefNode, parameter :: AST::BlockParameterNode, keeps :: view Array⟨AST::KeepsNode⟩) → frozen Array⟨KeptObject⟩
+      private def kept_objects(definition :: AST::DefNode, parameter :: AST::BlockParameterNode, keeps :: view Array⟨AST::KeepsNode⟩) → frozen Array⟨KeptObject⟩
         let kept = new Array⟨KeptObject⟩()
         keeps.each do |clause|
           if clause.block != parameter.name
@@ -1516,7 +1526,7 @@ module Parfe
         kept.dup
       end
 
-      private pure def kept_object(definition :: AST::DefNode, target :: AST::Spec::Self | AST::Spec::Variable) → KeptObject?
+      private def kept_object(definition :: AST::DefNode, target :: AST::Spec::Self | AST::Spec::Variable) → KeptObject?
         if target.is_a?(AST::Spec::Self)
           return new KeptObject(name: :self, index: nil)
         end
@@ -1539,7 +1549,7 @@ module Parfe
         keyword ? new KeptObject(name: target.name, index: nil) : nil
       end
 
-      private pure def parameter_type(node :: AST::Types::node?, location :: Location, context :: TypeContext) → Types::ty
+      private def parameter_type(node :: AST::Types::node?, location :: Location, context :: TypeContext) → Types::ty
         unless node
           error("the parameter needs its type: `#{location.text} :: T`", location)
           return new Types::Invalid()
@@ -1548,7 +1558,7 @@ module Parfe
       end
 
       # `T` of `*rest :: Array⟨T⟩`
-      private pure def element_type(array :: Types::ty) → Types::ty
+      private def element_type(array :: Types::ty) → Types::ty
         if array.is_a?(Types::ClassInstance) && array.name == [:Array] && array.arguments.size == 1
           array.arguments.fetch(0)
         else
@@ -1557,7 +1567,7 @@ module Parfe
       end
 
       # `T` of `**opts :: Hash⟨Symbol, T⟩`
-      private pure def value_type(hash :: Types::ty) → Types::ty
+      private def value_type(hash :: Types::ty) → Types::ty
         if hash.is_a?(Types::ClassInstance) && hash.name == [:Hash] && hash.arguments.size == 2
           hash.arguments.fetch(1)
         else
@@ -1567,7 +1577,7 @@ module Parfe
 
       # `MAX = 100 :: Integer`. A literal of a number, a string, a symbol, a regexp, `true`, or `false` tells the type,
       # and a string literal is frozen, as an interpolation is not.
-      private pure def constant_type(node :: AST::ConstantWriteNode, scopes :: frozen Array⟨Environment::Scope⟩) → Types::ty
+      private def constant_type(node :: AST::ConstantWriteNode, scopes :: frozen Array⟨Environment::Scope⟩) → Types::ty
         let value = node.value
         case value
         when AST::AnnotationNode
@@ -1593,7 +1603,7 @@ module Parfe
         end
       end
 
-      pure def nilable?(subject :: Types::ty, depth = DEPTH :: Integer) → bool
+      def nilable?(subject :: Types::ty, depth = DEPTH :: Integer) → bool
         decreases depth
         if depth <= 0
           return false
@@ -1613,7 +1623,7 @@ module Parfe
       # --- Types
 
       # The type of the syntax, with the names resolved
-      pure def resolve(node :: AST::Types::node, context :: TypeContext) → Types::ty
+      def resolve(node :: AST::Types::node, context :: TypeContext) → Types::ty
         decreases node, 2
         case node
         when AST::Types::Name
@@ -1661,7 +1671,7 @@ module Parfe
         end
       end
 
-      private pure def resolve_name(node :: AST::Types::Name, context :: TypeContext) → Types::ty
+      private def resolve_name(node :: AST::Types::Name, context :: TypeContext) → Types::ty
         decreases node, 1
         let resolved = resolve_plain_name(node, context)
         let ownership = node.ownership
@@ -1684,7 +1694,7 @@ module Parfe
         resolved.with(ownership: node.ownership)
       end
 
-      private pure def resolve_plain_name(node :: AST::Types::Name, context :: TypeContext) → Types::ty
+      private def resolve_plain_name(node :: AST::Types::Name, context :: TypeContext) → Types::ty
         decreases node, 0
         let path = node.path
         let arguments = node.arguments.map { |argument| resolve(argument, context) }
@@ -1734,14 +1744,14 @@ module Parfe
         end
       end
 
-      pure def check_visible(name :: view Array⟨Symbol⟩, location :: Location, scopes :: view Array⟨Environment::Scope⟩) → void
+      def check_visible(name :: view Array⟨Symbol⟩, location :: Location, scopes :: view Array⟨Environment::Scope⟩) → void
         unless visible?(name, scopes)
           error("`#{name.join("::")}` is private in `#{name.take(name.size - 1).join("::")}`", location)
         end
       end
 
       # A public method of a public class, or a public field of a public data, cannot have a private type
-      private pure def check_public_signature(owner :: view Array⟨Symbol⟩, member :: view String, types :: view Array⟨Types::ty⟩, location :: Location) → void
+      private def check_public_signature(owner :: view Array⟨Symbol⟩, member :: view String, types :: view Array⟨Types::ty⟩, location :: Location) → void
         if private_type?(owner)
           return
         end
@@ -1752,7 +1762,7 @@ module Parfe
       end
 
       # The types in a method type
-      private pure def method_types(method_type :: MethodType) → fresh Array⟨Types::ty⟩
+      private def method_types(method_type :: MethodType) → fresh Array⟨Types::ty⟩
         let parameters = method_type.parameters
         let types = parameters.requireds + parameters.optionals + parameters.required_keywords.values + parameters.optional_keywords.values
         let rest = parameters.rest
@@ -1762,7 +1772,7 @@ module Parfe
       end
 
       # A type alias is looked up like a constant: in each namespace and then in its imports
-      private pure def resolve_alias(path :: view Array⟨Symbol⟩, absolute :: bool, scopes :: view Array⟨Environment::Scope⟩) → frozen Array⟨Symbol⟩?
+      private def resolve_alias(path :: view Array⟨Symbol⟩, absolute :: bool, scopes :: view Array⟨Environment::Scope⟩) → frozen Array⟨Symbol⟩?
         if path.size > 1
           let namespace = @environment.resolve(path.take(path.size - 1), absolute, scopes)
           let name = namespace ? namespace + [path.fetch(-1)] : nil
@@ -1787,7 +1797,7 @@ module Parfe
       # The type of what an instance variable of the type takes. One of `own T` takes a new object only, as a parameter
       # of `own T` does from another object: an object that is of the representation already, in another instance
       # variable or in a parameter, stays where it is, so that no two instance variables of `own` have the same object.
-      pure def taking(subject :: Types::ty, depth = DEPTH :: Integer) → Types::ty
+      def taking(subject :: Types::ty, depth = DEPTH :: Integer) → Types::ty
         decreases depth
         if depth <= 0
           return subject
@@ -1823,7 +1833,7 @@ module Parfe
       # The members of a type, with the members of its aliases and of its unions, and, where `plain`, without the
       # refinements, whose bases are their members. An alias whose type is itself, which is an error of its
       # declaration, is a member after `DEPTH` aliases.
-      pure def members(subject :: Types::ty, plain = false :: bool, depth = DEPTH :: Integer) → fresh Array⟨Types::ty⟩
+      def members(subject :: Types::ty, plain = false :: bool, depth = DEPTH :: Integer) → fresh Array⟨Types::ty⟩
         decreases depth
         if depth <= 0
           return ([subject] :: frozen Array⟨Types::ty⟩).dup
@@ -1841,7 +1851,7 @@ module Parfe
       end
 
       # The type of the alias, with its type arguments
-      pure def expand(alias_type :: Types::Alias) → Types::ty
+      def expand(alias_type :: Types::Alias) → Types::ty
         if alias_type.name == Types::DIFFERENCE
           return difference(alias_type, [alias_type], DEPTH).type
         end
@@ -1849,7 +1859,7 @@ module Parfe
       end
 
       # The type of an alias that is not a difference
-      private pure def expand_alias(alias_type :: Types::Alias) → Types::ty
+      private def expand_alias(alias_type :: Types::Alias) → Types::ty
         let resolved = @alias_types[alias_type.name]
         let definition = @aliases[alias_type.name]
         unless resolved && definition

@@ -33,7 +33,7 @@ module Parfe
     # The directory where `check` keeps what it has proved, for the checks after it: `parfe` in the directory of
     # `XDG_CACHE_HOME`, or in `.cache` of the home directory. `variables` are those of the environment. It is nil
     # without a home directory.
-    pure def self.cache_directory(variables :: view Hash⟨frozen String, String⟩) → fresh String?
+    def self.cache_directory(variables :: view Hash⟨frozen String, String⟩) → fresh String?
       var caches = variables["XDG_CACHE_HOME"]
       unless caches && caches.start_with?("/")
         let home = variables["HOME"]

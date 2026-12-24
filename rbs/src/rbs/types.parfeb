@@ -868,7 +868,7 @@ module RBS
       end
 
       # How a key is written
-      private pure def written(key :: key) → view String
+      private def written(key :: key) → view String
         case key
         when Symbol then key.inspect
         when String then key.inspect
@@ -1761,7 +1761,7 @@ module RBS
       end
 
       # Whether the two literals are equal, as `==` says
-      private pure def same?(mine :: literal, theirs :: literal) → bool
+      private def same?(mine :: literal, theirs :: literal) → bool
         case mine
         when Symbol
           case theirs
@@ -1817,7 +1817,7 @@ module RBS
       end
 
       # How a literal is written
-      private pure def written(literal :: literal) → view String
+      private def written(literal :: literal) → view String
         case literal
         when Symbol then literal.inspect
         when String then literal.inspect

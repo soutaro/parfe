@@ -46,7 +46,7 @@ module Parfe
     # The values of the settings, of the types that they are read as
     module Settings
       # The settings, which are a hash
-      pure def self.table(value :: unknown) → view Hash⟨unknown, unknown⟩?
+      def self.table(value :: unknown) → view Hash⟨unknown, unknown⟩?
         case value
         when ::Hash
           value
@@ -56,7 +56,7 @@ module Parfe
       end
 
       # A value of the settings that is a string
-      pure def self.string(value :: unknown) → view String?
+      def self.string(value :: unknown) → view String?
         case value
         when ::String
           value
@@ -66,7 +66,7 @@ module Parfe
       end
 
       # A value of the settings that is a list of strings
-      pure def self.strings(value :: unknown) → fresh Array⟨view String⟩?
+      def self.strings(value :: unknown) → fresh Array⟨view String⟩?
         case value
         when ::Array
           let found = new Array⟨view String⟩()

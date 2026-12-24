@@ -51,7 +51,7 @@ module Parfe
     end
 
     # Whether the location is the first of its line
-    pure def self.first?(location :: Location) → bool
+    def self.first?(location :: Location) → bool
       let before = location.source.content.byteslice(location.start_pos - location.start_column, location.start_column)
       !before.nil? && before.strip.empty?
     end
@@ -80,28 +80,28 @@ module Parfe
 
     # --- Documents
 
-    private pure def text(string :: view String) → Formatter::Doc::doc
+    private def text(string :: view String) → Formatter::Doc::doc
       Formatter::Doc.text(string)
     end
 
-    private pure def concat(*parts :: Array⟨Formatter::Doc::doc | view String⟩) → Formatter::Doc::Concat
+    private def concat(*parts :: Array⟨Formatter::Doc::doc | view String⟩) → Formatter::Doc::Concat
       Formatter::Doc.concat(parts.map { |part| part.is_a?(String) ? text(part) : part })
     end
 
-    private pure def line → Formatter::Doc::doc
+    private def line → Formatter::Doc::doc
       Formatter::Doc.line
     end
 
-    private pure def softline → Formatter::Doc::doc
+    private def softline → Formatter::Doc::doc
       Formatter::Doc.softline
     end
 
-    private pure def hardline → Formatter::Doc::doc
+    private def hardline → Formatter::Doc::doc
       Formatter::Doc.hardline
     end
 
     # `(a, b)` that breaks into one element per line
-    private pure def list(opening :: view String, docs :: view Array⟨Formatter::Doc::doc⟩, closing :: view String) → Formatter::Doc::doc
+    private def list(opening :: view String, docs :: view Array⟨Formatter::Doc::doc⟩, closing :: view String) → Formatter::Doc::doc
       if docs.empty?
         return text(opening + closing)
       end
@@ -110,12 +110,12 @@ module Parfe
     end
 
     # `(a, b)` in one line
-    private pure def flat_list(opening :: view String, docs :: view Array⟨Formatter::Doc::doc⟩, closing :: view String) → Formatter::Doc::doc
+    private def flat_list(opening :: view String, docs :: view Array⟨Formatter::Doc::doc⟩, closing :: view String) → Formatter::Doc::doc
       concat(opening, Formatter::Doc.join(docs, text(", ")), closing)
     end
 
     # The items one after another, with an empty line where the specification has lines between them
-    private pure def lines(items :: view Array⟨Item⟩) → Formatter::Doc::doc
+    private def lines(items :: view Array⟨Item⟩) → Formatter::Doc::doc
       let parts = new Array⟨Formatter::Doc::doc⟩()
       var last_line = nil :: Integer?
       items.each do |item|
@@ -132,7 +132,7 @@ module Parfe
     end
 
     # The document with the comment on the lines before the location, which documents what is there
-    private pure def item(location :: Location, doc :: Formatter::Doc::doc) → Item
+    private def item(location :: Location, doc :: Formatter::Doc::doc) → Item
       let parts = [doc].dup
       var first_line = location.start_line
       while first_line > 0 && Signatures.first?(location)
@@ -284,7 +284,7 @@ module Parfe
       Formatter::Doc.concat([header, Formatter::Doc.nest(concat(hardline, Formatter::Doc.concat(parts))), hardline, text("end")])
     end
 
-    private pure def body(header :: Formatter::Doc::doc, items :: view Array⟨Item⟩) → Formatter::Doc::doc
+    private def body(header :: Formatter::Doc::doc, items :: view Array⟨Item⟩) → Formatter::Doc::doc
       if items.empty?
         return concat(header, hardline, "end")
       end
@@ -308,7 +308,7 @@ module Parfe
     end
 
     # The context of the body of the class, the module, or the interface of the name
-    private pure def inner_context(name :: Symbol, context :: TypeChecker::TypeContext) → TypeChecker::TypeContext
+    private def inner_context(name :: Symbol, context :: TypeChecker::TypeContext) → TypeChecker::TypeContext
       let path = (context.scopes.fetch(0).namespace + [name]).freeze
       let definition = @definitions.class_definition(path)
       let variables = definition ? definition.type_parameters.map { |parameter| parameter.name } : new Array⟨Symbol⟩()
@@ -316,7 +316,7 @@ module Parfe
     end
 
     # The type of the objects of the class of the context
-    private pure def instance(name :: Symbol, inner :: TypeChecker::TypeContext) → TypeChecker::Types::ty
+    private def instance(name :: Symbol, inner :: TypeChecker::TypeContext) → TypeChecker::Types::ty
       new TypeChecker::Types::ClassInstance(
         name: inner.scopes.fetch(0).namespace, arguments: inner.variables.map { |variable| new TypeChecker::Types::Variable(name: variable) }
       )
@@ -325,7 +325,7 @@ module Parfe
     # The type parameters of the class of the context, as its definition has them, which each declaration of a class
     # writes in RBS. Parfe has checked where the parameters with a variance are, with the arrays that do not change,
     # which RBS does not tell from the others: they are `unchecked`.
-    private pure def class_parameters(inner :: TypeChecker::TypeContext) → Formatter::Doc::doc
+    private def class_parameters(inner :: TypeChecker::TypeContext) → Formatter::Doc::doc
       let definition = @definitions.class_definition(inner.scopes.fetch(0).namespace)
       let parameters = definition ? definition.type_parameters : ([] :: frozen Array⟨TypeChecker::TypeParameter⟩)
       if parameters.empty?
@@ -339,7 +339,7 @@ module Parfe
     end
 
     # The type parameters of the class of the context, for a method that creates its objects
-    private pure def method_parameters(inner :: TypeChecker::TypeContext) → Formatter::Doc::doc
+    private def method_parameters(inner :: TypeChecker::TypeContext) → Formatter::Doc::doc
       let definition = @definitions.class_definition(inner.scopes.fetch(0).namespace)
       let parameters = definition ? definition.type_parameters : ([] :: frozen Array⟨TypeChecker::TypeParameter⟩)
       if parameters.empty?
@@ -348,13 +348,13 @@ module Parfe
       concat(list("[", parameters.map { |parameter| concat(parameter.name.to_s, bound(parameter.upper_bound, inner)) :: Formatter::Doc::doc }, "]"), " ")
     end
 
-    private pure def bound(ty :: TypeChecker::Types::ty?, context :: TypeChecker::TypeContext) → Formatter::Doc::doc
+    private def bound(ty :: TypeChecker::Types::ty?, context :: TypeChecker::TypeContext) → Formatter::Doc::doc
       ty ? concat(" < ", type(ty, true, context)) : text("")
     end
 
     # --- Methods
 
-    private pure def method(node :: AST::DefNode, context :: TypeChecker::TypeContext) → Formatter::Doc::doc
+    private def method(node :: AST::DefNode, context :: TypeChecker::TypeContext) → Formatter::Doc::doc
       let variables = node.type_parameters.map { |parameter| parameter.name }
       let inner = context.with(variables: context.variables + variables)
       let bounds = node.type_parameters.map do |parameter|
@@ -378,7 +378,7 @@ module Parfe
       )
     end
 
-    private pure def parameters(node :: AST::ParametersNode, context :: TypeChecker::TypeContext) → fresh Array⟨Formatter::Doc::doc⟩
+    private def parameters(node :: AST::ParametersNode, context :: TypeChecker::TypeContext) → fresh Array⟨Formatter::Doc::doc⟩
       let docs = new Array⟨Formatter::Doc::doc⟩()
       node.requireds.each do |parameter|
         if parameter.is_a?(AST::RequiredParameterNode)
@@ -401,19 +401,19 @@ module Parfe
       docs
     end
 
-    private pure def parameter_type(node :: AST::Types::node?, context :: TypeChecker::TypeContext) → Formatter::Doc::doc
+    private def parameter_type(node :: AST::Types::node?, context :: TypeChecker::TypeContext) → Formatter::Doc::doc
       node ? type(@definitions.resolve(node, context), false, context) : text("untyped")
     end
 
     # `T` of `*rest :: Array⟨T⟩`, the type argument at 0, and of `**opts :: Hash⟨Symbol, T⟩`, at 1
-    private pure def element_type(node :: AST::Types::node?, index :: Integer, context :: TypeChecker::TypeContext) → Formatter::Doc::doc
+    private def element_type(node :: AST::Types::node?, index :: Integer, context :: TypeChecker::TypeContext) → Formatter::Doc::doc
       let collection = node ? @definitions.resolve(node, context) : nil
       let element = collection.is_a?(TypeChecker::Types::ClassInstance) ? collection.arguments[index] : nil
       type(element || new TypeChecker::Types::Unknown(), false, context)
     end
 
     # ` { (T) -> U }`, and ` ?{ (T) -> U }` of a block that can be left out
-    private pure def block(node :: AST::BlockParameterNode, context :: TypeChecker::TypeContext) → Formatter::Doc::doc
+    private def block(node :: AST::BlockParameterNode, context :: TypeChecker::TypeContext) → Formatter::Doc::doc
       let written_type = node.type
       let ty = written_type ? @definitions.resolve(written_type, context) : nil
       let members = ty.is_a?(TypeChecker::Types::Union) ? ty.types : (ty ? [ty] : []) :: frozen Array⟨TypeChecker::Types::ty⟩
@@ -431,14 +431,14 @@ module Parfe
     # The document of the type, as RBS writes it in the context. A `simple` type is one that needs no parentheses
     # where RBS reads no union, as what a method returns. The others break the lines that are too long at the members of
     # a union.
-    private pure def type(ty :: TypeChecker::Types::ty, simple :: bool, context :: TypeChecker::TypeContext) → Formatter::Doc::doc
+    private def type(ty :: TypeChecker::Types::ty, simple :: bool, context :: TypeChecker::TypeContext) → Formatter::Doc::doc
       let shown = written(ty, DEPTH)
       !simple && shown.is_a?(TypeChecker::Types::Union) ? union(shown, simple, line, context) : written_type(shown, simple, context)
     end
 
     # The type as RBS has it: without the ownership, the refinements, and the exceptions of functions, and with the
     # members of a difference
-    private pure def written(ty :: TypeChecker::Types::ty, depth :: Integer) → TypeChecker::Types::ty
+    private def written(ty :: TypeChecker::Types::ty, depth :: Integer) → TypeChecker::Types::ty
       decreases depth, ty
       if depth <= 0
         return new TypeChecker::Types::Unknown()
@@ -481,7 +481,7 @@ module Parfe
       end
     end
 
-    private pure def written_type(ty :: TypeChecker::Types::ty, simple :: bool, context :: TypeChecker::TypeContext) → Formatter::Doc::doc
+    private def written_type(ty :: TypeChecker::Types::ty, simple :: bool, context :: TypeChecker::TypeContext) → Formatter::Doc::doc
       decreases ty, 1
       case ty
       when TypeChecker::Types::ClassInstance
@@ -518,12 +518,12 @@ module Parfe
       end
     end
 
-    private pure def named_type(name :: view String, arguments :: view Array⟨Formatter::Doc::doc⟩) → Formatter::Doc::doc
+    private def named_type(name :: view String, arguments :: view Array⟨Formatter::Doc::doc⟩) → Formatter::Doc::doc
       arguments.empty? ? text(name) : concat(name, flat_list("[", arguments, "]"))
     end
 
     # `A | B`, and `A?` of one with nil, with `separator` before each `|`
-    private pure def union(ty :: TypeChecker::Types::Union, simple :: bool, separator :: Formatter::Doc::doc, context :: TypeChecker::TypeContext) → Formatter::Doc::doc
+    private def union(ty :: TypeChecker::Types::Union, simple :: bool, separator :: Formatter::Doc::doc, context :: TypeChecker::TypeContext) → Formatter::Doc::doc
       decreases ty, 0
       let present = ty.types.reject { |member| member.is_a?(TypeChecker::Types::Nil) }
       let docs = present.map { |member| written_type(member, true, context) }
@@ -539,7 +539,7 @@ module Parfe
     end
 
     # `(T, U) [self: B] -> V` of a function type or a block
-    private pure def function(ty :: TypeChecker::Types::ty, context :: TypeChecker::TypeContext) → Formatter::Doc::doc
+    private def function(ty :: TypeChecker::Types::ty, context :: TypeChecker::TypeContext) → Formatter::Doc::doc
       decreases ty, 0
       unless ty.is_a?(TypeChecker::Types::Function)
         return text("(?) -> untyped")
@@ -553,7 +553,7 @@ module Parfe
       )
     end
 
-    private pure def literal(value :: Symbol | Integer | frozen String | bool) → view String
+    private def literal(value :: Symbol | Integer | frozen String | bool) → view String
       case value
       when Symbol
         value.to_s.match?(/\A[A-Za-z_]\w*[?!=]?\z/) ? ":#{value}" : ":#{value.to_s.inspect}"
@@ -601,7 +601,7 @@ module Parfe
 
     # The shortest name of the type at the absolute path that RBS reads as it in the context, or its absolute name. RBS
     # looks up the first name in each namespace, innermost first, and does not have the `import`s.
-    private pure def type_name(path :: frozen Array⟨Symbol⟩, interface_type :: bool, context :: TypeChecker::TypeContext) → fresh String
+    private def type_name(path :: frozen Array⟨Symbol⟩, interface_type :: bool, context :: TypeChecker::TypeContext) → fresh String
       let last = path.fetch(-1)
       let names = interface_type ? path.take(path.size - 1) + ["_#{last}".to_sym] : path
       let namespace = context.scopes.fetch(0).namespace
@@ -625,7 +625,7 @@ module Parfe
       names.drop(shared).join("::")
     end
 
-    private pure def declared?(path :: frozen Array⟨Symbol⟩) → bool
+    private def declared?(path :: frozen Array⟨Symbol⟩) → bool
       let environment = @definitions.environment
       !environment.declaration(path).nil? && !environment.internal?(path) || !@definitions.alias_definition(path).nil?
     end

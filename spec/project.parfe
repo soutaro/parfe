@@ -30,6 +30,6 @@ module Parfe
       raises Error, SystemCallError, Psych::Exception
 
     # The path of a file to show, relative to the project
-    pure def relative(path :: view String) → fresh String
+    def relative(path :: view String) → fresh String
   end
 end

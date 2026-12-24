@@ -69,7 +69,7 @@ module Parfe
       data Part(fact :: SMT::term, element :: SMT::Apply?, origin :: frozen String)
       end
 
-      private pure def parts(element :: SMT::Apply) → fresh Array⟨Part⟩
+      private def parts(element :: SMT::Apply) → fresh Array⟨Part⟩
         let sequence = element.arguments.fetch(0)
         let index = element.arguments.fetch(1)
         let parts = new Array⟨Part⟩()
@@ -86,7 +86,7 @@ module Parfe
       end
 
       # What the element at the index is of the sequences `written` joined, where the condition holds
-      private pure def parts_of(element :: SMT::Apply, index :: SMT::term, written :: SMT::Apply, condition :: SMT::term) → fresh Array⟨Part⟩
+      private def parts_of(element :: SMT::Apply, index :: SMT::term, written :: SMT::Apply, condition :: SMT::term) → fresh Array⟨Part⟩
         let parts = new Array⟨Part⟩()
         let sizes = new Array⟨SMT::term⟩()
         let origin = element.to_s.freeze

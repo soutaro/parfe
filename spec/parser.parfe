@@ -11,10 +11,10 @@ module Parfe
     model input :: Source
 
     # The statements that a specification has: the declarations, with the methods without bodies
-    pure def self.specification_statement?(node :: AST::node) → bool
+    def self.specification_statement?(node :: AST::node) → bool
 
     # The program of the source, which spans it. A `specification` is a `.parfe` file, which has no code.
-    pure def self.parse(source :: Source, specification: false :: bool) → ParseResult
+    def self.parse(source :: Source, specification: false :: bool) → ParseResult
       raises SyntaxError
       ensures result.program.location.source = source
       ensures result.program.location.start_pos = 0 ∧ result.program.location.end_pos = source.content.bytesize

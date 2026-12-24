@@ -52,11 +52,11 @@ module Parfe
         @names[name] = true
       end
 
-      pure def include?(name :: Symbol) → bool
+      def include?(name :: Symbol) → bool
         @names.key?(name)
       end
 
-      pure def isolated? → bool
+      def isolated? → bool
         @isolated
       end
     end
@@ -192,7 +192,7 @@ module Parfe
     # How many more tokens other than the end of the source the parser can take, which each token that it takes makes
     # smaller: the loops and the methods that call each other end, as each round and each call takes a token, or calls
     # the methods of less precedence
-    private pure def remaining → Integer ≜ @lexer.left
+    private def remaining → Integer ≜ @lexer.left
       @lexer.left
     end
 
@@ -230,7 +230,7 @@ module Parfe
       token
     end
 
-    private pure def mode_after(token :: Token) → Lexer::mode
+    private def mode_after(token :: Token) → Lexer::mode
       if ::Parfe::Parser::BEFORE_NAME.include?(token.type) || ::Parfe::Parser::OPERAND_END.include?(token.type)
         :expr_end
       else
@@ -316,7 +316,7 @@ module Parfe
       end
     end
 
-    private pure def separator?(token :: Token?) → bool
+    private def separator?(token :: Token?) → bool
       ensures result ⇒ token ≠ nil ∧ token.type ≠ :eof
       unless token
         return false
@@ -325,7 +325,7 @@ module Parfe
     end
 
     # The last token read, which the syntax after a token reads
-    private pure def previous → Token
+    private def previous → Token
       let token = @previous
       unless token
         raise "no token has been read"
@@ -333,19 +333,19 @@ module Parfe
       token
     end
 
-    private pure def location(start_pos :: Integer where start_pos ≥ 0, end_pos :: Integer where end_pos ≥ 0) → Location
+    private def location(start_pos :: Integer where start_pos ≥ 0, end_pos :: Integer where end_pos ≥ 0) → Location
       # The offsets come from the tokens in their order, which the proofs do not follow
       check! start_pos ≤ end_pos ∧ end_pos ≤ @source.content.bytesize
       new ::Parfe::Location(source: @source, start_pos: start_pos, end_pos: end_pos)
     end
 
     # From `start_pos` to the end of the last token
-    private pure def location_from(start_pos :: Integer where start_pos ≥ 0) → Location
+    private def location_from(start_pos :: Integer where start_pos ≥ 0) → Location
       let token = @previous
       location(start_pos, token ? token.location.end_pos : start_pos)
     end
 
-    private pure def describe(token :: Token) → view String
+    private def describe(token :: Token) → view String
       case token.type
       when :newline
         "newline"
@@ -356,7 +356,7 @@ module Parfe
       end
     end
 
-    private pure def syntax_error(message :: view String, token :: AST::node | Token) → SyntaxError
+    private def syntax_error(message :: view String, token :: AST::node | Token) → SyntaxError
       new ::Parfe::SyntaxError(message, token.location)
     end
 
@@ -395,7 +395,7 @@ module Parfe
     end
 
     # Whether the name is a local variable of the innermost scope or of the scopes that it sees
-    private pure def declared?(name :: Symbol) → bool
+    private def declared?(name :: Symbol) → bool
       var index = @scopes.size - 1
       while index >= 0
         decreases index
@@ -455,7 +455,7 @@ module Parfe
       new ::Parfe::AST::StatementsNode(body: body, location: location(start, end_pos))
     end
 
-    private pure def check_specification_statement(statement :: AST::node) → void
+    private def check_specification_statement(statement :: AST::node) → void
       raises SyntaxError
       case statement
       when ::Parfe::AST::InstanceVariableDeclarationNode
@@ -533,7 +533,7 @@ module Parfe
     end
 
     # From the keyword to the end of the statements
-    private pure def clause_location(keyword :: Token, statements :: AST::StatementsNode) → Location
+    private def clause_location(keyword :: Token, statements :: AST::StatementsNode) → Location
       location(keyword.location.start_pos, statements.body.empty? ? keyword.location.end_pos : statements.location.end_pos)
     end
 
@@ -590,6 +590,7 @@ module Parfe
       raises SyntaxError
       modifies self
       ensures remaining′ < remaining
+      check_not_pure
       if peek.type == :invariant
         unless @declaration_body
           raise syntax_error("`invariant` must be in a class body or after the condition of `while`", peek)
@@ -880,7 +881,7 @@ module Parfe
     end
 
     # The local variables that the targets assign
-    private pure def target_names(node :: AST::target | AST::MultiWriteNode) → fresh Array⟨Symbol⟩
+    private def target_names(node :: AST::target | AST::MultiWriteNode) → fresh Array⟨Symbol⟩
       decreases node
       let names = new Array⟨Symbol⟩()
       case node
@@ -1083,7 +1084,7 @@ module Parfe
     end
 
     # The name of a local variable, or of a call without receiver and arguments that may be one
-    private pure def variable_name(node :: AST::node) → Symbol?
+    private def variable_name(node :: AST::node) → Symbol?
       case node
       when ::Parfe::AST::LocalVariableReadNode
         node.name
@@ -1096,13 +1097,13 @@ module Parfe
     end
 
     # `a.b` without arguments
-    private pure def attribute?(node :: AST::CallNode) → bool
+    private def attribute?(node :: AST::CallNode) → bool
       !node.receiver.nil? && node.arguments.empty? && node.block.nil? && node.location.end_pos == node.name_location.end_pos &&
         node.name.match?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
     end
 
     # `a[i]`
-    private pure def index?(node :: AST::CallNode) → bool
+    private def index?(node :: AST::CallNode) → bool
       !node.receiver.nil? && node.name == :[] && node.block.nil?
     end
 
@@ -1259,7 +1260,7 @@ module Parfe
       end
     end
 
-    private pure def call_node(receiver :: AST::node, name :: Symbol, name_location :: Location, arguments :: frozen Array⟨AST::node⟩, start :: Integer where start ≥ 0) → AST::node
+    private def call_node(receiver :: AST::node, name :: Symbol, name_location :: Location, arguments :: frozen Array⟨AST::node⟩, start :: Integer where start ≥ 0) → AST::node
       new ::Parfe::AST::CallNode(
         receiver: receiver,
         name: name,
@@ -1718,7 +1719,7 @@ module Parfe
       when :yield then parse_yield
       when :super then parse_super
       when :new then parse_new
-      when :def, :private, :protected, :overridable, :abstract, :override, :redefine, :final, :pure, :trusted
+      when :def, :private, :protected, :overridable, :abstract, :override, :redefine, :final, :trusted
         parse_modified_declaration
       when :class
         parse_class(start, :public)
@@ -1763,7 +1764,7 @@ module Parfe
     end
 
     # The number of the token, negative after `minus`
-    private pure def parse_number_value(token :: Token, minus :: Token?) → AST::node
+    private def parse_number_value(token :: Token, minus :: Token?) → AST::node
       let text = token.value
       let negative = !minus.nil?
       let start = minus ? minus.location.start_pos : token.location.start_pos
@@ -1945,7 +1946,7 @@ module Parfe
       node
     end
 
-    private pure def string_parts(node :: AST::InterpolatedStringNode | AST::StringNode) → view Array⟨AST::node⟩
+    private def string_parts(node :: AST::InterpolatedStringNode | AST::StringNode) → view Array⟨AST::node⟩
       node.is_a?(::Parfe::AST::InterpolatedStringNode) ? node.parts : [node]
     end
 
@@ -2032,7 +2033,7 @@ module Parfe
     end
 
     # The columns of the spaces and the tabs at the start of the line
-    private pure def indentation_width(line :: view String) → Integer
+    private def indentation_width(line :: view String) → Integer
       var column = 0
       line.each_char do |char|
         if char == " "
@@ -2047,7 +2048,7 @@ module Parfe
     end
 
     # The line without the spaces and the tabs of its first `width` columns. A tab that goes past them is kept.
-    private pure def dedent(line :: view String, width :: Integer) → fresh String
+    private def dedent(line :: view String, width :: Integer) → fresh String
       var column = 0
       var index = 0
       while index < line.size && column < width
@@ -2143,7 +2144,7 @@ module Parfe
       new ::Parfe::AST::ArrayNode(elements: elements, location: location_from(start))
     end
 
-    private pure def word_node(parts :: frozen Array⟨string_part⟩, symbols :: bool, loc :: Location) → AST::node
+    private def word_node(parts :: frozen Array⟨string_part⟩, symbols :: bool, loc :: Location) → AST::node
       if parts.size == 1 && parts[0].is_a?(::Parfe::AST::StringNode)
         if symbols
           new ::Parfe::AST::SymbolNode(value: parts[0].value.to_sym, location: loc)
@@ -2205,14 +2206,14 @@ module Parfe
       end
     end
 
-    private pure def interpolating?(opening :: Token) → bool
+    private def interpolating?(opening :: Token) → bool
       let value = opening.value
       !(value.end_with?("'") || value.start_with?("%q") || value.start_with?("%w") || value.start_with?("%i") ||
         value.start_with?("%s"))
     end
 
     # Joins the adjacent `StringNode`s
-    private pure def merge_string_parts(parts :: frozen Array⟨string_part⟩) → fresh Array⟨string_part⟩
+    private def merge_string_parts(parts :: frozen Array⟨string_part⟩) → fresh Array⟨string_part⟩
       let merged = new Array⟨string_part⟩()
       parts.each do |part|
         let last = merged.last
@@ -2230,7 +2231,7 @@ module Parfe
 
     # The value of the escape sequences in a literal. A literal without interpolation only has `\\` and `\` before
     # its delimiter, and before a space in `%w`. `delimiter` is the opening one.
-    private pure def unescape(text :: view String, interpolating :: bool, delimiter :: view String, words :: bool) → fresh String
+    private def unescape(text :: view String, interpolating :: bool, delimiter :: view String, words :: bool) → fresh String
       unless text.include?("\\")
         return text.dup
       end
@@ -2588,6 +2589,20 @@ module Parfe
 
     # --- Declarations
 
+    # `pure def` is how a method that changes nothing was written
+    private def check_not_pure → void
+      raises SyntaxError
+      modifies self
+      ensures remaining′ = remaining
+      let token = peek
+      unless token.type == :identifier && token.value == "pure"
+        return
+      end
+      if [:def, :private, :protected, :overridable, :abstract, :override, :redefine, :final, :trusted].include?(peek_second(:expr_beg).type)
+        raise syntax_error("a method is not marked `pure`: one without `modifies` changes nothing, so write `def`", token)
+      end
+    end
+
     # `def`, and the declarations after `private` and the method modifiers
     private def parse_modified_declaration → AST::node
       decreases remaining, 1
@@ -2598,7 +2613,6 @@ module Parfe
       var visibility = :public :: :private | :protected | :public
       var modifier = nil :: :abstract | :overridable | :override | :redefine | nil
       var marked_final = false
-      var marked_pure = false
       var marked_trusted = false
 
       let _remaining_before_loop = remaining
@@ -2625,8 +2639,6 @@ module Parfe
             end
         when :final
           marked_final = true
-        when :pure
-          marked_pure = true
         when :trusted
           marked_trusted = true
         else
@@ -2635,14 +2647,12 @@ module Parfe
         advance
       end
 
-      if marked_trusted && !marked_pure
-        raise syntax_error("`trusted` is for `pure`: write `trusted pure def`", peek)
-      end
+      check_not_pure
       if peek.type == :def
-        return parse_def(start, visibility, modifier, marked_final, marked_pure, marked_trusted)
+        return parse_def(start, visibility, modifier, marked_final, marked_trusted)
       end
 
-      if modifier || marked_final || marked_pure
+      if modifier || marked_final || marked_trusted
         raise expected("`def`")
       end
       if visibility == :public
@@ -2660,7 +2670,7 @@ module Parfe
       end
     end
 
-    private def parse_def(start :: Integer where start ≥ 0, visibility :: :private | :protected | :public, modifier :: :abstract | :overridable | :override | :redefine | nil, marked_final :: bool, marked_pure :: bool, marked_trusted :: bool) → AST::DefNode
+    private def parse_def(start :: Integer where start ≥ 0, visibility :: :private | :protected | :public, modifier :: :abstract | :overridable | :override | :redefine | nil, marked_final :: bool, marked_trusted :: bool) → AST::DefNode
       decreases remaining, 0
       raises SyntaxError
       modifies self
@@ -2703,7 +2713,7 @@ module Parfe
         return_type = parse_type
       end
 
-      # `pure def balance → Integer ≜ signed_sum(entries)`
+      # `def balance → Integer ≜ signed_sum(entries)`
       var formula = nil :: AST::Spec::node?
       if peek.type == :"≜"
         if @in_extern
@@ -2761,7 +2771,6 @@ module Parfe
         visibility: visibility,
         modifier: modifier,
         final: marked_final,
-        pure: marked_pure,
         trusted: marked_trusted,
         type_parameters: type_parameters,
         type_parameters_location: type_parameters_location,
@@ -3088,7 +3097,7 @@ module Parfe
 
     # The default value of a field of a `data` is a literal: the specification, which has no code, writes it, and the
     # Ruby runs it where `new` does not give the field, outside the namespaces of the `data`
-    private pure def check_field_default(node :: AST::node) → bool
+    private def check_field_default(node :: AST::node) → bool
       decreases node
       raises SyntaxError
       let literal =
@@ -4534,7 +4543,7 @@ module Parfe
       )
     end
 
-    private pure def lemma_form(name :: Symbol) → fresh String
+    private def lemma_form(name :: Symbol) → fresh String
       "a lemma is stated with `∀` and its variables: `lemma #{name}: ∀ n :: Integer. φ ⇒ ψ`, which requires `φ`"
     end
 

@@ -288,11 +288,11 @@ class CLITest < Minitest::Test
     ::File.write(::File.join(dir, "extern/clock.parfe"), <<~PARFE)
       extern "clock"
         class Clock
-          pure def self.now → Integer
+          def self.now → Integer
             ensures result ≥ 0
           def self.wait(seconds :: Integer) → void
             requires seconds ≥ 0
-          pure def self.unused → Integer
+          def self.unused → Integer
         end
 
         class Timer
@@ -320,18 +320,18 @@ class CLITest < Minitest::Test
             modifies total
 
           # Says nothing of what it returns
-          pure def stamp → Integer
+          def stamp → Integer
             ensures total ≥ 0 ⇒ true
 
-          pure def empty? → bool ≜ total = 0
+          def empty? → bool ≜ total = 0
 
-          # Has nothing to say
-          pure def check → void
+          # Does not say what it does
+          def check → void
 
           def pause(seconds :: Integer) → void
             requires seconds ≥ 0
 
-          trusted pure def log(line :: String) → void
+          trusted def log(line :: String) → void
             raises IOError, SystemCallError
 
           protected def weight → Integer
@@ -400,7 +400,7 @@ class CLITest < Minitest::Test
             @start = start
           end
 
-          pure def plus(amount :: Integer) → Integer
+          def plus(amount :: Integer) → Integer
             ensures result = @start + amount
             @start + amount
           end
@@ -430,15 +430,15 @@ class CLITest < Minitest::Test
           spec/shop/cart.parfe
 
         Trusted, used by the proofs:
-          spec/shop/cart.parfe  Shop::Cart#log(line)       trusted pure, which is not checked
-          extern/clock.parfe    Clock.now                  pure → Integer
+          spec/shop/cart.parfe  Shop::Cart#log(line)       trusted, what it changes is not checked
+          extern/clock.parfe    Clock.now                  → Integer
                                                            ensures result ≥ 0
           extern/clock.parfe    Clock.wait(seconds)        → void
                                                            requires seconds ≥ 0
           extern/clock.parfe    Timer#initialize(seconds)  → void
-          prelude               Integer#+(other)           pure → Integer
+          prelude               Integer#+(other)           → Integer
                                                            ensures result = self + other
-          prelude               Integer#==(other)          pure → bool
+          prelude               Integer#==(other)          → bool
                                                            ensures result ⇔ self = other
           prelude               Kernel#puts(*objects)      → nil
                                                            calls to_ary, to_s of objects->elements
@@ -447,7 +447,9 @@ class CLITest < Minitest::Test
         Thin specifications:
           spec/shop/cart.parfe:15  Shop::Cart#clear
           spec/shop/cart.parfe:19  Shop::Cart#stamp
+          spec/shop/cart.parfe:25  Shop::Cart#check
           spec/shop/cart.parfe:27  Shop::Cart#pause(seconds)
+          spec/shop/cart.parfe:30  Shop::Cart#log(line)
 
         Without a specification:
           src/main.parfeb  top-level code
@@ -626,22 +628,22 @@ class CLITest < Minitest::Test
       ::FileUtils.mkdir_p([::File.join(dir, "spec"), ::File.join(dir, "src")])
       ::File.write(::File.join(dir, "spec/calls.parfe"), <<~PARFE)
         class Calls
-          pure def self.twice(f :: λ(Integer) → Integer, x :: Integer) → Integer
+          def self.twice(f :: λ(Integer) → Integer, x :: Integer) → Integer
 
-          pure def self.each_of(f :: λ(Integer) → Integer, xs :: Array⟨Integer⟩) → fresh Array⟨Integer⟩
+          def self.each_of(f :: λ(Integer) → Integer, xs :: Array⟨Integer⟩) → fresh Array⟨Integer⟩
 
-          pure def self.matched(f :: λ(Integer) → bool, x :: Integer) → bool
+          def self.matched(f :: λ(Integer) → bool, x :: Integer) → bool
 
-          pure def self.composed(f :: λ(Integer) → Integer) → λ(Integer) → Integer
+          def self.composed(f :: λ(Integer) → Integer) → λ(Integer) → Integer
 
-          pure def self.later(escaping &blk :: λ(Integer) → Integer) → Integer
+          def self.later(escaping &blk :: λ(Integer) → Integer) → Integer
 
-          pure def self.now(&blk :: λ(Integer) → Integer) → Integer
+          def self.now(&blk :: λ(Integer) → Integer) → Integer
 
           def self.serve(f :: λ(Integer) → Integer) → void
             diverges
 
-          pure def self.trusted_down(f :: λ(Integer) → Integer, n :: Integer) → Integer
+          def self.trusted_down(f :: λ(Integer) → Integer, n :: Integer) → Integer
             decreases trusted
         end
       PARFE

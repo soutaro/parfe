@@ -13,12 +13,12 @@ module Ledger
       @balance = 0
     end
 
-    pure def balance → Integer
+    def balance → Integer
       ensures result = @balance
       @balance
     end
 
-    pure def size → Integer
+    def size → Integer
       ensures result = @entries.size
       @entries.size
     end
@@ -53,7 +53,7 @@ module Ledger
     end
 
     # The last `count` entries, oldest first
-    pure def recent(count :: Integer) → Array⟨Entry⟩
+    def recent(count :: Integer) → Array⟨Entry⟩
       requires count ≥ 0
       ensures  result.size = (if count < @entries.size then count else @entries.size)
       ensures  ∀ i ∈ 0...result.size. result[i] = @entries[@entries.size - result.size + i]
@@ -61,7 +61,7 @@ module Ledger
     end
 
     # The largest deposit, or nil when there is none
-    pure def largest_deposit → Entry?
+    def largest_deposit → Entry?
       ensures result = nil ⇔ ¬(∃ i ∈ 0...@entries.size. @entries[i].kind = :deposit)
       ensures result ≠ nil ⇒ result.kind = :deposit
       ensures result ≠ nil ⇒ (∃ i ∈ 0...@entries.size. @entries[i] = result)
@@ -71,7 +71,7 @@ module Ledger
     end
 
     # One line for each entry, which a person reads: the formatting is not specified
-    pure def statement → Array⟨String⟩
+    def statement → Array⟨String⟩
       ensures result.size = @entries.size
       @entries.map do |entry|
         let sign = entry.kind == :deposit ? "+" : "-"
