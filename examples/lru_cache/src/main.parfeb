@@ -1,0 +1,55 @@
+import LRU::{Cache, members}
+
+class Missing < StandardError
+end
+
+# What the proofs know of a cache
+let small = new Cache(2)
+small.write(:a, "1")
+small.write(:b, "2")
+assert small.keys = [:a, :b]
+let a = small.read(:a)
+assert a ≠ nil
+assert small.keys = [:b, :a]
+small.write(:c, "3")
+assert small.keys = [:a, :c]
+assert :b ∉ members(small.keys)
+assert :b ∉ small.values
+
+let cache = new Cache(3)
+cache.write(:home, "Home")
+cache.write(:news, "News")
+cache.write(:about, "About")
+puts cache.to_a.join(", ")
+
+# A use of the oldest key makes it the newest, so the next write takes out the one after it
+puts cache.read(:home) || "-"
+cache.write(:contact, "Contact")
+puts cache.to_a.join(", ")
+puts cache.read(:news) || "-"
+
+# The block makes the value of a key that is not there, and is not called for one that is
+let made = cache.fetch(:news) { "News again" }
+let kept = cache.fetch(:news) { "Not made" }
+puts "#{made}, #{kept}"
+puts cache.to_a.join(", ")
+
+# A block that raises leaves the cache as it was
+begin
+  cache.fetch(:shop) { raise new Missing("no shop") }
+rescue Missing => error
+  puts "#{error.message}: #{cache.to_a.join(", ")}"
+end
+
+cache.shrink(1) { |key, value| puts "forgets #{key}, #{value}" }
+puts cache.to_a.join(", ")
+
+# So does one that raises where it is given a key: the cache is without the key, and with the others
+cache.write(:home, "Home")
+cache.write(:about, "About")
+begin
+  cache.shrink(0) { |key, value| raise new Missing("cannot store #{key}") if key == :home }
+rescue Missing => error
+  puts "#{error.message}: #{cache.to_a.join(", ")}"
+end
+puts cache.size

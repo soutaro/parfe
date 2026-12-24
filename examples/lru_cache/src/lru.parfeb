@@ -1,0 +1,382 @@
+module LRU
+  # The parts of `keys` where its last key is written apart
+  lemma snoc(rest :: seq⟨Symbol⟩, last :: Symbol)
+    ensures members(rest + [last]) = members(rest) ∪ {last}
+    ensures distinct(rest + [last]) ⇔ distinct(rest) ∧ last ∉ members(rest)
+  end
+
+  lemma members_at(keys :: seq⟨Symbol⟩, i :: Integer)
+    requires  0 ≤ i < keys.size
+    ensures   keys[i] ∈ members(keys)
+    decreases keys.size
+    case keys
+    when []
+      show false
+    when rest + [last]
+      if i = rest.size
+        show keys[i] = last ∧ members(keys) = members(rest) ∪ {last} ∧ keys[i] ∈ members(keys)
+      else
+        assert rest[i] ∈ members(rest) by members_at(rest, i)
+        show keys[i] = rest[i] ∧ members(keys) = members(rest) ∪ {last} ∧ keys[i] ∈ members(keys)
+      end
+    end
+  end
+
+  lemma absent(keys :: seq⟨Symbol⟩, key :: Symbol)
+    requires  ∀ k ∈ keys. k ≠ key
+    ensures   key ∉ members(keys)
+    decreases keys.size
+    case keys
+    when []
+      show key ∉ members(keys)
+    when rest + [last]
+      assert keys[rest.size] = last ∧ (∀ k ∈ rest. k ≠ key)
+      assert key ∉ members(rest) by absent(rest, key)
+      show members(keys) = members(rest) ∪ {last} ∧ key ∉ members(keys)
+    end
+  end
+
+  lemma without_absent(keys :: seq⟨Symbol⟩, key :: Symbol)
+    requires  key ∉ members(keys)
+    ensures   without(keys, key) = keys
+    decreases keys.size
+    case keys
+    when []
+      show without(keys, key) = keys
+    when rest + [last]
+      assert without(rest, key) = rest by without_absent(rest, key)
+      show without(keys, key) = without(rest, key) + [last] = keys
+    end
+  end
+
+  lemma members_without(keys :: seq⟨Symbol⟩, key :: Symbol)
+    ensures   members(without(keys, key)) = members(keys) - {key}
+    decreases keys.size
+    case keys
+    when []
+      show members(without(keys, key)) = members(keys) - {key}
+    when rest + [last]
+      assert members(without(rest, key)) = members(rest) - {key} by members_without(rest, key)
+      if last = key
+        show members(without(keys, key)) = members(without(rest, key)) = members(keys) - {key}
+      else
+        assert members(without(rest, key) + [last]) = members(without(rest, key)) ∪ {last}
+          by snoc(without(rest, key), last)
+        show members(without(keys, key)) =
+          members(without(rest, key)) ∪ {last} =
+          members(keys) - {key}
+      end
+    end
+  end
+
+  lemma distinct_without(keys :: seq⟨Symbol⟩, key :: Symbol)
+    requires  distinct(keys)
+    ensures   distinct(without(keys, key))
+    decreases keys.size
+    case keys
+    when []
+      show distinct(without(keys, key))
+    when rest + [last]
+      assert distinct(without(rest, key)) by distinct_without(rest, key)
+      if last = key
+        show without(keys, key) = without(rest, key) ∧ distinct(without(rest, key))
+      else
+        assert members(without(rest, key)) = members(rest) - {key} by members_without(rest, key)
+        assert distinct(without(rest, key) + [last]) by snoc(without(rest, key), last)
+        show without(keys, key) = without(rest, key) + [last] ∧
+          distinct(without(rest, key) + [last])
+      end
+    end
+  end
+
+  # Where `key` is at `i` only, the keys without it are those before it and those after it
+  lemma without_at(before :: seq⟨Symbol⟩, key :: Symbol, after :: seq⟨Symbol⟩)
+    requires  distinct(before + [key] + after)
+    ensures   without(before + [key] + after, key) = before + after
+    decreases after.size
+    case after
+    when []
+      assert distinct(before + [key]) ⇔ distinct(before) ∧ key ∉ members(before)
+        by snoc(before, key)
+      assert without(before, key) = before by without_absent(before, key)
+      show without(before + [key] + after, key) = without(before, key) = before + after
+    when rest + [last]
+      assert before + [key] + after = before + [key] + rest + [last]
+      assert distinct(before + [key] + rest) ∧ last ∉ members(before + [key] + rest)
+        by snoc(before + [key] + rest, last)
+      assert without(before + [key] + rest, key) = before + rest by without_at(before, key, rest)
+      assert (before + [key] + rest)[before.size] = key
+      assert (before + [key] + rest)[before.size] ∈ members(before + [key] + rest)
+        by members_at(before + [key] + rest, before.size)
+      show without(before + [key] + after, key) =
+        without(before + [key] + rest, key) + [last] =
+        before + after
+    end
+  end
+
+  # The first key is of the members, and the others are distinct without it
+  lemma cons(first :: Symbol, rest :: seq⟨Symbol⟩)
+    requires  distinct([first] + rest)
+    ensures   members([first] + rest) = {first} ∪ members(rest)
+    ensures   distinct(rest) ∧ first ∉ members(rest)
+    decreases rest.size
+    case rest
+    when []
+      show members([first] + rest) = {first} ∪ members(rest) ∧
+        distinct(rest) ∧
+        first ∉ members(rest)
+    when others + [last]
+      assert [first] + rest = [first] + others + [last]
+      assert distinct([first] + others) ∧
+        last ∉ members([first] + others) ∧
+        members([first] + rest) = members([first] + others) ∪ {last}
+        by snoc([first] + others, last)
+      assert members([first] + others) = {first} ∪ members(others) ∧
+        distinct(others) ∧
+        first ∉ members(others)
+        by cons(first, others)
+      show members([first] + rest) = {first} ∪ members(rest) ∧
+        distinct(rest) ∧
+        first ∉ members(rest)
+    end
+  end
+
+  lemma without_snoc(rest :: seq⟨Symbol⟩, last :: Symbol, key :: Symbol)
+    ensures without(rest + [last], key) = without(rest, key) + (if last = key then [] else [last])
+  end
+
+  # The last `n + 1` elements of `s + [x]`
+  lemma last_snoc(s :: seq⟨Symbol⟩, x :: Symbol, n :: Integer)
+    requires 0 ≤ n ≤ s.size
+    ensures  (s + [x]).last(n + 1) = s.last(n) + [x]
+  end
+
+  lemma last_append(s :: seq⟨Symbol⟩, t :: seq⟨Symbol⟩, n :: Integer)
+    requires 0 ≤ n ≤ t.size
+    ensures  (s + t).last(n) = t.last(n)
+  end
+
+  lemma without_append(s :: seq⟨Symbol⟩, t :: seq⟨Symbol⟩, key :: Symbol)
+    ensures   without(s + t, key) = without(s, key) + without(t, key)
+    decreases t.size
+    case t
+    when []
+      show s + t = s ∧ without(t, key) = []
+    when rest + [last]
+      assert s + t = s + rest + [last]
+      assert without(s + rest, key) = without(s, key) + without(rest, key)
+        by without_append(s, rest, key)
+      assert without(s + rest + [last], key) = without(s + rest, key) + (if last = key
+        then []
+        else [last])
+        by without_snoc(s + rest, last, key)
+      assert without(rest + [last], key) = without(rest, key) + (if last = key then [] else [last])
+        by without_snoc(rest, last, key)
+      show without(s + t, key) =
+        without(s + rest, key) + (if last = key then [] else [last]) =
+        without(s, key) + without(t, key)
+    end
+  end
+
+  lemma without_size(keys :: seq⟨Symbol⟩, key :: Symbol)
+    requires  distinct(keys)
+    ensures   without(keys, key).size = (if key ∈ members(keys) then keys.size - 1 else keys.size)
+    decreases keys.size
+    case keys
+    when []
+      show without(keys, key) = [] ∧ key ∉ members(keys)
+    when rest + [last]
+      assert without(rest, key).size = (if key ∈ members(rest) then rest.size - 1 else rest.size)
+        by without_size(rest, key)
+      show without(keys, key).size = (if key ∈ members(keys) then keys.size - 1 else keys.size)
+    end
+  end
+
+  # What is distinct is distinct without its beginning
+  lemma distinct_end(s :: seq⟨Symbol⟩, t :: seq⟨Symbol⟩)
+    requires  distinct(s + t)
+    ensures   distinct(t)
+    decreases s.size
+    case s
+    when []
+      show s + t = t ∧ distinct(t)
+    when [first] + rest
+      assert s + t = [first] + (rest + t)
+      assert distinct(rest + t) by cons(first, rest + t)
+      show distinct(t) by distinct_end(rest, t)
+    end
+  end
+
+  # A cache that has the last `capacity` of `all` has, after a use of `key`, the last `capacity` of `all` after the use
+  lemma recent(all :: seq⟨Symbol⟩, capacity :: Integer, key :: Symbol)
+    requires distinct(all) ∧ capacity ≥ 1
+    ensures  used(all.last(capacity), key).last(capacity) = used(all, key).last(capacity)
+    let old = all.first(all.size - all.last(capacity).size)
+    let kept = all.last(capacity)
+    assert all = old + kept
+    assert distinct(kept) by distinct_end(old, kept)
+    assert without(all, key) = without(old, key) + without(kept, key)
+      by without_append(old, kept, key)
+    assert without(kept, key).size = (if key ∈ members(kept) then kept.size - 1 else kept.size)
+      by without_size(kept, key)
+    if all.size ≤ capacity
+      show kept = all
+    else
+      assert kept.size = capacity ∧ without(kept, key).size ≥ capacity - 1
+      assert (without(old, key) + without(kept, key)).last(capacity - 1) = without(kept, key).last(
+        capacity - 1
+      )
+        by last_append(without(old, key), without(kept, key), capacity - 1)
+      assert used(kept, key).last(capacity) = without(kept, key).last(capacity - 1) + [key]
+        by last_snoc(without(kept, key), key, capacity - 1)
+      assert used(all, key).last(capacity) = without(all, key).last(capacity - 1) + [key]
+        by last_snoc(without(all, key), key, capacity - 1)
+      show used(kept, key).last(capacity) =
+        without(kept, key).last(capacity - 1) + [key] =
+        used(all, key).last(capacity)
+    end
+  end
+
+  lemma distinct_order(uses :: seq⟨Symbol⟩)
+    ensures   distinct(order(uses))
+    decreases uses.size
+    case uses
+    when []
+      show distinct(order(uses))
+    when rest + [last]
+      assert distinct(order(rest)) by distinct_order(rest)
+      assert distinct(without(order(rest), last)) by distinct_without(order(rest), last)
+      assert members(without(order(rest), last)) = members(order(rest)) - {last}
+        by members_without(order(rest), last)
+      assert distinct(without(order(rest), last) + [last]) by snoc(without(order(rest), last), last)
+      show order(uses) = without(order(rest), last) + [last] ∧ distinct(order(uses))
+    end
+  end
+
+  lemma recently_used(uses, capacity)
+    decreases uses.size
+    case uses
+    when []
+      show kept(uses, capacity) = order(uses).last(capacity)
+    when rest + [last]
+      assert kept(rest, capacity) = order(rest).last(capacity) by recently_used(rest, capacity)
+      assert distinct(order(rest)) by distinct_order(rest)
+      assert used(order(rest).last(capacity), last).last(capacity) = used(order(rest), last).last(
+        capacity
+      )
+        by recent(order(rest), capacity, last)
+      show kept(uses, capacity) =
+        used(kept(rest, capacity), last).last(capacity) =
+        order(uses).last(capacity)
+    end
+  end
+
+  class Cache
+    let @capacity :: Integer
+    let @keys :: own Array⟨Symbol⟩
+    let @values :: own Hash⟨Symbol, frozen String⟩
+
+    model capacity = @capacity
+    model keys = @keys
+    model values = @values
+
+    def initialize(capacity)
+      @capacity = capacity
+      @keys = new Array⟨Symbol⟩
+      @values = new Hash⟨Symbol, frozen String⟩
+    end
+
+    def size
+      @keys.size
+    end
+
+    def to_a
+      @keys.dup
+    end
+
+    def read(key)
+      let value = @values[key]
+      use(key) if value
+      value
+    end
+
+    def write(key, value)
+      if @values[key]
+        use(key)
+        assert keys.last(capacity) = keys
+      else
+        assert without(keys, key) = keys by without_absent(keys, key)
+        assert used(keys, key).last(capacity) = (if keys.size = capacity
+          then keys.last(capacity - 1)
+          else keys) + [key]
+        evict if @keys.size == @capacity
+        assert members(keys + [key]) = members(keys) ∪ {key} ∧ distinct(keys + [key])
+          by snoc(keys, key)
+        @keys << key
+      end
+      assert members(keys) = values.keys ∪ {key}
+      @values[key] = value
+    end
+
+    def fetch(key, &blk)
+      let found = read(key)
+      if found
+        assert keys.last(capacity) = keys
+        return found
+      end
+      let value = yield
+      write(key, value)
+      value
+    end
+
+    def shrink(count, &blk)
+      decreases keys.size
+      return if @keys.size <= count
+      let key = @keys.fetch(0)
+      let value = @values.fetch(key)
+      assert keys = [keys[0]] + keys.last(keys.size - 1)
+      assert keys.last(keys.size - 1).last(count) = keys.last(count)
+        by last_append([keys[0]], keys.last(keys.size - 1), count)
+      evict
+      yield key, value
+      shrink(count, &blk)
+    end
+
+    # Puts the key after the others
+    private def use(key :: Symbol) → void
+      requires key ∈ values
+      modifies keys
+      ensures  keys′ = used(keys, key) ∧ (keys′).size = keys.size
+      ensures  values′ = values
+      let index = @keys.index { |other| other == key }
+      if index.nil?
+        assert key ∉ members(keys) by absent(keys, key)
+        return
+      end
+      assert keys = keys.first(index) + [key] + keys.last(keys.size - index - 1)
+      assert without(keys, key) = keys.first(index) + keys.last(keys.size - index - 1)
+        by without_at(keys.first(index), key, keys.last(keys.size - index - 1))
+      assert distinct(without(keys, key)) by distinct_without(keys, key)
+      assert members(without(keys, key)) = members(keys) - {key} by members_without(keys, key)
+      assert members(used(keys, key)) = members(keys) ∧ distinct(used(keys, key))
+        by snoc(without(keys, key), key)
+      @keys.delete_at(index)
+      @keys << key
+    end
+
+    # Takes the key out that was used least recently
+    private def evict → void
+      requires keys.size > 0
+      modifies keys, values
+      ensures  keys′ = keys.last(keys.size - 1)
+      ensures  values′ = values - {keys[0]}
+      assert keys = [keys[0]] + keys.last(keys.size - 1)
+      assert members(keys) = {keys[0]} ∪ members(keys.last(keys.size - 1)) ∧
+        distinct(keys.last(keys.size - 1)) ∧
+        keys[0] ∉ members(keys.last(keys.size - 1))
+        by cons(keys[0], keys.last(keys.size - 1))
+      let key = @keys.shift
+      @values.delete(key) if key
+    end
+  end
+end
