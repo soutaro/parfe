@@ -19,9 +19,7 @@ module RBS
 
     pure def absolute? → bool ≜ namespace.absolute
 
-    pure def absolute! → TypeName
-      ensures result = TypeName(result.namespace, name, kind)
-      ensures names(result.namespace) = names(namespace) ∧ result.absolute?
+    pure def absolute! → TypeName ≜ TypeName(namespace.absolute!, name, kind)
 
     pure def relative! → TypeName
       ensures result = TypeName(result.namespace, name, kind)

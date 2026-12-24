@@ -1743,14 +1743,23 @@ module Parfe
       # `[a, b]` against `[A, B]`
       private def tuple_node(node :: AST::ArrayNode, tuple :: Types::Tuple, locals :: Locals, context :: Context) → Typed
         var current = locals
+        var elements = [] :: view Array⟨SMT::term⟩ | nil
         let types = node.elements.each_with_index.map do |element, index|
           let typed = check(element, @definitions.taking(tuple.types.fetch(index)), current, context)
           current = typed.locals
+          let value = typed.value
+          elements = elements && value ? elements + [value] : nil
           typed.type
         end
         # A value of the type of the tuple, which is not nil where the place takes nil
         let ty = new Types::Tuple(types: types)
-        new Typed(type: ty, locals: current, value: SMT.named(@values.fresh("tuple", ty)))
+        let value = SMT.named(@values.fresh("tuple", ty))
+        # The tuple is frozen with its members, which are its elements
+        let contents = @verifier.accessor(ty, :elements)
+        if elements && contents
+          current = current.assume(SMT.equality(contents.read(current, value), @verifier.sequence_value(elements)))
+        end
+        new Typed(type: ty, locals: current, value: value)
       end
 
       # The type of an element of a literal without an expected type: an object of the representation is only read
@@ -2398,8 +2407,31 @@ module Parfe
           let declared_locals = declare_local(target.name, node.kind, declared, typed.locals, target.location)
           new Typed(type: typed.type, locals: declared_locals.assign(target.name, declared, value_term(typed, target.name.to_s)))
         else
-          new Typed(type: typed.type, locals: declare_targets(target, node.kind, typed.type, typed.locals))
+          let declared_locals = declare_targets(target, node.kind, typed.type, typed.locals)
+          new Typed(type: typed.type, locals: tuple_members(target, typed, declared_locals))
         end
+      end
+
+      # The variables of `let a, b = pair` of a tuple are its members, which are its elements
+      private def tuple_members(node :: AST::MultiTargetNode, typed :: Typed, locals :: Locals) → Locals
+        let tuple = subtract(typed.type, nil_type)
+        let value = typed.value
+        # The variables of a tuple that can be nil are nil of it
+        let nilable = members(typed.type).any? { |member| member.is_a?(Types::Nil) }
+        let contents = tuple.is_a?(Types::Tuple) && !nilable ? @verifier.accessor(tuple, :elements) : nil
+        unless tuple.is_a?(Types::Tuple) && value && contents && node.rights.empty?
+          return locals
+        end
+        var current = locals
+        let elements = SMT.sequence_of(contents.read(current, value))
+        node.lefts.each_with_index do |target, index|
+          let local = target.is_a?(AST::LocalVariableTargetNode) && index < tuple.types.size ? current.get(target.name) : nil
+          let member = local ? local.value : nil
+          if member
+            current = current.assume(SMT.equality(member, SMT.apply("seq.nth", [elements, SMT.number(index)])))
+          end
+        end
+        current
       end
 
       private pure def declare_local(name :: Symbol, kind :: :let | :var, declared :: Types::ty, locals :: Locals, location :: Location) → Locals
