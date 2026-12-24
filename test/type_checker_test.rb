@@ -20333,10 +20333,10 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "2:6: `+` of a map takes the entries written in a map, as `m + {k => v}`",
-        "2:18: `size` is not of a map, which has `[k]` and `keys`",
-        "2:33: `m[k]` can be nil, which is not an integer: write `m[k] ≠ nil ⇒` before it",
-        "2:61: `+` of a map takes the entries written in a map, as `{k => 1} + {k => v}`",
-        "7:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
+        "3:4: `size` is not of a map, which has `[k]` and `keys`",
+        "4:2: `m[k]` can be nil, which is not an integer: write `m[k] ≠ nil ⇒` before it",
+        "5:13: `+` of a map takes the entries written in a map, as `{k => 1} + {k => v}`",
+        "10:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
       ],
       <<~PARFE
         lemma errors: ∀ m, n :: map⟨Symbol, Integer⟩, k :: Symbol.
@@ -20826,10 +20826,10 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "2:8: `1` is `1`, which is not a set",
-        "2:29: `n` is `Integer`, which is not a sequence, a set, a map, or a range of integers",
-        "2:47: `k` is `Symbol`, which is not a set",
-        "2:57: `[1]` is `seq⟨1⟩`, which is not a set",
-        "7:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
+        "3:13: `n` is `Integer`, which is not a sequence, a set, a map, or a range of integers",
+        "4:6: `k` is `Symbol`, which is not a set",
+        "5:2: `[1]` is `seq⟨1⟩`, which is not a set",
+        "10:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
       ],
       <<~PARFE
         lemma errors: ∀ s :: set⟨Integer⟩, m :: map⟨Symbol, Integer⟩, k :: Symbol, n :: Integer.
