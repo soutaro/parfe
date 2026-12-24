@@ -437,6 +437,11 @@ class EmitterTest < Minitest::Test
     )
     result = emit("check! Σ x ∈ xs. x\n")
     assert_equal ["test.parfe:1:7: `Σ x ∈ xs. x` cannot be checked when the program runs"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+    # A model, which the text that is left as it is says in no Ruby
+    result = ::Parfe::Emitter.emit(::Parfe::Environment.new, parse("check! xs->elements = ys\n", "test.parfe"))
+    assert_equal(
+      ["test.parfe:1:7: `xs->elements` is a model, which cannot be checked when the program runs"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+    )
     result = emit("check! entry = Entry(:deposit, 1)\n")
     assert_equal(
       ["test.parfe:1:15: `Entry(:deposit, 1)` cannot be checked when the program runs"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
@@ -1033,7 +1038,7 @@ class EmitterTest < Minitest::Test
       end
     RUBY
       class Journal
-        constraint @lines.elements ⊑ @lines.elements′
+        constraint @lines->elements ⊑ @lines->elements′
         def add(line :: Integer) → void
           modifies @lines
           @lines << line

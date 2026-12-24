@@ -10,40 +10,46 @@ module TopologicalSort
     let remaining = nodes.dup
     while true
       invariant kahn(
-        nodes.elements,
-        edges.elements,
-        order.elements,
-        rank.entries,
-        remaining.elements
+        nodes->elements,
+        edges->elements,
+        order->elements,
+        rank->entries,
+        remaining->elements
       )
-      decreases remaining.elements
+      decreases remaining->elements
       let found = next_node(graph, remaining)
       break if found.nil?
       return found if found.is_a?(Cycle)
-      assert remaining.elements - {found} ⊆ remaining.elements ∧
-        remaining.elements - {found} ≠ remaining.elements
-        by smaller(remaining.elements, found)
+      assert remaining->elements - {found} ⊆ remaining->elements ∧
+        remaining->elements - {found} ≠ remaining->elements
+        by smaller(remaining->elements, found)
       assert kahn(
-        nodes.elements,
-        edges.elements,
-        order.elements + [found],
-        rank.entries + {found => order.size},
-        remaining.elements - {found}
+        nodes->elements,
+        edges->elements,
+        order->elements + [found],
+        rank->entries + {found => order.size},
+        remaining->elements - {found}
       )
         by kahn_next(
-          nodes.elements,
-          edges.elements,
-          order.elements,
-          rank.entries,
-          remaining.elements,
+          nodes->elements,
+          edges->elements,
+          order->elements,
+          rank->entries,
+          remaining->elements,
           found
         )
       rank[found] = order.size
       order << found
       remaining.delete(found)
     end
-    assert permutation(nodes.elements, order.elements) ∧ forward(edges.elements, order.elements)
-      by kahn_done(nodes.elements, edges.elements, order.elements, rank.entries, remaining.elements)
+    assert permutation(nodes->elements, order->elements) ∧ forward(edges->elements, order->elements)
+      by kahn_done(
+        nodes->elements,
+        edges->elements,
+        order->elements,
+        rank->entries,
+        remaining->elements
+      )
     order_of(graph, order)
   end
 
@@ -89,14 +95,14 @@ module TopologicalSort
 
   # The nodes of `order` as an `Order`
   private def self.order_of(graph :: Graph, order :: view Array⟨Symbol⟩) → Order
-    requires permutation(graph.nodes.elements, order.elements) ∧
-      forward(graph.edges.elements, order.elements)
+    requires permutation(graph.nodes->elements, order->elements) ∧
+      forward(graph.edges->elements, order->elements)
     ensures  result.graph = graph
     let copy = order.dup
-    assert permutation(graph.nodes.elements, copy.elements)
-      by same_permutation(graph.nodes.elements, order.elements, copy.elements)
-    assert forward(graph.edges.elements, copy.elements)
-      by same_forward(graph.edges.elements, order.elements, copy.elements)
+    assert permutation(graph.nodes->elements, copy->elements)
+      by same_permutation(graph.nodes->elements, order->elements, copy->elements)
+    assert forward(graph.edges->elements, copy->elements)
+      by same_forward(graph.edges->elements, order->elements, copy->elements)
     new Order(graph: graph, nodes: copy)
   end
 
@@ -117,10 +123,10 @@ module TopologicalSort
   # it does not change `remaining`, a set, where it calls `<<` of an array, which a set has too.
   private def self.next_node(graph :: Graph, remaining :: view Set⟨Symbol⟩) → Symbol | Cycle | nil
     ensures result is Symbol ⇒
-      result ∈ remaining.elements′ ∧
-        (∀ e ∈ graph.edges.elements. e.to = result ⇒ e.from ∉ remaining.elements′)
+      result ∈ remaining->elements′ ∧
+        (∀ e ∈ graph.edges->elements. e.to = result ⇒ e.from ∉ remaining->elements′)
     ensures result is Cycle ⇒ result.graph = graph
-    ensures result = nil ⇒ (∀ v ∈ remaining.elements′. false)
+    ensures result = nil ⇒ (∀ v ∈ remaining->elements′. false)
     let edges = graph.edges
     let start = member(remaining)
     return nil if start.nil?
@@ -128,24 +134,24 @@ module TopologicalSort
     let at = new Hash⟨Symbol, Integer⟩
     at[start] = 0
     while true
-      invariant walked(edges.elements, remaining.elements, walk.elements, at.entries)
-      decreases remaining.elements - at.entries.keys
+      invariant walked(edges->elements, remaining->elements, walk->elements, at->entries)
+      decreases remaining->elements - at->entries.keys
       let last = walk.fetch(walk.size - 1)
       let edge = incoming(edges, remaining, last)
       return last if edge.nil?
       let before = edge.from
       let seen = at[before]
       return closed(graph, walk.dup, seen) unless seen.nil?
-      assert remaining.elements - (at.entries + {before => walk.size}).keys ⊆ remaining.elements - at.entries.keys ∧
-        remaining.elements - (at.entries + {before => walk.size}).keys ≠ remaining.elements - at.entries.keys
-        by unseen_smaller(remaining.elements, at.entries, before, walk.size)
+      assert remaining->elements - (at->entries + {before => walk.size}).keys ⊆ remaining->elements - at->entries.keys ∧
+        remaining->elements - (at->entries + {before => walk.size}).keys ≠ remaining->elements - at->entries.keys
+        by unseen_smaller(remaining->elements, at->entries, before, walk.size)
       assert walked(
-        edges.elements,
-        remaining.elements,
-        walk.elements + [before],
-        at.entries + {before => walk.size}
+        edges->elements,
+        remaining->elements,
+        walk->elements + [before],
+        at->entries + {before => walk.size}
       )
-        by walk_next(edges.elements, remaining.elements, walk.elements, at.entries, before)
+        by walk_next(edges->elements, remaining->elements, walk->elements, at->entries, before)
       at[before] = walk.size
       walk << before
     end
@@ -180,8 +186,8 @@ module TopologicalSort
 
   # A member of the set, or nil where it has none
   private def self.member(set :: view Set⟨Symbol⟩) → Symbol?
-    ensures result ≠ nil ⇒ result ∈ set.elements
-    ensures result = nil ⇒ (∀ v ∈ set.elements. false)
+    ensures result ≠ nil ⇒ result ∈ set->elements
+    ensures result = nil ⇒ (∀ v ∈ set->elements. false)
     let members = set.to_a
     return nil if members.empty?
     members.fetch(0)
@@ -194,13 +200,14 @@ module TopologicalSort
     node :: Symbol
   ) → Edge?
     ensures result ≠ nil ⇒
-      result ∈ edges.elements ∧ result.to = node ∧ result.from ∈ remaining.elements
-    ensures result = nil ⇒ (∀ e ∈ edges.elements. e.to = node ⇒ e.from ∉ remaining.elements)
+      result ∈ edges->elements ∧ result.to = node ∧ result.from ∈ remaining->elements
+    ensures result = nil ⇒ (∀ e ∈ edges->elements. e.to = node ⇒ e.from ∉ remaining->elements)
     let list = edges.to_a
     var i = 0
     while i < list.size
       invariant 0 ≤ i ≤ list.size
-      invariant ∀ j ∈ 0...i. list.elements[j].to = node ⇒ list.elements[j].from ∉ remaining.elements
+      invariant ∀ j ∈ 0...i.
+        list->elements[j].to = node ⇒ list->elements[j].from ∉ remaining->elements
       decreases list.size - i
       let edge = list.fetch(i)
       return edge if edge.to == node && remaining.include?(edge.from)
@@ -213,26 +220,26 @@ module TopologicalSort
   # back along `walk` to `walk[seen]`
   private def self.closed(graph :: Graph, walk :: frozen Array⟨Symbol⟩, seen :: Integer) → Cycle
     requires 0 ≤ seen < walk.size ∧
-      Edge(walk.elements[seen], walk.elements[walk.size - 1]) ∈ graph.edges.elements
+      Edge(walk->elements[seen], walk->elements[walk.size - 1]) ∈ graph.edges->elements
     requires ∀ i ∈ 0...walk.size - 1.
-      Edge(walk.elements[i + 1], walk.elements[i]) ∈ graph.edges.elements
+      Edge(walk->elements[i + 1], walk->elements[i]) ∈ graph.edges->elements
     ensures  result.graph = graph
     let edges = graph.edges
     let path = [walk.fetch(seen)].dup
-    assert chain(edges.elements, path.elements + [walk.elements[walk.size - 1]])
-      by chain_next(edges.elements, path.elements, walk.elements[walk.size - 1])
+    assert chain(edges->elements, path->elements + [walk->elements[walk.size - 1]])
+      by chain_next(edges->elements, path->elements, walk->elements[walk.size - 1])
     path << walk.fetch(walk.size - 1)
     var i = walk.size - 2
     while i >= seen
       invariant seen - 1 ≤ i < walk.size - 1 ∧
         path.size ≥ 2 ∧
-        path.elements[0] = walk.elements[seen]
-      invariant path.elements[path.size - 1] = walk.elements[i + 1] ∧
-        chain(edges.elements, path.elements)
+        path->elements[0] = walk->elements[seen]
+      invariant path->elements[path.size - 1] = walk->elements[i + 1] ∧
+        chain(edges->elements, path->elements)
       decreases i - seen + 1
       let node = walk.fetch(i)
-      assert chain(edges.elements, path.elements + [node])
-        by chain_next(edges.elements, path.elements, node)
+      assert chain(edges->elements, path->elements + [node])
+        by chain_next(edges->elements, path->elements, node)
       path << node
       i -= 1
     end

@@ -57,13 +57,13 @@ module LZ77
 
   # The tokens of `parse` of the bytes
   def self.compress(bytes :: frozen Array⟨Integer⟩) → fresh Array⟨token⟩
-    requires ∀ b ∈ bytes.elements. 0 ≤ b ≤ 255
-    ensures  result.elements = parse(bytes.elements, 0)
+    requires ∀ b ∈ bytes->elements. 0 ≤ b ≤ 255
+    ensures  result->elements = parse(bytes->elements, 0)
 
   # The bytes that the tokens decode to
   def self.decompress(tokens :: frozen Array⟨token⟩) → fresh Array⟨Integer⟩
-    requires decoded(tokens.elements) ≠ nil
-    ensures  result.elements = decoded(tokens.elements)
+    requires decoded(tokens->elements) ≠ nil
+    ensures  result->elements = decoded(tokens->elements)
 
   # The bytes of `s` from `i` and before `e` repeat those `d` bytes before them
   measure repeats(s :: seq⟨Integer⟩, i :: Integer, d :: Integer, e :: Integer) → bool ≜

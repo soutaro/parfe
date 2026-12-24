@@ -12,7 +12,7 @@ The specification says what a result is, and not which one: a graph has many suc
 
 What the specification says:
 
-- A `Graph` is a set of nodes, the symbols of a `Set⟨Symbol⟩`, and a set of edges, `Edge(from, to)` of a `Set⟨Edge⟩`, which go between its nodes: `invariant ∀ e ∈ edges.elements. e.from ∈ nodes.elements ∧ e.to ∈ nodes.elements`.
+- A `Graph` is a set of nodes, the symbols of a `Set⟨Symbol⟩`, and a set of edges, `Edge(from, to)` of a `Set⟨Edge⟩`, which go between its nodes: `invariant ∀ e ∈ edges->elements. e.from ∈ nodes->elements ∧ e.to ∈ nodes->elements`.
 - `permutation(nodes, order)` says that `order` has each node once, and nothing else.
 - `forward(edges, order)` says that no edge goes from a node of `order` to the node itself or to one before it.
 - `cycle(edges, path)` says that `path` has two nodes or more, that an edge goes from each to the next, and that it ends with the node that it begins with.
@@ -39,7 +39,7 @@ What the checker proves and what it does not, of what was tried:
 - A graph of sets, not of arrays. `x ∈ s` of a set is a value that Z3 looks up, but of a sequence it is `∃ i ∈ 0...s.size. s[i] = x`, with a new index, and the checker writes each `∀` over a range for each index that the query has, so the queries of the loops grew to megabytes, and Z3 did not decide them, where the nodes and the edges were arrays.
 - `forward` with the indexes, `Edge(order[i], order[j]) ∉ edges` of `j ≤ i`, and not with `order.first(i)`, whose equalities Z3 does not decide well.
 - A measure for the invariant of each loop, and a lemma for its round, which the body calls before the changes. The place of each node is in a `Hash`, as an assignment of an element of an `Array` has no term of the array after it, and the invariants say `order[rank[w]] = w` and `walk[at[w]] = w`, not `w ∈ order`, which would be `∃` again.
-- A loop that calls `<<` of an array forgets what is known of every object with a method `<<`, a set too, as the checker finds what a call changes by the name of the method. So the postconditions of `next_node` read `remaining.elements′`, which is the set where it returns, `closed` takes a frozen copy of the walk, `walk.dup`, and the loop of `next_node` changes no set, and says that `remaining - at.keys` is smaller, not a set of the nodes that it has not passed.
+- A loop that calls `<<` of an array forgets what is known of every object with a method `<<`, a set too, as the checker finds what a call changes by the name of the method. So the postconditions of `next_node` read `remaining->elements′`, which is the set where it returns, `closed` takes a frozen copy of the walk, `walk.dup`, and the loop of `next_node` changes no set, and says that `remaining - at.keys` is smaller, not a set of the nodes that it has not passed.
 
 ```bash
 bundle exec exe/parfe check examples/topological_sort/parfe.yml
@@ -54,10 +54,10 @@ Each row is one change of `topological_sort.parfeb`, and "Rejected by" is the cl
 | Change | Rejected by |
 | --- | --- |
 | `member` takes the last member | accepted |
-| `member` gives nil of a set of one member | `ensures result = nil ⇒ (∀ v ∈ set.elements. false)` of `member` |
-| `incoming` takes an edge from a node that is sorted | `ensures result ≠ nil ⇒ result ∈ edges.elements ∧ result.to = node ∧ result.from ∈ remaining.elements` of `incoming` |
-| `incoming` does not look at the last edge | `ensures result = nil ⇒ (∀ e ∈ edges.elements. e.to = node ⇒ e.from ∉ remaining.elements)` of `incoming` |
+| `member` gives nil of a set of one member | `ensures result = nil ⇒ (∀ v ∈ set->elements. false)` of `member` |
+| `incoming` takes an edge from a node that is sorted | `ensures result ≠ nil ⇒ result ∈ edges->elements ∧ result.to = node ∧ result.from ∈ remaining->elements` of `incoming` |
+| `incoming` does not look at the last edge | `ensures result = nil ⇒ (∀ e ∈ edges->elements. e.to = node ⇒ e.from ∉ remaining->elements)` of `incoming` |
 | `next_node` takes a node that an edge from a node that is not sorted goes to | `ensures result is Symbol ⇒ …` of `next_node` |
-| `next_node` goes along the edge, and not back | `requires 0 ≤ seen < walk.size ∧ Edge(walk.elements[seen], walk.elements[walk.size - 1]) ∈ graph.edges.elements` of `closed` |
+| `next_node` goes along the edge, and not back | `requires 0 ≤ seen < walk.size ∧ Edge(walk->elements[seen], walk->elements[walk.size - 1]) ∈ graph.edges->elements` of `closed` |
 | `closed` begins the cycle at the last node of the walk | `requires chain(edges, path) ∧ path.size ≥ 1 ∧ Edge(path[path.size - 1], x) ∈ edges` of `chain_next` |
-| `closed` stops a node before the node that it began with | `invariant cycle(graph.edges.elements, nodes.elements)` of `Cycle`, where `new` makes the value |
+| `closed` stops a node before the node that it began with | `invariant cycle(graph.edges->elements, nodes->elements)` of `Cycle`, where `new` makes the value |

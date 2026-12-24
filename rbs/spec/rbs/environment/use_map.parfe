@@ -21,17 +21,17 @@ module RBS
           ∀ name ∈ members(children[namespace]). name.namespace = namespace
 
         def initialize → void
-          ensures known_types.elements′ = ∅ ∧ children′ = {}
+          ensures known_types->elements′ = ∅ ∧ children′ = {}
 
         # Reads the type names again
         def compute_children → Table
           modifies children
           ensures  result = self
-          ensures  ∀ name ∈ known_types.elements.
+          ensures  ∀ name ∈ known_types->elements.
             ¬name.namespace.empty? ⇒ name ∈ members((children′)[name.namespace])
           ensures  ∀ namespace ∈ children′.
             ∀ name ∈ members((children′)[namespace]).
-              name ∈ known_types.elements ∧ name.namespace = namespace
+              name ∈ known_types->elements ∧ name.namespace = namespace
 
         # The type names of a namespace of the table, or nil where it has none
         pure def children_of(namespace :: Namespace) → Children?
@@ -87,7 +87,7 @@ module RBS
         ensures  clause is Use::SingleClause ⇒
           map′ = map + {given(clause) => clause.type_name.absolute!}
         ensures  clause is Use::WildcardClause ⇒
-          map′ = added(map, types.children[clause.namespace.absolute!])
+          map′ = added(map, types->children[clause.namespace.absolute!])
 
       # The type name that the clauses give a type name, or nil where they give none, as of an absolute one
       pure def resolve?(type_name :: TypeName) → TypeName?

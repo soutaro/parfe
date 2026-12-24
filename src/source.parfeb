@@ -6,14 +6,14 @@ module Parfe
       let line_starts = [0].dup
       var index = content.byteindex("\n")
       while index
-        invariant line_starts.size > 0 ∧ line_starts.elements[0] = 0
-        invariant ∀ i ∈ 1...line_starts.size. line_starts.elements[i - 1] < line_starts.elements[i]
-        invariant index ≠ nil ⇒ line_starts.elements[line_starts.size - 1] ≤ index
+        invariant line_starts.size > 0 ∧ line_starts->elements[0] = 0
+        invariant ∀ i ∈ 1...line_starts.size. line_starts->elements[i - 1] < line_starts->elements[i]
+        invariant index ≠ nil ⇒ line_starts->elements[line_starts.size - 1] ≤ index
         decreases content.bytesize - index
         line_starts << index + 1
         # The offsets before the one added still ascend, which Z3 finds at once written from the first, and slowly
         # written as the invariant is
-        assert ∀ i ∈ 0...line_starts.size - 2. line_starts.elements[i] < line_starts.elements[i + 1]
+        assert ∀ i ∈ 0...line_starts.size - 2. line_starts->elements[i] < line_starts->elements[i + 1]
         index = content.byteindex("\n", index + 1)
       end
       new ::Parfe::Source(name: name, content: content, line_starts: line_starts)

@@ -69,8 +69,10 @@ module Parfe
       ::Parfe::AST::Spec::InstanceVariable = ::Data.define(:receiver, :name, :location); class ::Parfe::AST::Spec::InstanceVariable; def initialize(receiver: nil, name:, location:) = super(receiver: receiver, name: name, location: location)
       end
 
-      # `xs.size`, `o.paid?`, `xs[i]` (`:[]`), and `signed(entry)` of a measure, whose `receiver` is nil
-      ::Parfe::AST::Spec::Call = ::Data.define(:receiver, :name, :name_location, :arguments, :location); class ::Parfe::AST::Spec::Call; def initialize(receiver: nil, name:, name_location:, arguments:, location:) = super(receiver: receiver, name: name, name_location: name_location, arguments: arguments.freeze, location: location)
+      # `xs.size`, `o.paid?`, `xs[i]` (`:[]`), and `signed(entry)` of a measure, whose `receiver` is nil. `model` is of
+      # `xs->elements`, a model of the state of the object, which is not a method.
+      ::Parfe::AST::Spec::Call = ::Data.define(:receiver, :name, :name_location, :arguments, :location, :model); class ::Parfe::AST::Spec::Call; def initialize(receiver: nil, name:, name_location:, arguments:, location:, model: false) = super(receiver: receiver, name: name, name_location: name_location, arguments: arguments.freeze, location: location, model: model)
+
 
 
 

@@ -1173,14 +1173,17 @@ module Parfe
             name = declared_model.variable
             declared = declared_model.type
             variable = name ? definition.instance_variables[name] : nil
-            if definition.methods.key?(declared_model.name)
+            declaration = @environment.declaration(definition.name)
+            external = declaration ? declaration.extern : false
+            # A name alone reads a method of `self` with a formula, and a model. A class of `extern` has the methods that
+            # Ruby gives it, and none with a formula.
+            if definition.methods.key?(declared_model.name) && !external
               error("`#{declared_model.name}` is a method of `#{definition.name.join("::".freeze)}`, and a model has another name", declared_model.location)
             elsif declared.nil?
               error("the model `#{declared_model.name}` is not declared: `model #{declared_model.name} :: T`", declared_model.location)
             elsif name.nil?
               # A model of a class of `extern` is of the state of its objects, as the elements of an `Array`
-              declaration = @environment.declaration(definition.name)
-              unless declaration && declaration.extern
+              unless external
                 error("the model `#{declared_model.name}` has no instance variable: `model #{declared_model.name} = @#{declared_model.name}`", declared_model.location)
               end
             elsif variable.nil?

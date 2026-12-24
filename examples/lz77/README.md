@@ -14,8 +14,8 @@ What the specification says:
 - `copied(s, d, l)` is `s` with `l` more bytes, each the one `d` bytes before it, and `decoded(tokens)`, a `least function`, the bytes that tokens decode to: nothing of no tokens, the byte of a `Literal` after what the tokens before it decode to, and what a `Copy` writes after them, where it does not reach before the first byte. It is nil of the tokens with a copy that does. A reviewer reads these to know the format.
 - `parse(s, i)` is the tokens of the bytes of `s` from `i`, after tokens that decode to the bytes before `i`, into which a copy can reach. `parse_from(s, i, l)` is the same where the first token is a `Copy` of `l` bytes or fewer, or a `Literal`: of a `Copy` of `l` bytes, which `copyable(s, i, l, 1)` says can be the first, as the bytes `repeats` those at a distance, at the `nearest` of the distances, and the tokens of `parse` of the bytes after it, where they are as few as those of `parse_from(s, i, l - 1)` or fewer, and those otherwise. So the first is a token after which the fewest tokens follow, the longest copy of them, and a `Literal` where no copy is one of them, as djinn's `besttoken` takes it.
 - The lemma `parsed` says that the tokens of `parse(s, 0)` decode to `s`, and the lemma `fewest` that no tokens that decode to `s` are fewer.
-- `compress` ensures `result.elements = parse(bytes.elements, 0)`: it writes the tokens of `parse`, which the lemmas say are the fewest that decode to the bytes.
-- `decompress` takes tokens that decode to bytes, `decoded(tokens.elements) ≠ nil`, which those of `compress` do, by `parsed`, and returns the bytes.
+- `compress` ensures `result->elements = parse(bytes->elements, 0)`: it writes the tokens of `parse`, which the lemmas say are the fewest that decode to the bytes.
+- `decompress` takes tokens that decode to bytes, `decoded(tokens->elements) ≠ nil`, which those of `compress` do, by `parsed`, and returns the bytes.
 
 How it differs from djinn:
 
@@ -49,12 +49,12 @@ Each row is one change of `lz77.parfeb`, and "Rejected by" is the clause of the 
 
 | Change | Rejected by |
 | --- | --- |
-| `same?` compares the byte after the one it should | `ensures result ⇔ repeats(bytes.elements, i, distance, i + length)` of `same?` |
+| `same?` compares the byte after the one it should | `ensures result ⇔ repeats(bytes->elements, i, distance, i + length)` of `same?` |
 | `find` looks before the first byte | `requires 1 ≤ distance ≤ i ∧ 0 ≤ length ∧ i + length ≤ bytes.size` of `same?` |
 | `parse_sizes` counts a token too few | `requires size = parse(s, n - sizes.size).size` of `sizes_snoc` |
-| `pick` takes a copy that one more token follows | the loop invariant `leads(bytes.elements, i, choice, length - 1)` of `pick` |
+| `pick` takes a copy that one more token follows | the loop invariant `leads(bytes->elements, i, choice, length - 1)` of `pick` |
 | `pick` keeps the shorter of two first tokens that as few tokens follow, which writes as few tokens | the same loop invariant |
-| `find` skips the nearest distance | the loop invariant `copyable(bytes.elements, i, length, 1) ⇔ copyable(bytes.elements, i, length, distance)` of `find` |
-| `compress` counts a copy as one byte | the loop invariant `tokens.elements + parse(bytes.elements, position) = parse(bytes.elements, 0)` of `compress` |
-| `decompress` copies from a byte nearer | the loop invariant `copied(bytes.elements, distance, left) = decoded(tokens.elements.first(i + 1))` of `decompress` |
-| `decompress` copies a byte too few | `assert decoded(tokens.elements.first(i + 1)) = bytes.elements` |
+| `find` skips the nearest distance | the loop invariant `copyable(bytes->elements, i, length, 1) ⇔ copyable(bytes->elements, i, length, distance)` of `find` |
+| `compress` counts a copy as one byte | the loop invariant `tokens->elements + parse(bytes->elements, position) = parse(bytes->elements, 0)` of `compress` |
+| `decompress` copies from a byte nearer | the loop invariant `copied(bytes->elements, distance, left) = decoded(tokens->elements.first(i + 1))` of `decompress` |
+| `decompress` copies a byte too few | `assert decoded(tokens->elements.first(i + 1)) = bytes->elements` |

@@ -154,21 +154,21 @@ module Parfe
       # `bottom`, or a union of them, with those of a union for the union, each once: which members it has is not
       # proved.
       pure def self.union(types :: view Array⟨ty⟩) → ty
-        ensures result is Invalid ⇔ (∃ given ∈ types.elements. given is Invalid)
+        ensures result is Invalid ⇔ (∃ given ∈ types->elements. given is Invalid)
         ensures result is Unknown ⇔
-          (∃ given ∈ types.elements. given is Unknown) ∧ ¬(∃ given ∈ types.elements. given is Invalid)
-        ensures result is Bottom ⇔ (∀ given ∈ types.elements. given is Bottom)
+          (∃ given ∈ types->elements. given is Unknown) ∧ ¬(∃ given ∈ types->elements. given is Invalid)
+        ensures result is Bottom ⇔ (∀ given ∈ types->elements. given is Bottom)
 
       # `ty ∖ removed`, which the definitions expand
       pure def self.difference(ty :: ty, removed :: ty) → Alias
-        ensures result.arguments.elements = [ty, removed]
+        ensures result.arguments->elements = [ty, removed]
 
       # Whether the type is `ty ∖ removed`
       pure def self.difference?(subject :: ty) → bool
 
       # The class of the values of a literal. A string literal is frozen.
       pure def self.literal_class(literal :: Literal) → ClassInstance
-        ensures result.arguments.elements = []
+        ensures result.arguments->elements = []
 
       # Written without the leading `::`, as in the source
       pure def self.name_with_arguments(name :: view Array⟨Symbol⟩, arguments :: view Array⟨view String⟩) → fresh String

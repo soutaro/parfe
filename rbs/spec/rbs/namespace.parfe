@@ -39,7 +39,7 @@ module RBS
 
     # The namespace of the names
     pure def self.[](path :: view Array⟨Symbol⟩, absolute :: bool) → Namespace
-      ensures names(result) = path.elements ∧ result.absolute = absolute
+      ensures names(result) = path->elements ∧ result.absolute = absolute
 
     pure def self.empty → Namespace
       ensures result = Namespace(nil, nil, false)
@@ -50,7 +50,7 @@ module RBS
     pure def self.parse(string :: view String) → Namespace
 
     pure def path → frozen Array⟨Symbol⟩
-      ensures result.elements = names(self)
+      ensures result->elements = names(self)
 
     pure def empty? → bool ≜ last = nil
 

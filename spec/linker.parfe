@@ -26,7 +26,7 @@ module Parfe
     # by their paths. That of `:count` of `attr_reader :count` in the class `Cart` is `[:Cart, :attr_reader, :count]`.
     least function declared_by(programs :: seq⟨AST::ProgramNode⟩) → map⟨seq⟨Symbol⟩, AST::node⟩ | nil
       | declared_by([]) = {}
-      | declared_by(programs + [program]) = declared_in(program.statements.body.elements, [], declared_by(programs))
+      | declared_by(programs + [program]) = declared_in(program.statements.body->elements, [], declared_by(programs))
 
     # The ones `before` the statements, and those of the statements, which are in `namespace`
     least function declared_in(statements :: seq⟨AST::node⟩, namespace :: seq⟨Symbol⟩, before :: map⟨seq⟨Symbol⟩, AST::node⟩) → map⟨seq⟨Symbol⟩, AST::node⟩ | nil
@@ -40,9 +40,9 @@ module Parfe
       | node is AST::LemmaNode ⟹ declared_with(node, namespace, before) = with_first(before, namespace + [node.name], node)
       | node is AST::ClassNode ∨ node is AST::ModuleNode ∨ node is AST::DataNode ⟹
         declared_with(node, namespace, before) =
-          declared_in(node.body.body.elements, namespace + [node.name], with_first(before, namespace + [node.name], node))
+          declared_in(node.body.body->elements, namespace + [node.name], with_first(before, namespace + [node.name], node))
       | node is AST::CallNode ∧ defines_attributes(node) ⟹
-        declared_with(node, namespace, before) = declared_attributes(node.arguments.elements, namespace + [node.name], before)
+        declared_with(node, namespace, before) = declared_attributes(node.arguments->elements, namespace + [node.name], before)
       | ¬(node is AST::DefNode ∨ node is AST::ModelNode ∨ node is AST::LemmaNode ∨ nesting(node)) ∧ (node is AST::CallNode ⇒ ¬defines_attributes(node)) ⟹
         declared_with(node, namespace, before) = before
 
@@ -70,8 +70,8 @@ module Parfe
         method.visibility = declaration.visibility ∧ method.modifier = declaration.modifier ∧ method.final = declaration.final ∧
         method.pure = declaration.pure ∧ method.trusted = declaration.trusted ∧ method.type_parameters = declaration.type_parameters ∧
         method.parameters = declaration.parameters ∧ method.return_type = declaration.return_type ∧ method.formula = declaration.formula ∧
-        declaration.contract.elements ⊑ method.contract.elements ∧
-        ∀ clause ∈ method.contract.elements.last(method.contract.size - declaration.contract.size). method_clause(clause)
+        declaration.contract->elements ⊑ method.contract->elements ∧
+        ∀ clause ∈ method.contract->elements.last(method.contract.size - declaration.contract.size). method_clause(clause)
 
     # The clauses that the implementation of a method can add
     measure method_clause(clause :: AST::clause) → bool ≜
@@ -80,8 +80,8 @@ module Parfe
     # `proven` is the lemma of the declaration with the proof of `written`, and with the `decreases` of the proof
     measure proves(proven :: AST::LemmaNode, written :: AST::LemmaNode, declaration :: AST::LemmaNode) → bool ≜
       proven.name = written.name ∧ proven.body = written.body ∧ proven.location = written.location ∧
-        proven.parameters = declaration.parameters ∧ declaration.contract.elements ⊑ proven.contract.elements ∧
-        ∀ clause ∈ proven.contract.elements.last(proven.contract.size - declaration.contract.size). clause is AST::DecreasesNode
+        proven.parameters = declaration.parameters ∧ declaration.contract->elements ⊑ proven.contract->elements ∧
+        ∀ clause ∈ proven.contract->elements.last(proven.contract.size - declaration.contract.size). clause is AST::DecreasesNode
 
     # `statements` are the ones of an implementation, `written`, linked to the declarations of the specifications: each of
     # them, in their order
@@ -105,7 +105,7 @@ module Parfe
       | (node is AST::ClassNode ∨ node is AST::ModuleNode ∨ node is AST::DataNode) ∧
           (source is AST::ClassNode ∨ source is AST::ModuleNode ∨ source is AST::DataNode) ∧ opens(node, source) ∧
           (namespace + [source.name] ∈ declared ⇒ headless(source)) ∧
-          linked(node.body.body.elements, source.body.body.elements, namespace + [source.name], declared) ⟹
+          linked(node.body.body->elements, source.body.body->elements, namespace + [source.name], declared) ⟹
         links(node, source, namespace, declared)
       | ¬(source is AST::DefNode ∨ source is AST::LemmaNode ∨ source is AST::ExternNode ∨ nesting(source)) ∧
           (namespace ∈ declared ⇒ ¬shown(source) ∧ (source is AST::CallNode ⇒ reads_declared(source, namespace, declared))) ⟹
@@ -136,7 +136,7 @@ module Parfe
     # The methods that `attr_reader` and `attr_accessor` define are declared
     measure reads_declared(node :: AST::CallNode, namespace :: seq⟨Symbol⟩, declared :: map⟨seq⟨Symbol⟩, AST::node⟩) → bool ≜
       node.receiver = nil ∧ (node.name = :attr_reader ∨ node.name = :attr_accessor) ⇒
-        ∀ argument ∈ node.arguments.elements. argument is AST::SymbolNode ⇒ namespace + [:instance, argument.value] ∈ declared
+        ∀ argument ∈ node.arguments->elements. argument is AST::SymbolNode ⇒ namespace + [:instance, argument.value] ∈ declared
 
     # Whether the specifications declare a method at the path that an implementation has to have
     measure required(declared :: map⟨seq⟨Symbol⟩, AST::node⟩, path :: seq⟨Symbol⟩) → bool ≜
@@ -161,8 +161,8 @@ module Parfe
     # The attribute defines the method of the path, and its argument is one of those that the implementations have,
     # whose declarations are `written`
     measure defines(attribute :: Attribute, path :: seq⟨Symbol⟩, written :: map⟨seq⟨Symbol⟩, AST::node⟩) → bool ≜
-      path = attribute.namespace.elements + [:instance, attribute.name] ∧
-        written[attribute.namespace.elements + [attribute.definer, attribute.argument.value]] = attribute.argument
+      path = attribute.namespace->elements + [:instance, attribute.name] ∧
+        written[attribute.namespace->elements + [attribute.definer, attribute.argument.value]] = attribute.argument
 
     # The attribute is as the declaration of its method says: `attr_reader` and the others prove no contract and no
     # formula, their methods are public, and a writer changes its object. The type checker compares the types.
@@ -195,17 +195,17 @@ module Parfe
     # Where there is no error, no statement of them is left out, and no method of the specifications is without its
     # implementation.
     def self.link(specifications :: view Array⟨AST::ProgramNode⟩, implementations :: view Array⟨AST::ProgramNode⟩) → Result
-      ensures result.declared.entries = declared_by(specifications.elements) ∧ result.written.entries = declared_by(implementations.elements)
+      ensures result.declared->entries = declared_by(specifications->elements) ∧ result.written->entries = declared_by(implementations->elements)
       ensures result.implementations.size = implementations.size
-      ensures ∀ i ∈ 0...implementations.size. result.implementations.elements[i].location = implementations.elements[i].location
-      ensures ∀ path ∈ result.linkage.links.entries.
-        result.linkage.links.entries[path].declaration = result.declared.entries[path] ∧ result.linkage.links.entries[path].written = result.written.entries[path]
-      ensures ∀ path ∈ result.linkage.attributes.entries.
-        defines(result.linkage.attributes.entries[path], path, result.written.entries) ∧
-          path ∈ result.declared.entries ∧ suits(result.linkage.attributes.entries[path], result.declared.entries[path])
+      ensures ∀ i ∈ 0...implementations.size. result.implementations->elements[i].location = implementations->elements[i].location
+      ensures ∀ path ∈ result.linkage.links->entries.
+        result.linkage.links->entries[path].declaration = result.declared->entries[path] ∧ result.linkage.links->entries[path].written = result.written->entries[path]
+      ensures ∀ path ∈ result.linkage.attributes->entries.
+        defines(result.linkage.attributes->entries[path], path, result.written->entries) ∧
+          path ∈ result.declared->entries ∧ suits(result.linkage.attributes->entries[path], result.declared->entries[path])
       ensures result.diagnostics.size = 0 ⇒ ∀ i ∈ 0...implementations.size.
-        linked(result.implementations.elements[i].statements.body.elements, implementations.elements[i].statements.body.elements, [], result.declared.entries)
-      ensures result.diagnostics.size = 0 ⇒ ∀ path ∈ result.declared.entries.
-        required(result.declared.entries, path) ⇒ path ∈ result.linkage.links.entries ∨ path ∈ result.linkage.attributes.entries
+        linked(result.implementations->elements[i].statements.body->elements, implementations->elements[i].statements.body->elements, [], result.declared->entries)
+      ensures result.diagnostics.size = 0 ⇒ ∀ path ∈ result.declared->entries.
+        required(result.declared->entries, path) ⇒ path ∈ result.linkage.links->entries ∨ path ∈ result.linkage.attributes->entries
   end
 end

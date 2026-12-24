@@ -46,7 +46,7 @@ module RBS
 
     # The names of the namespace, and the name
     pure def split → fresh Array⟨Symbol⟩
-      ensures result.elements = names(namespace) + [name]
+      ensures result->elements = names(namespace) + [name]
 
     override pure def to_s → fresh String
   end

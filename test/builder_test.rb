@@ -407,7 +407,7 @@ class BuilderTest < Minitest::Test
         class Owner
           model helper :: own Helper
 
-          invariant helper.level ≤ 10
+          invariant helper->level ≤ 10
 
           def initialize → void
 

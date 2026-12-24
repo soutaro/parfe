@@ -10,12 +10,12 @@ The difference of two texts, as `diff` and Git write it: `diff` writes edits, ea
 
 What the specification says:
 
-- Lines are strings, and what is said of them is of their texts, `texts(a.elements)`.
+- Lines are strings, and what is said of them is of their texts, `texts(a->elements)`.
 - `patched(edits, a)`, a `least function`, is what edits make of the texts `a`: `Keep` and `Delete` take the next line of `a`, which is theirs, and `Insert` takes none. It is nil where a line of an edit is not the next one of `a`, and where the edits leave out a line of `a`.
 - `changes(edits)` is the number of the lines that edits delete or insert.
 - `distance(a, b, i, j)` is the fewest lines to delete and insert to make the lines of `b` from `j` of the lines of `a` from `i`: two lines that are the same are kept, and otherwise one of them is deleted or inserted, the one that leaves fewer. The lemma `fewest` says that it is: no edits that make `b` of `a` change fewer lines than `distance(a, b, 0, 0)`.
-- `diff` returns edits with `patched(result.elements, texts(a.elements)) = texts(b.elements)` and `changes(result.elements) = distance(texts(a.elements), texts(b.elements), 0, 0)`. It does not say which edits, where more than one are the fewest.
-- `patch` returns what the edits make, `texts(result.elements) = patched(edits.elements, texts(a.elements))`, which is not nil, so it raises `Conflict` where the edits are not of the lines, and it raises it only there.
+- `diff` returns edits with `patched(result->elements, texts(a->elements)) = texts(b->elements)` and `changes(result->elements) = distance(texts(a->elements), texts(b->elements), 0, 0)`. It does not say which edits, where more than one are the fewest.
+- `patch` returns what the edits make, `texts(result->elements) = patched(edits->elements, texts(a->elements))`, which is not nil, so it raises `Conflict` where the edits are not of the lines, and it raises it only there.
 - `diff` and `patch` raise `MixedEncodings` only where a line of the one and a line of the other are of two encodings. Ruby does not say of two such strings whether their texts are the same: `"é"` of UTF-8 is not `==` that of ISO-8859-1.
 
 How the body finds the edits:
@@ -56,17 +56,17 @@ Each row is one change of `diff.parfeb`, and "Rejected by" is the clause of the 
 
 | Change | Rejected by |
 | --- | --- |
-| `diff` stops at the end of `a` | `ensures patched(result.elements, words(a.elements)) = words(b.elements)` of `shortest` |
-| `diff` does not keep the first line | `requires i < a.size ∧ j < b.size ⇒ words(a.elements)[i] ≠ words(b.elements)[j]` of `delete?` |
-| `delete?` always deletes | `ensures result ⇒ i < a.size ∧ distance(words(a.elements), words(b.elements), i + 1, j) = left - 1` of `delete?` |
+| `diff` stops at the end of `a` | `ensures patched(result->elements, words(a->elements)) = words(b->elements)` of `shortest` |
+| `diff` does not keep the first line | `requires i < a.size ∧ j < b.size ⇒ words(a->elements)[i] ≠ words(b->elements)[j]` of `delete?` |
+| `delete?` always deletes | `ensures result ⇒ i < a.size ∧ distance(words(a->elements), words(b->elements), i + 1, j) = left - 1` of `delete?` |
 | `delete?` takes the insertion where both are of the fewest, which writes other edits | not rejected: they are of the fewest too |
-| `search` stops a front later | the loop invariant `fronts.size ≤ distance(words(a.elements), words(b.elements), 0, 0)` of `search` |
+| `search` stops a front later | the loop invariant `fronts.size ≤ distance(words(a->elements), words(b->elements), 0, 0)` of `search` |
 | `advance_at` reads a diagonal that has no first | `requires first_at(a, b, d, k + 1, right) ∧ right ≤ a.size ∧ right - k - 1 ≤ b.size` of `from_delete` |
 | `advance_at` leaves out the insertions of most diagonals | `requires -b.size < k ∧ left ≤ a.size ∧ left - k + 1 ≤ b.size ⇒ x ≤ left ∨ x = k` of `advanced` |
-| `back` goes over lines that are not the same | the loop invariant `distance(words(a.elements), words(b.elements), i, i - k) = distance(words(a.elements), words(b.elements), x, x - k)` of `back` |
-| `back` stops before the first line | `ensures 0 < result ∧ 0 < result - k ⇒ words(a.elements)[result - 1] ≠ words(b.elements)[result - k - 1]` of `back` |
-| `diff` does not compare the encodings | `requires prepared(a.elements, b.elements)` of `shortest` |
-| `patch` does not compare the encodings of the lines but the first | `ensures result ⇔ i < a.size ∧ words(a.elements)[i] = edits.elements[j].line.text` of `next?` |
-| `patch` does not compare the lines | `ensures result ⇔ i < a.size ∧ words(a.elements)[i] = edits.elements[j].line.text` of `next?` |
-| `patch` keeps the lines that are deleted | the loop invariant `patched(edits.elements.first(j), words(a.elements).first(i)) = words(lines.elements)` of `applied_to` |
-| `patch` returns where no edit is of the last lines | `ensures words(result.elements) = patched(edits.elements, words(a.elements))` of `applied_to` |
+| `back` goes over lines that are not the same | the loop invariant `distance(words(a->elements), words(b->elements), i, i - k) = distance(words(a->elements), words(b->elements), x, x - k)` of `back` |
+| `back` stops before the first line | `ensures 0 < result ∧ 0 < result - k ⇒ words(a->elements)[result - 1] ≠ words(b->elements)[result - k - 1]` of `back` |
+| `diff` does not compare the encodings | `requires prepared(a->elements, b->elements)` of `shortest` |
+| `patch` does not compare the encodings of the lines but the first | `ensures result ⇔ i < a.size ∧ words(a->elements)[i] = edits->elements[j].line->text` of `next?` |
+| `patch` does not compare the lines | `ensures result ⇔ i < a.size ∧ words(a->elements)[i] = edits->elements[j].line->text` of `next?` |
+| `patch` keeps the lines that are deleted | the loop invariant `patched(edits->elements.first(j), words(a->elements).first(i)) = words(lines->elements)` of `applied_to` |
+| `patch` returns where no edit is of the last lines | `ensures words(result->elements) = patched(edits->elements, words(a->elements))` of `applied_to` |

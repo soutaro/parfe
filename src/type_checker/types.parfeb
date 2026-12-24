@@ -193,10 +193,10 @@ module Parfe
         var index = 0
         while index < count
           invariant 0 ≤ index ≤ count
-          invariant erroneous ⇔ ∃ i ∈ 0...index. types.elements[i] is Invalid
-          invariant absorbed ⇔ ∃ i ∈ 0...index. types.elements[i] is Unknown
+          invariant erroneous ⇔ ∃ i ∈ 0...index. types->elements[i] is Invalid
+          invariant absorbed ⇔ ∃ i ∈ 0...index. types->elements[i] is Unknown
           invariant parts.size = 0 ⇔
-            ∀ i ∈ 0...index. types.elements[i] is Bottom ∨ types.elements[i] is Invalid ∨ types.elements[i] is Unknown
+            ∀ i ∈ 0...index. types->elements[i] is Bottom ∨ types->elements[i] is Invalid ∨ types->elements[i] is Unknown
           decreases count - index
           let current = types.fetch(index)
           case current

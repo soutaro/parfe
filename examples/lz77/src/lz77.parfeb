@@ -290,7 +290,7 @@ module LZ77
     var position = 0
     while position < n
       invariant 0 ≤ position
-      invariant tokens.elements + parse(bytes.elements, position) = parse(bytes.elements, 0)
+      invariant tokens->elements + parse(bytes->elements, position) = parse(bytes->elements, 0)
       decreases n - position
       let token = pick(bytes, position, sizes)
       tokens << token
@@ -301,23 +301,24 @@ module LZ77
 
   # The numbers of the tokens of `parse` of the last `k` bytes, at `k`
   private def self.parse_sizes(bytes :: frozen Array⟨Integer⟩) → frozen Array⟨Integer⟩
-    requires ∀ b ∈ bytes.elements. 0 ≤ b ≤ 255
+    requires ∀ b ∈ bytes->elements. 0 ≤ b ≤ 255
     ensures  result.size = bytes.size + 1
-    ensures  ∀ k ∈ 0...result.size. result.elements[k] = parse(bytes.elements, bytes.size - k).size
+    ensures  ∀ k ∈ 0...result.size.
+      result->elements[k] = parse(bytes->elements, bytes.size - k).size
     let n = bytes.size
     let sizes = new Array⟨Integer⟩
     sizes << 0
     var i = n
     while i > 0
       invariant 0 ≤ i ≤ n ∧ sizes.size = n - i + 1
-      invariant ∀ k ∈ 0...sizes.size. sizes.elements[k] = parse(bytes.elements, n - k).size
+      invariant ∀ k ∈ 0...sizes.size. sizes->elements[k] = parse(bytes->elements, n - k).size
       decreases i
       i -= 1
       let token = pick(bytes, i, sizes)
       let size = sizes.fetch(n - i - token.length) + 1
       assert ∀ k ∈ 0...sizes.size + 1.
-        (sizes.elements + [size])[k] = parse(bytes.elements, n - k).size
-        by sizes_snoc(sizes.elements, bytes.elements, n, size)
+        (sizes->elements + [size])[k] = parse(bytes->elements, n - k).size
+        by sizes_snoc(sizes->elements, bytes->elements, n, size)
       sizes << size
     end
     sizes.dup
@@ -331,9 +332,9 @@ module LZ77
     sizes :: view Array⟨Integer⟩
   ) → token
     requires 0 ≤ i < bytes.size ∧ bytes.size - i ≤ sizes.size
-    requires ∀ k ∈ 0...sizes.size. sizes.elements[k] = parse(bytes.elements, bytes.size - k).size
-    requires ∀ b ∈ bytes.elements. 0 ≤ b ≤ 255
-    ensures  parse(bytes.elements, i) = [result] + parse(bytes.elements, i + result.length)
+    requires ∀ k ∈ 0...sizes.size. sizes->elements[k] = parse(bytes->elements, bytes.size - k).size
+    requires ∀ b ∈ bytes->elements. 0 ≤ b ≤ 255
+    ensures  parse(bytes->elements, i) = [result] + parse(bytes->elements, i + result.length)
     ensures  i + result.length ≤ bytes.size
     let n = bytes.size
     var choice = (new Literal(byte: bytes.fetch(i))) :: token
@@ -341,8 +342,8 @@ module LZ77
     var length = 3
     while length <= 258
       invariant 3 ≤ length ≤ 259 ∧ i + choice.length ≤ n
-      invariant leads(bytes.elements, i, choice, length - 1)
-      invariant size = parse_from(bytes.elements, i, length - 1).size
+      invariant leads(bytes->elements, i, choice, length - 1)
+      invariant size = parse_from(bytes->elements, i, length - 1).size
       decreases 259 - length
       if i + length <= n
         let copy_size = sizes.fetch(n - i - length) + 1
@@ -363,17 +364,17 @@ module LZ77
   private def self.find(bytes :: frozen Array⟨Integer⟩, i :: Integer, length :: Integer) → Integer?
     requires 0 ≤ i ∧ i + length ≤ bytes.size ∧ 3 ≤ length ≤ 258
     ensures  result ≠ nil ⇒
-      1 ≤ result ≤ 32768 ∧ result ≤ i ∧ repeats(bytes.elements, i, result, i + length)
-    ensures  result ≠ nil ⇒ copyable(bytes.elements, i, length, 1)
-    ensures  result = nil ⇒ ¬copyable(bytes.elements, i, length, 1)
-    ensures  result ≠ nil ⇒ result = nearest(bytes.elements, i, length, 1)
+      1 ≤ result ≤ 32768 ∧ result ≤ i ∧ repeats(bytes->elements, i, result, i + length)
+    ensures  result ≠ nil ⇒ copyable(bytes->elements, i, length, 1)
+    ensures  result = nil ⇒ ¬copyable(bytes->elements, i, length, 1)
+    ensures  result ≠ nil ⇒ result = nearest(bytes->elements, i, length, 1)
     var distance = 1
     while distance <= 32768 && distance <= i
       invariant 1 ≤ distance
-      invariant copyable(bytes.elements, i, length, 1) ⇔
-        copyable(bytes.elements, i, length, distance)
-      invariant copyable(bytes.elements, i, length, distance) ⇒
-        nearest(bytes.elements, i, length, 1) = nearest(bytes.elements, i, length, distance)
+      invariant copyable(bytes->elements, i, length, 1) ⇔
+        copyable(bytes->elements, i, length, distance)
+      invariant copyable(bytes->elements, i, length, distance) ⇒
+        nearest(bytes->elements, i, length, 1) = nearest(bytes->elements, i, length, distance)
       decreases 32769 - distance
       return distance if same?(bytes, i, distance, length)
       distance += 1
@@ -389,12 +390,12 @@ module LZ77
     length :: Integer
   ) → bool
     requires 1 ≤ distance ≤ i ∧ 0 ≤ length ∧ i + length ≤ bytes.size
-    ensures  result ⇔ repeats(bytes.elements, i, distance, i + length)
+    ensures  result ⇔ repeats(bytes->elements, i, distance, i + length)
     var k = 0
     while k < length
       invariant 0 ≤ k ≤ length
-      invariant repeats(bytes.elements, i, distance, i + length) ⇔
-        repeats(bytes.elements, i + k, distance, i + length)
+      invariant repeats(bytes->elements, i, distance, i + length) ⇔
+        repeats(bytes->elements, i + k, distance, i + length)
       decreases length - k
       return false if bytes.fetch(i + k) != bytes.fetch(i + k - distance)
       k += 1
@@ -407,27 +408,27 @@ module LZ77
     var i = 0
     while i < tokens.size
       invariant 0 ≤ i ≤ tokens.size
-      invariant decoded(tokens.elements.first(i)) = bytes.elements
+      invariant decoded(tokens->elements.first(i)) = bytes->elements
       decreases tokens.size - i
       let token = tokens.fetch(i)
-      assert tokens.elements.first(i + 1) = tokens.elements.first(i) + [token]
-        by first_snoc(tokens.elements, i)
-      assert decoded(tokens.elements.first(i + 1)) ≠ nil by decoded_first(tokens.elements, i + 1)
+      assert tokens->elements.first(i + 1) = tokens->elements.first(i) + [token]
+        by first_snoc(tokens->elements, i)
+      assert decoded(tokens->elements.first(i + 1)) ≠ nil by decoded_first(tokens->elements, i + 1)
       case token
       when Literal
         bytes << token.byte
-        assert decoded(tokens.elements.first(i + 1)) = bytes.elements
+        assert decoded(tokens->elements.first(i + 1)) = bytes->elements
       when Copy
         let distance = token.distance
         var left = token.length
         while left > 0
           invariant distance ≤ bytes.size
-          invariant copied(bytes.elements, distance, left) = decoded(tokens.elements.first(i + 1))
+          invariant copied(bytes->elements, distance, left) = decoded(tokens->elements.first(i + 1))
           decreases left
           bytes << bytes.fetch(bytes.size - distance)
           left -= 1
         end
-        assert decoded(tokens.elements.first(i + 1)) = bytes.elements
+        assert decoded(tokens->elements.first(i + 1)) = bytes->elements
       end
       i += 1
     end

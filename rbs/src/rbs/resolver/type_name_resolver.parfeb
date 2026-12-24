@@ -48,8 +48,8 @@ module RBS
       private pure def resolve0(type_name :: TypeName, context :: Context?) → Resolution
         requires ¬(type_name.namespace.absolute ∧ type_name ∈ declared)
         ensures  result.type_name = means(declared, aliases, type_name, context)
-        ensures  means_within(declared, aliases, result.names.elements′, type_name, context, ∅)
-        ensures  type_name.namespace.absolute ⇒ type_name ∈ result.names.elements′
+        ensures  means_within(declared, aliases, result.names->elements′, type_name, context, ∅)
+        ensures  type_name.namespace.absolute ⇒ type_name ∈ result.names->elements′
         let names = new Set⟨TypeName⟩
         names << type_name if type_name.namespace.absolute
         if type_name.kind == :class
@@ -72,12 +72,12 @@ module RBS
           )
           let looked = outer.names.dup
           looked << full
-          assert means_within(declared, aliases, looked.elements, namespace, context, ∅)
+          assert means_within(declared, aliases, looked->elements, namespace, context, ∅)
             by means_more(
               declared,
               aliases,
-              outer.names.elements,
-              looked.elements,
+              outer.names->elements,
+              looked->elements,
               namespace,
               context,
               ∅
@@ -104,18 +104,18 @@ module RBS
           aliases,
           type_name,
           context,
-          visited.elements
+          visited->elements
         )
         ensures   means_within(
           declared,
           aliases,
-          result.names.elements′,
+          result.names->elements′,
           type_name,
           context,
-          visited.elements
+          visited->elements
         )
-        ensures   names.elements ⊆ result.names.elements′
-        decreases aliases.keys - visited.elements, 1, names(type_name.namespace).size
+        ensures   names->elements ⊆ result.names->elements′
+        decreases aliases.keys - visited->elements, 1, names(type_name.namespace).size
         unless type_name.namespace.empty?
           let namespace = type_name.namespace.to_type_name
           let outer = resolve_namespace0(namespace, context, visited, names)
@@ -131,19 +131,19 @@ module RBS
           assert means_within(
             declared,
             aliases,
-            looked.elements,
+            looked->elements,
             namespace,
             context,
-            visited.elements
+            visited->elements
           )
             by means_more(
               declared,
               aliases,
-              outer.names.elements,
-              looked.elements,
+              outer.names->elements,
+              looked->elements,
               namespace,
               context,
-              visited.elements
+              visited->elements
             )
           return new Resolution(type_name: full, names: looked) if @all_names.include?(full)
           let entry = @aliases[full]
@@ -152,19 +152,19 @@ module RBS
           assert means_within(
             declared,
             aliases,
-            normalized.names.elements,
+            normalized.names->elements,
             namespace,
             context,
-            visited.elements
+            visited->elements
           )
             by means_more(
               declared,
               aliases,
-              looked.elements,
-              normalized.names.elements,
+              looked->elements,
+              normalized.names->elements,
               namespace,
               context,
-              visited.elements
+              visited->elements
             )
           return normalized
         end
@@ -190,7 +190,7 @@ module RBS
               assert found_within(
                 declared,
                 aliases,
-                normalized.names.elements,
+                normalized.names->elements,
                 context,
                 type_name.name,
                 type_name.kind
@@ -198,8 +198,8 @@ module RBS
                 by found_more(
                   declared,
                   aliases,
-                  head.names.elements,
-                  normalized.names.elements,
+                  head.names->elements,
+                  normalized.names->elements,
                   context,
                   type_name.name,
                   type_name.kind
@@ -221,20 +221,20 @@ module RBS
         names :: Set⟨TypeName⟩
       ) → Resolution
         requires  aliases[type_name] = Alias(rhs, context) ∧ type_name ∉ declared
-        ensures   result.type_name = (if type_name ∈ visited.elements
+        ensures   result.type_name = (if type_name ∈ visited->elements
           then nil
-          else means_from(declared, aliases, rhs, context, visited.elements ∪ {type_name}))
-        ensures   type_name ∉ visited.elements ⇒
+          else means_from(declared, aliases, rhs, context, visited->elements ∪ {type_name}))
+        ensures   type_name ∉ visited->elements ⇒
           means_within(
             declared,
             aliases,
-            result.names.elements′,
+            result.names->elements′,
             rhs,
             context,
-            visited.elements ∪ {type_name}
+            visited->elements ∪ {type_name}
           )
-        ensures   names.elements ⊆ result.names.elements′
-        decreases aliases.keys - visited.elements, 0, names(type_name.namespace).size
+        ensures   names->elements ⊆ result.names->elements′
+        decreases aliases.keys - visited->elements, 0, names(type_name.namespace).size
         if visited.include?(type_name)
           return new Resolution(type_name: nil, names: names, cyclic: true)
         end
@@ -254,9 +254,9 @@ module RBS
         requires  kind ≠ :class
         ensures   result.type_name = found(declared, aliases, context, name, kind)
         ensures   result.type_name ≠ nil ⇒
-          result.type_name ∈ declared ∧ result.type_name ∈ result.names.elements′
-        ensures   found_within(declared, aliases, result.names.elements′, context, name, kind)
-        ensures   names.elements ⊆ result.names.elements′
+          result.type_name ∈ declared ∧ result.type_name ∈ result.names->elements′
+        ensures   found_within(declared, aliases, result.names->elements′, context, name, kind)
+        ensures   names->elements ⊆ result.names->elements′
         decreases context
         if context
           let inner = context.module_name
@@ -290,9 +290,9 @@ module RBS
         ensures   result.type_name = found(declared, aliases, context, head, kind)
         ensures   result.type_name ≠ nil ⇒
           (result.type_name ∈ declared ∨ result.type_name ∈ aliases) ∧
-            result.type_name ∈ result.names.elements′
-        ensures   found_within(declared, aliases, result.names.elements′, context, head, kind)
-        ensures   names.elements ⊆ result.names.elements′
+            result.type_name ∈ result.names->elements′
+        ensures   found_within(declared, aliases, result.names->elements′, context, head, kind)
+        ensures   names->elements ⊆ result.names->elements′
         decreases context
         if context
           let inner = context.module_name

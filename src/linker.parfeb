@@ -13,7 +13,7 @@ module Parfe
     # The names of the methods of the class at `namespace`
     module Names
       pure def self.path_of(namespace :: view Array⟨Symbol⟩, node :: AST::DefNode) → frozen Array⟨Symbol⟩
-        ensures result.elements = method_path(namespace.elements, node)
+        ensures result->elements = method_path(namespace->elements, node)
         namespace + [node.singleton ? :self : :instance, node.name]
       end
 
@@ -72,27 +72,27 @@ module Parfe
 
       # The declarations of the programs, without the errors
       pure def self.table_of(programs :: frozen Array⟨AST::ProgramNode⟩) → frozen Hash⟨frozen Array⟨Symbol⟩, AST::node⟩
-        ensures result.entries = declared_by(programs.elements)
+        ensures result->entries = declared_by(programs->elements)
         let declarations = new Declarations()
         declarations.collect_programs(programs)
         declarations.table
       end
 
       pure def table → frozen Hash⟨frozen Array⟨Symbol⟩, AST::node⟩
-        ensures result.entries = declared
+        ensures result->entries = declared
         @declared.dup
       end
 
       def collect_programs(programs :: frozen Array⟨AST::ProgramNode⟩) → void
         requires declared = {}
         modifies declared
-        ensures declared′ = declared_by(programs.elements)
+        ensures declared′ = declared_by(programs->elements)
         var index = 0
         while index < programs.size
           invariant 0 ≤ index ≤ programs.size
-          invariant declared = declared_by(programs.elements.first(index))
+          invariant declared = declared_by(programs->elements.first(index))
           decreases programs.size - index
-          assert programs.elements.first(index + 1) = programs.elements.first(index) + [programs.elements[index]]
+          assert programs->elements.first(index + 1) = programs->elements.first(index) + [programs->elements[index]]
           let program = programs.fetch(index)
           collect(program.statements, program.statements.body.size, [] :: frozen Array⟨Symbol⟩)
           index += 1
@@ -103,18 +103,18 @@ module Parfe
       def collect(statements :: AST::StatementsNode, count :: Integer, namespace :: frozen Array⟨Symbol⟩) → void
         requires 0 ≤ count ≤ statements.body.size
         modifies declared
-        ensures declared′ = declared_in(statements.body.elements.first(count), namespace.elements, declared)
+        ensures declared′ = declared_in(statements.body->elements.first(count), namespace->elements, declared)
         decreases statements, count
         if count > 0
           collect(statements, count - 1, namespace)
-          assert statements.body.elements.first(count) = statements.body.elements.first(count - 1) + [statements.body.elements[count - 1]]
+          assert statements.body->elements.first(count) = statements.body->elements.first(count - 1) + [statements.body->elements[count - 1]]
           add(statements.body.fetch(count - 1), namespace)
         end
       end
 
       private def add(node :: AST::node, namespace :: frozen Array⟨Symbol⟩) → void
         modifies declared
-        ensures declared′ = declared_with(node, namespace.elements, declared)
+        ensures declared′ = declared_with(node, namespace->elements, declared)
         decreases node, 0
         case node
         when AST::DefNode
@@ -142,14 +142,14 @@ module Parfe
 
       private def add_attributes(arguments :: frozen Array⟨AST::node⟩, namespace :: frozen Array⟨Symbol⟩) → void
         modifies declared
-        ensures declared′ = declared_attributes(arguments.elements, namespace.elements, declared)
+        ensures declared′ = declared_attributes(arguments->elements, namespace->elements, declared)
         let _declared_before_loop = table
         var index = 0
         while index < arguments.size
           invariant 0 ≤ index ≤ arguments.size
-          invariant declared = declared_attributes(arguments.elements.first(index), namespace.elements, _declared_before_loop.entries)
+          invariant declared = declared_attributes(arguments->elements.first(index), namespace->elements, _declared_before_loop->entries)
           decreases arguments.size - index
-          assert arguments.elements.first(index + 1) = arguments.elements.first(index) + [arguments.elements[index]]
+          assert arguments->elements.first(index + 1) = arguments->elements.first(index) + [arguments->elements[index]]
           let argument = arguments.fetch(index)
           if argument.is_a?(AST::SymbolNode)
             add_first((namespace + [argument.value]).freeze, argument)
@@ -161,7 +161,7 @@ module Parfe
       # Adds the declaration, unless the path has one, and says whether it is added
       private def add_first(path :: frozen Array⟨Symbol⟩, node :: AST::node) → bool
         modifies declared
-        ensures declared′ = with_first(declared, path.elements, node)
+        ensures declared′ = with_first(declared, path->elements, node)
         unless @declared[path].nil?
           return false
         end
@@ -518,9 +518,9 @@ module Parfe
       model attributes :: map⟨seq⟨Symbol⟩, Attribute⟩
       model attributes = @attributes
 
-      invariant ∀ path ∈ links. links[path].declaration = @declared.entries[path] ∧ links[path].written = @written.entries[path]
+      invariant ∀ path ∈ links. links[path].declaration = @declared->entries[path] ∧ links[path].written = @written->entries[path]
       invariant ∀ path ∈ attributes.
-        defines(attributes[path], path, @written.entries) ∧ path ∈ @declared.entries ∧ suits(attributes[path], @declared.entries[path])
+        defines(attributes[path], path, @written->entries) ∧ path ∈ @declared->entries ∧ suits(attributes[path], @declared->entries[path])
 
       attr_reader :declared, :written
 
@@ -533,27 +533,27 @@ module Parfe
       end
 
       def link(path :: frozen Array⟨Symbol⟩, link :: Link) → void
-        requires link.declaration = @declared.entries[path.elements] ∧ link.written = @written.entries[path.elements]
+        requires link.declaration = @declared->entries[path->elements] ∧ link.written = @written->entries[path->elements]
         modifies links
-        ensures links′ = links + {path.elements => link} ∧ attributes′ = attributes
+        ensures links′ = links + {path->elements => link} ∧ attributes′ = attributes
         @links[path] = link
       end
 
       def define(path :: frozen Array⟨Symbol⟩, attribute :: Attribute) → void
-        requires defines(attribute, path.elements, @written.entries)
-        requires path.elements ∈ @declared.entries ∧ suits(attribute, @declared.entries[path.elements])
+        requires defines(attribute, path->elements, @written->entries)
+        requires path->elements ∈ @declared->entries ∧ suits(attribute, @declared->entries[path->elements])
         modifies attributes
-        ensures attributes′ = attributes + {path.elements => attribute} ∧ links′ = links
+        ensures attributes′ = attributes + {path->elements => attribute} ∧ links′ = links
         @attributes[path] = attribute
       end
 
       pure def linkage → Linkage
-        ensures result.links.entries = links ∧ result.attributes.entries = attributes
-        ensures ∀ path ∈ result.links.entries.
-          result.links.entries[path].declaration = @declared.entries[path] ∧ result.links.entries[path].written = @written.entries[path]
-        ensures ∀ path ∈ result.attributes.entries.
-          defines(result.attributes.entries[path], path, @written.entries) ∧
-            path ∈ @declared.entries ∧ suits(result.attributes.entries[path], @declared.entries[path])
+        ensures result.links->entries = links ∧ result.attributes->entries = attributes
+        ensures ∀ path ∈ result.links->entries.
+          result.links->entries[path].declaration = @declared->entries[path] ∧ result.links->entries[path].written = @written->entries[path]
+        ensures ∀ path ∈ result.attributes->entries.
+          defines(result.attributes->entries[path], path, @written->entries) ∧
+            path ∈ @declared->entries ∧ suits(result.attributes->entries[path], @declared->entries[path])
         new Linkage(links: @links.dup, attributes: @attributes.dup)
       end
     end
@@ -572,8 +572,8 @@ module Parfe
 
       invariant @links.declared = @declared ∧ @links.written = @written
       # A method that is found is linked, or has errors
-      invariant @diagnostics.size = 0 ⇒ ∀ path ∈ @found.entries.
-        required(@declared.entries, path) ⇒ path ∈ @links.links ∨ path ∈ @links.attributes
+      invariant @diagnostics.size = 0 ⇒ ∀ path ∈ @found->entries.
+        required(@declared->entries, path) ⇒ path ∈ @links->links ∨ path ∈ @links->attributes
 
       def initialize(declared :: frozen Hash⟨frozen Array⟨Symbol⟩, AST::node⟩, written :: frozen Hash⟨frozen Array⟨Symbol⟩, AST::node⟩) → void
         ensures @declared′ = declared ∧ @written′ = written
@@ -588,12 +588,12 @@ module Parfe
       attr_reader :declared, :diagnostics
 
       pure def linkage → Linkage
-        ensures result.links.entries = @links.links ∧ result.attributes.entries = @links.attributes
-        ensures ∀ path ∈ result.links.entries.
-          result.links.entries[path].declaration = @declared.entries[path] ∧ result.links.entries[path].written = @written.entries[path]
-        ensures ∀ path ∈ result.attributes.entries.
-          defines(result.attributes.entries[path], path, @written.entries) ∧
-            path ∈ @declared.entries ∧ suits(result.attributes.entries[path], @declared.entries[path])
+        ensures result.links->entries = @links->links ∧ result.attributes->entries = @links->attributes
+        ensures ∀ path ∈ result.links->entries.
+          result.links->entries[path].declaration = @declared->entries[path] ∧ result.links->entries[path].written = @written->entries[path]
+        ensures ∀ path ∈ result.attributes->entries.
+          defines(result.attributes->entries[path], path, @written->entries) ∧
+            path ∈ @declared->entries ∧ suits(result.attributes->entries[path], @declared->entries[path])
         @links.linkage
       end
 
@@ -614,16 +614,16 @@ module Parfe
 
       def programs(written :: frozen Array⟨AST::ProgramNode⟩) → fresh Array⟨AST::ProgramNode⟩
         ensures result.size = written.size
-        ensures ∀ i ∈ 0...written.size. result.elements[i].location = written.elements[i].location
+        ensures ∀ i ∈ 0...written.size. result->elements[i].location = written->elements[i].location
         ensures @diagnostics.size′ = 0 ⇒ ∀ i ∈ 0...written.size.
-          linked(result.elements[i].statements.body.elements, written.elements[i].statements.body.elements, [], @declared.entries)
+          linked(result->elements[i].statements.body->elements, written->elements[i].statements.body->elements, [], @declared->entries)
         let found = new Array⟨AST::ProgramNode⟩()
         var index = 0
         while index < written.size
           invariant 0 ≤ index ≤ written.size ∧ found.size = index
-          invariant ∀ i ∈ 0...index. found.elements[i].location = written.elements[i].location
+          invariant ∀ i ∈ 0...index. found->elements[i].location = written->elements[i].location
           invariant @diagnostics.size = 0 ⇒ ∀ i ∈ 0...index.
-            linked(found.elements[i].statements.body.elements, written.elements[i].statements.body.elements, [], @declared.entries)
+            linked(found->elements[i].statements.body->elements, written->elements[i].statements.body->elements, [], @declared->entries)
           decreases written.size - index
           found << program(written.fetch(index))
           index += 1
@@ -633,12 +633,12 @@ module Parfe
 
       private def program(node :: AST::ProgramNode) → AST::ProgramNode
         ensures result.location = node.location
-        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ linked(result.statements.body.elements, node.statements.body.elements, [], @declared.entries)
+        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ linked(result.statements.body->elements, node.statements.body->elements, [], @declared->entries)
         node.with(statements: implement(node.statements, [] :: frozen Array⟨Symbol⟩))
       end
 
       def implement(statements :: AST::StatementsNode, namespace :: frozen Array⟨Symbol⟩) → AST::StatementsNode
-        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ linked(result.body.elements, statements.body.elements, namespace.elements, @declared.entries)
+        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ linked(result.body->elements, statements.body->elements, namespace->elements, @declared->entries)
         decreases statements, 0
         let body = statements.body
         let found = new Array⟨AST::node⟩()
@@ -646,9 +646,9 @@ module Parfe
         var index = 0
         while index < body.size
           invariant 0 ≤ index ≤ body.size
-          invariant @diagnostics.size = 0 ⇒ _errors_before_loop = 0 ∧ linked(found.elements, body.elements.first(index), namespace.elements, @declared.entries)
+          invariant @diagnostics.size = 0 ⇒ _errors_before_loop = 0 ∧ linked(found->elements, body->elements.first(index), namespace->elements, @declared->entries)
           decreases body.size - index
-          assert body.elements.first(index + 1) = body.elements.first(index) + [body.elements[index]]
+          assert body->elements.first(index + 1) = body->elements.first(index) + [body->elements[index]]
           let statement = implemented(body.fetch(index), namespace, body)
           if statement
             found << statement
@@ -660,7 +660,7 @@ module Parfe
 
       # The statement linked to its declaration, or nil where it is an error. `members` are the statements around it.
       private def implemented(node :: AST::node, namespace :: frozen Array⟨Symbol⟩, members :: frozen Array⟨AST::node⟩) → AST::node?
-        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ result ≠ nil ∧ links(result, node, namespace.elements, @declared.entries)
+        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ result ≠ nil ∧ links(result, node, namespace->elements, @declared->entries)
         decreases node, 1
         case node
         when AST::DefNode
@@ -682,7 +682,7 @@ module Parfe
       private def member(
         node :: AST::node ∖ (AST::DefNode | AST::LemmaNode | AST::ClassNode | AST::ModuleNode | AST::DataNode), namespace :: frozen Array⟨Symbol⟩
       ) → AST::node?
-        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ result ≠ nil ∧ links(result, node, namespace.elements, @declared.entries)
+        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ result ≠ nil ∧ links(result, node, namespace->elements, @declared->entries)
         case node
         when AST::ExternNode
           error("`extern` is written in a specification, a `.parfe` file", node.location)
@@ -713,7 +713,7 @@ module Parfe
       end
 
       private def class_node(node :: AST::ClassNode, namespace :: frozen Array⟨Symbol⟩) → AST::ClassNode
-        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ links(result, node, namespace.elements, @declared.entries)
+        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ links(result, node, namespace->elements, @declared->entries)
         decreases node, 0
         let path = (namespace + [node.name]).freeze
         if @declared[path].nil?
@@ -728,7 +728,7 @@ module Parfe
       end
 
       private def module_node(node :: AST::ModuleNode, namespace :: frozen Array⟨Symbol⟩) → AST::ModuleNode
-        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ links(result, node, namespace.elements, @declared.entries)
+        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ links(result, node, namespace->elements, @declared->entries)
         decreases node, 0
         let path = (namespace + [node.name]).freeze
         if @declared[path].nil?
@@ -748,14 +748,14 @@ module Parfe
       # The readers and the writers of `attr_reader :name` implement the methods of the specification
       private def attributes(call :: AST::CallNode, namespace :: frozen Array⟨Symbol⟩) → void
         requires defines_attributes(call)
-        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ reads_declared(call, namespace.elements, @declared.entries)
+        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ reads_declared(call, namespace->elements, @declared->entries)
         let arguments = call.arguments
         let _errors_before_loop = @diagnostics.size
         var index = 0
         while index < arguments.size
           invariant 0 ≤ index ≤ arguments.size
           invariant @diagnostics.size = 0 ⇒ _errors_before_loop = 0 ∧ (call.name = :attr_reader ∨ call.name = :attr_accessor ⇒
-            ∀ i ∈ 0...index. arguments.elements[i] is AST::SymbolNode ⇒ namespace.elements + [:instance, arguments.elements[i].value] ∈ @declared.entries)
+            ∀ i ∈ 0...index. arguments->elements[i] is AST::SymbolNode ⇒ namespace->elements + [:instance, arguments->elements[i].value] ∈ @declared->entries)
           decreases arguments.size - index
           let argument = arguments.fetch(index)
           if argument.is_a?(AST::SymbolNode)
@@ -773,7 +773,7 @@ module Parfe
       # The method `name`, which `argument` of the call defines
       private def attribute(name :: Symbol, call :: AST::CallNode, argument :: AST::SymbolNode, namespace :: frozen Array⟨Symbol⟩) → void
         requires defines_attributes(call) ∧ (call.name = :attr_reader ⇒ name = argument.value)
-        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ namespace.elements + [:instance, name] ∈ @declared.entries
+        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ namespace->elements + [:instance, name] ∈ @declared->entries
         let path = (namespace + [:instance, name]).freeze
         let label = "#{namespace.join("::")}##{name}".freeze
         let declaration = @declared[path]
@@ -825,7 +825,7 @@ module Parfe
 
       # A method of an implementation: the one of the specification with its body, or one that the class keeps to itself
       private def method(node :: AST::DefNode, namespace :: frozen Array⟨Symbol⟩, members :: frozen Array⟨AST::node⟩) → AST::node?
-        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ result ≠ nil ∧ links(result, node, namespace.elements, @declared.entries)
+        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ result ≠ nil ∧ links(result, node, namespace->elements, @declared->entries)
         if node.trusted
           error("`trusted` is written in a specification, a `.parfe` file", node.name_location)
         end
@@ -885,12 +885,12 @@ module Parfe
 
       # The clauses that the implementation adds, for the proof
       private pure def method_clauses(node :: AST::DefNode) → fresh Array⟨AST::clause⟩
-        ensures ∀ clause ∈ result.elements. method_clause(clause)
+        ensures ∀ clause ∈ result->elements. method_clause(clause)
         let clauses = new Array⟨AST::clause⟩()
         var index = 0
         while index < node.contract.size
           invariant 0 ≤ index ≤ node.contract.size
-          invariant ∀ clause ∈ clauses.elements. method_clause(clause)
+          invariant ∀ clause ∈ clauses->elements. method_clause(clause)
           decreases node.contract.size - index
           let clause = node.contract.fetch(index)
           case clause
@@ -907,7 +907,7 @@ module Parfe
       # The proof of a lemma of a specification, with the types of its parameters and its clauses, or a lemma that only
       # the implementation has, which is internal. The implementation of a lemma can add `decreases`.
       private def lemma(node :: AST::LemmaNode, namespace :: frozen Array⟨Symbol⟩) → AST::node?
-        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ result ≠ nil ∧ links(result, node, namespace.elements, @declared.entries)
+        ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ result ≠ nil ∧ links(result, node, namespace->elements, @declared->entries)
         let path = (namespace + [node.name]).freeze
         let declaration = @declared[path]
         unless declaration
@@ -942,12 +942,12 @@ module Parfe
       end
 
       private pure def lemma_clauses(node :: AST::LemmaNode) → fresh Array⟨AST::clause⟩
-        ensures ∀ clause ∈ result.elements. clause is AST::DecreasesNode
+        ensures ∀ clause ∈ result->elements. clause is AST::DecreasesNode
         let clauses = new Array⟨AST::clause⟩()
         var index = 0
         while index < node.contract.size
           invariant 0 ≤ index ≤ node.contract.size
-          invariant ∀ clause ∈ clauses.elements. clause is AST::DecreasesNode
+          invariant ∀ clause ∈ clauses->elements. clause is AST::DecreasesNode
           decreases node.contract.size - index
           let clause = node.contract.fetch(index)
           if clause.is_a?(AST::DecreasesNode)
@@ -959,7 +959,7 @@ module Parfe
       end
 
       private pure def declared_paths → fresh Array⟨frozen Array⟨Symbol⟩⟩
-        ensures ∀ path ∈ @declared.entries. ∃ found ∈ result.elements. found.elements = path
+        ensures ∀ path ∈ @declared->entries. ∃ found ∈ result->elements. found->elements = path
         @declared.keys
       end
 
@@ -967,7 +967,7 @@ module Parfe
       # instance variable is given to
       pure def missing → fresh Array⟨Diagnostic⟩
         ensures @diagnostics.size = 0 ∧ result.size = 0 ⇒
-          ∀ path ∈ @declared.entries. required(@declared.entries, path) ⇒ path ∈ @links.links ∨ path ∈ @links.attributes
+          ∀ path ∈ @declared->entries. required(@declared->entries, path) ⇒ path ∈ @links->links ∨ path ∈ @links->attributes
         let paths = declared_paths
         let methods = new Array⟨Diagnostic⟩()
         let models = new Array⟨Diagnostic⟩()
@@ -975,8 +975,8 @@ module Parfe
         while index < paths.size
           invariant 0 ≤ index ≤ paths.size
           invariant @diagnostics.size = 0 ∧ methods.size = 0 ⇒ ∀ i ∈ 0...index.
-            required(@declared.entries, paths.elements[i].elements) ⇒
-              paths.elements[i].elements ∈ @links.links ∨ paths.elements[i].elements ∈ @links.attributes
+            required(@declared->entries, paths->elements[i]->elements) ⇒
+              paths->elements[i]->elements ∈ @links->links ∨ paths->elements[i]->elements ∈ @links->attributes
           decreases paths.size - index
           let path = paths.fetch(index)
           let node = @declared[path]

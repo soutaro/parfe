@@ -822,6 +822,10 @@ module Parfe
 
     private def ruby_call(node, context)
 
+      if node.model
+        error("`#{node.location.text}` is a model, which cannot be checked when the program runs", node.location)
+        return nil
+      end
       arguments = node.arguments.map { |argument| ruby_formula(argument, context) }
       if arguments.include?(nil)
         return nil

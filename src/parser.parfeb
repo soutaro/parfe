@@ -4156,7 +4156,7 @@ module Parfe
       skip_separators
     end
 
-    # `@balance`, `from.@balance`, `xs`, `state` and `cart.state` of a model, or `self`
+    # `@balance`, `from.@balance`, `xs`, `state` and `cart->state` of a model, or `self`
     private def parse_modifies_target → AST::Spec::node
       raises SyntaxError
       modifies self
@@ -4180,18 +4180,20 @@ module Parfe
       when :identifier
         advance(:spec)
         let variable = new ::Parfe::AST::Spec::Variable(name: token.value.to_sym, location: token.location)
-        unless peek.type == :"." && !peek_second(:spec).space_before
+        let arrow = peek.type == :"->"
+        unless (peek.type == :"." || arrow) && !peek_second(:spec).space_before
           return variable
         end
         if peek_second(:spec).type == :identifier
-          # `cart.state` of a model
+          # `cart->state` of a model
           advance(:spec)
           let name = advance(:spec)
           return new ::Parfe::AST::Spec::Call(
-            receiver: variable, name: name.value.to_sym, name_location: name.location, arguments: [], location: location_from(start)
+            receiver: variable, name: name.value.to_sym, name_location: name.location, arguments: [], location: location_from(start),
+            model: arrow
           )
         end
-        unless peek_second(:spec).type == :ivar
+        if arrow || peek_second(:spec).type != :ivar
           return variable
         end
         advance(:spec)
@@ -4983,16 +4985,17 @@ module Parfe
       while true
         decreases remaining
         invariant remaining ≤ _remaining_before_loop
-        if peek.type == :"." && !binder_end?
+        if peek.type == :"->" || (peek.type == :"." && !binder_end?)
+          let arrow = peek.type == :"->"
           advance(:spec)
           let name = peek
           unless name.type == :identifier || name.type == :constant || (::Parfe::Lexer::KEYWORDS.include?(name.value) && name.value.match?(/\A[a-z]/))
-            raise expected("a method name")
+            raise expected(arrow ? "the name of a model" : "a method name")
           end
           advance(:spec)
-          let arguments = looking_at?(/\(/) ? parse_spec_arguments : [] :: frozen Array⟨AST::Spec::node⟩
+          let arguments = !arrow && looking_at?(/\(/) ? parse_spec_arguments : [] :: frozen Array⟨AST::Spec::node⟩
           node = new ::Parfe::AST::Spec::Call(
-            receiver: node, name: name.value.to_sym, name_location: name.location, arguments: arguments, location: location_from(start)
+            receiver: node, name: name.value.to_sym, name_location: name.location, arguments: arguments, location: location_from(start), model: arrow
           )
         elsif peek.type == :"[" && !peek.space_before
           let name = advance_operator
