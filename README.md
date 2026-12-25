@@ -5,6 +5,89 @@ It is designed for code that AI agents write and humans review: types, refinemen
 
 Parfe is in early development and is not usable yet.
 
+## Example
+
+A calendar has bookings, and we look for the earliest time when the next `length` minutes are free. A human reads this, the specification:
+
+```ruby
+# spec/calendar.parfe
+data Booking(start :: Integer, finish :: Integer)
+  invariant start < finish
+end
+
+module Calendar
+  # No booking overlaps the `length` minutes from `time`
+  measure free(bookings :: seq⟨Booking⟩, time :: Integer, length :: Integer) → bool ≜
+    ∀ b ∈ bookings. b.finish ≤ time ∨ time + length ≤ b.start
+
+  # Each booking starts no later than those after it
+  measure sorted(bookings :: seq⟨Booking⟩) → bool ≜
+    ∀ i ∈ 0...bookings.size. ∀ j ∈ i...bookings.size. bookings[i].start ≤ bookings[j].start
+
+  # The earliest free time from `from`
+  def self.first_free(bookings :: view Array⟨Booking⟩, from :: Integer, length :: Integer) → Integer
+    requires length > 0 ∧ sorted(bookings->elements)
+    ensures  result ≥ from
+    ensures  free(bookings->elements, result, length)
+    ensures  ∀ time ∈ from...result. ¬free(bookings->elements, time, length)
+end
+```
+
+The bookings are sorted by `start`, which a caller has to show. The three `ensures` say what the result is: it is not before `from`, no booking overlaps it, and no earlier time would do.
+
+An agent writes the implementation. It goes through the bookings once, and does not look like the specification at all, so it takes some thought to see that it is right:
+
+```ruby
+# src/calendar.parfeb
+module Calendar
+  def self.first_free(bookings, from, length)
+    var time = from
+    var i = 0
+    while i < bookings.size
+      decreases bookings.size - i
+      invariant 0 ≤ i ≤ bookings.size
+      invariant time ≥ from
+      invariant ∀ j ∈ 0...i. bookings->elements[j].finish ≤ time
+      invariant ∀ t ∈ from...time. ¬free(bookings->elements, t, length)
+      let booking = bookings.fetch(i)
+      break if time + length <= booking.start
+      time = booking.finish if booking.finish > time
+      i += 1
+    end
+    time
+  end
+end
+```
+
+A human does not have to. `parfe check` proves that it does what the specification says, for every calendar and not only for those of some tests:
+
+```console
+$ parfe check
+No errors
+```
+
+Now take `if booking.finish > time` away from the line that assigns `time`. The code still looks right. But with bookings from 9:00 to 12:00 and from 10:00 to 11:00, it says that an hour is free from 11:00, in the middle of the first one. A review can miss that, and so can the tests, if no booking in them is within another. `parfe check` does not:
+
+```console
+$ parfe check
+src/calendar.parfeb:9:6: the loop invariant `time ≥ from` does not hold at the end of the loop, when time = 1164, from = 11473
+src/calendar.parfeb:10:6: the loop invariant `∀ j ∈ 0...i. bookings->elements[j].finish ≤ time` does not hold at the end of the loop, when i = 3
+2 errors
+```
+
+The agent writes the invariants of the loop too, which say why it is right. They are proved as well, so a human does not have to read them either.
+
+`parfe build` writes plain Ruby, without the contracts:
+
+```ruby
+require_relative "build/loader"
+
+bookings = [Booking.new(start: 540, finish: 720), Booking.new(start: 600, finish: 660)]
+Calendar.first_free(bookings, 540, 60) # => 720
+```
+
+[`examples`](examples) has larger programs, as [an account](examples/ledger) with a list of 21 wrong bodies that `parfe check` rejects, and [a compressor](examples/lz77) that is proved to write the fewest tokens, and to give the bytes back.
+
 ## Development
 
 Requirements:
