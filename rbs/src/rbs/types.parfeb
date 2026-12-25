@@ -3,253 +3,236 @@
 module RBS
   module Types
     # The first types of an array are those of another with the types of a substitution, where each is
-    lemma substituted_each: ∀ ts, rs :: frozen Array⟨t⟩, n :: Integer, m :: map⟨Symbol, t⟩,
-        of_instance, of_class :: t?.
+    lemma substituted_each: ∀ ts, rs :: frozen Array⟨t⟩, n :: Integer, by :: subst.
       0 ≤ n ≤ ts.size ∧
       n ≤ rs.size ∧
-      (∀ i ∈ 0...n. substituted(ts->elements[i], rs->elements[i], m, of_instance, of_class)) ⇒
-        substituted_first(ts, rs, n, m, of_instance, of_class)
+      (∀ i ∈ 0...n. substituted(ts->elements[i], rs->elements[i], by)) ⇒
+        substituted_first(ts, rs, n, by)
       decreases n
       if n > 0
-        assert substituted_first(ts, rs, n - 1, m, of_instance, of_class)
-          by substituted_each(ts, rs, n - 1, m, of_instance, of_class)
-        assert substituted(ts->elements[n - 1], rs->elements[n - 1], m, of_instance, of_class)
-        show substituted_first(ts, rs, n, m, of_instance, of_class)
+        assert substituted_first(ts, rs, n - 1, by) by substituted_each(ts, rs, n - 1, by)
+        assert substituted(ts->elements[n - 1], rs->elements[n - 1], by)
+        show substituted_first(ts, rs, n, by)
       else
-        show substituted_first(ts, rs, n, m, of_instance, of_class)
+        show substituted_first(ts, rs, n, by)
       end
     end
 
     # A substitution of no type gives the types themselves
     lemma same_first: ∀ ts :: frozen Array⟨t⟩, n :: Integer, m :: map⟨Symbol, t⟩.
-      m = {} ∧ 0 ≤ n ≤ ts.size ⇒ substituted_first(ts, ts, n, m, nil, nil)
+      m = {} ∧ 0 ≤ n ≤ ts.size ⇒ substituted_first(ts, ts, n, subst(m, nil, nil))
       decreases ts, n
       if n > 0
-        assert substituted_first(ts, ts, n - 1, m, nil, nil) by same_first(ts, n - 1, m)
-        assert substituted(ts->elements[n - 1], ts->elements[n - 1], m, nil, nil)
+        assert substituted_first(ts, ts, n - 1, subst(m, nil, nil)) by same_first(ts, n - 1, m)
+        assert substituted(ts->elements[n - 1], ts->elements[n - 1], subst(m, nil, nil))
           by substituted_same(ts->elements[n - 1], m)
-        show substituted_first(ts, ts, n, m, nil, nil)
+        show substituted_first(ts, ts, n, subst(m, nil, nil))
       else
-        show substituted_first(ts, ts, n, m, nil, nil)
+        show substituted_first(ts, ts, n, subst(m, nil, nil))
       end
     end
 
     # The first parameters of an array are those of another with the types of a substitution, where each is
     lemma substituted_params_each: ∀ ps, qs :: frozen Array⟨Function::Param⟩, n :: Integer,
-        m :: map⟨Symbol, t⟩, of_instance, of_class :: t?.
+        by :: subst.
       0 ≤ n ≤ ps.size ∧
       n ≤ qs.size ∧
-      (∀ i ∈ 0...n. substituted_param(ps->elements[i], qs->elements[i], m, of_instance, of_class)) ⇒
-        substituted_params(ps, qs, n, m, of_instance, of_class)
+      (∀ i ∈ 0...n. substituted_param(ps->elements[i], qs->elements[i], by)) ⇒
+        substituted_params(ps, qs, n, by)
       decreases n
       if n > 0
-        assert substituted_params(ps, qs, n - 1, m, of_instance, of_class)
-          by substituted_params_each(ps, qs, n - 1, m, of_instance, of_class)
-        assert substituted_param(ps->elements[n - 1], qs->elements[n - 1], m, of_instance, of_class)
-        show substituted_params(ps, qs, n, m, of_instance, of_class)
+        assert substituted_params(ps, qs, n - 1, by) by substituted_params_each(ps, qs, n - 1, by)
+        assert substituted_param(ps->elements[n - 1], qs->elements[n - 1], by)
+        show substituted_params(ps, qs, n, by)
       else
-        show substituted_params(ps, qs, n, m, of_instance, of_class)
+        show substituted_params(ps, qs, n, by)
       end
     end
 
     # The parameters of the first keywords of a hash are those of another with the types of a substitution, where each
     # is
     lemma substituted_keywords_each: ∀ ps, qs :: frozen Hash⟨Symbol, Function::Param⟩, n :: Integer,
-        m :: map⟨Symbol, t⟩, of_instance, of_class :: t?.
+        by :: subst.
       0 ≤ n ≤ ps->keys.size ∧
       (∀ i ∈ 0...n.
         ps->keys[i] ∈ ps->entries ∧
           ps->keys[i] ∈ qs->entries ∧
-          substituted_param(
-            ps->entries[ps->keys[i]],
-            qs->entries[ps->keys[i]],
-            m,
-            of_instance,
-            of_class
-          )) ⇒
-        substituted_keywords(ps, qs, n, m, of_instance, of_class)
+          substituted_param(ps->entries[ps->keys[i]], qs->entries[ps->keys[i]], by)) ⇒
+        substituted_keywords(ps, qs, n, by)
       decreases n
       if n > 0
-        assert substituted_keywords(ps, qs, n - 1, m, of_instance, of_class)
-          by substituted_keywords_each(ps, qs, n - 1, m, of_instance, of_class)
-        assert substituted_keyword(ps, qs, ps->keys[n - 1], m, of_instance, of_class)
-        show substituted_keywords(ps, qs, n, m, of_instance, of_class)
+        assert substituted_keywords(ps, qs, n - 1, by)
+          by substituted_keywords_each(ps, qs, n - 1, by)
+        assert substituted_keyword(ps, qs, ps->keys[n - 1], by)
+        show substituted_keywords(ps, qs, n, by)
       else
-        show substituted_keywords(ps, qs, n, m, of_instance, of_class)
+        show substituted_keywords(ps, qs, n, by)
       end
     end
 
     lemma same_params: ∀ ps :: frozen Array⟨Function::Param⟩, n :: Integer, m :: map⟨Symbol, t⟩.
-      m = {} ∧ 0 ≤ n ≤ ps.size ⇒ substituted_params(ps, ps, n, m, nil, nil)
+      m = {} ∧ 0 ≤ n ≤ ps.size ⇒ substituted_params(ps, ps, n, subst(m, nil, nil))
       decreases ps, n
       if n > 0
-        assert substituted_params(ps, ps, n - 1, m, nil, nil) by same_params(ps, n - 1, m)
-        assert substituted(ps->elements[n - 1].type, ps->elements[n - 1].type, m, nil, nil)
+        assert substituted_params(ps, ps, n - 1, subst(m, nil, nil)) by same_params(ps, n - 1, m)
+        assert substituted(ps->elements[n - 1].type, ps->elements[n - 1].type, subst(m, nil, nil))
           by substituted_same(ps->elements[n - 1].type, m)
-        show substituted_params(ps, ps, n, m, nil, nil)
+        show substituted_params(ps, ps, n, subst(m, nil, nil))
       else
-        show substituted_params(ps, ps, n, m, nil, nil)
+        show substituted_params(ps, ps, n, subst(m, nil, nil))
       end
     end
 
     lemma same_keywords: ∀ ps :: frozen Hash⟨Symbol, Function::Param⟩, n :: Integer,
         m :: map⟨Symbol, t⟩.
-      m = {} ∧ 0 ≤ n ≤ ps->keys.size ⇒ substituted_keywords(ps, ps, n, m, nil, nil)
+      m = {} ∧ 0 ≤ n ≤ ps->keys.size ⇒ substituted_keywords(ps, ps, n, subst(m, nil, nil))
       decreases ps, n
       if n > 0
-        assert substituted_keywords(ps, ps, n - 1, m, nil, nil) by same_keywords(ps, n - 1, m)
+        assert substituted_keywords(ps, ps, n - 1, subst(m, nil, nil))
+          by same_keywords(ps, n - 1, m)
         let p = ps->entries[ps->keys[n - 1]]
         if p ≠ nil
-          assert substituted(p.type, p.type, m, nil, nil) by substituted_same(p.type, m)
-          assert substituted_keyword(ps, ps, ps->keys[n - 1], m, nil, nil)
+          assert substituted(p.type, p.type, subst(m, nil, nil)) by substituted_same(p.type, m)
+          assert substituted_keyword(ps, ps, ps->keys[n - 1], subst(m, nil, nil))
         else
-          assert substituted_keyword(ps, ps, ps->keys[n - 1], m, nil, nil)
+          assert substituted_keyword(ps, ps, ps->keys[n - 1], subst(m, nil, nil))
         end
-        show substituted_keywords(ps, ps, n, m, nil, nil)
+        show substituted_keywords(ps, ps, n, subst(m, nil, nil))
       else
-        show substituted_keywords(ps, ps, n, m, nil, nil)
+        show substituted_keywords(ps, ps, n, subst(m, nil, nil))
       end
     end
 
     lemma same_param?: ∀ p :: Function::Param?, m :: map⟨Symbol, t⟩.
-      m = {} ⇒ substituted_param?(p, p, m, nil, nil)
+      m = {} ⇒ substituted_param?(p, p, subst(m, nil, nil))
       decreases p, 1
       if p ≠ nil
-        assert substituted(p.type, p.type, m, nil, nil) by substituted_same(p.type, m)
-        show substituted_param?(p, p, m, nil, nil)
+        assert substituted(p.type, p.type, subst(m, nil, nil)) by substituted_same(p.type, m)
+        show substituted_param?(p, p, subst(m, nil, nil))
       else
-        show substituted_param?(p, p, m, nil, nil)
+        show substituted_param?(p, p, subst(m, nil, nil))
       end
     end
 
     lemma same_optional: ∀ t :: t?, m :: map⟨Symbol, t⟩.
-      m = {} ⇒ substituted_optional(t, t, m, nil, nil)
+      m = {} ⇒ substituted_optional(t, t, subst(m, nil, nil))
       decreases t, 1
       if t ≠ nil
-        assert substituted(t, t, m, nil, nil) by substituted_same(t, m)
-        show substituted_optional(t, t, m, nil, nil)
+        assert substituted(t, t, subst(m, nil, nil)) by substituted_same(t, m)
+        show substituted_optional(t, t, subst(m, nil, nil))
       else
-        show substituted_optional(t, t, m, nil, nil)
+        show substituted_optional(t, t, subst(m, nil, nil))
       end
     end
 
     lemma same_function: ∀ f :: function, m :: map⟨Symbol, t⟩.
-      m = {} ⇒ substituted_function(f, f, m, nil, nil)
+      m = {} ⇒ substituted_function(f, f, subst(m, nil, nil))
       decreases f, 0
       if f is Function
         assert substituted_params(
           f.required_positionals,
           f.required_positionals,
           f.required_positionals.size,
-          m,
-          nil,
-          nil
+          subst(m, nil, nil)
         )
           by same_params(f.required_positionals, f.required_positionals.size, m)
         assert substituted_params(
           f.optional_positionals,
           f.optional_positionals,
           f.optional_positionals.size,
-          m,
-          nil,
-          nil
+          subst(m, nil, nil)
         )
           by same_params(f.optional_positionals, f.optional_positionals.size, m)
-        assert substituted_param?(f.rest_positionals, f.rest_positionals, m, nil, nil)
+        assert substituted_param?(f.rest_positionals, f.rest_positionals, subst(m, nil, nil))
           by same_param?(f.rest_positionals, m)
         assert substituted_params(
           f.trailing_positionals,
           f.trailing_positionals,
           f.trailing_positionals.size,
-          m,
-          nil,
-          nil
+          subst(m, nil, nil)
         )
           by same_params(f.trailing_positionals, f.trailing_positionals.size, m)
         assert substituted_keywords(
           f.required_keywords,
           f.required_keywords,
           f.required_keywords->keys.size,
-          m,
-          nil,
-          nil
+          subst(m, nil, nil)
         )
           by same_keywords(f.required_keywords, f.required_keywords->keys.size, m)
         assert substituted_keywords(
           f.optional_keywords,
           f.optional_keywords,
           f.optional_keywords->keys.size,
-          m,
-          nil,
-          nil
+          subst(m, nil, nil)
         )
           by same_keywords(f.optional_keywords, f.optional_keywords->keys.size, m)
-        assert substituted_param?(f.rest_keywords, f.rest_keywords, m, nil, nil)
+        assert substituted_param?(f.rest_keywords, f.rest_keywords, subst(m, nil, nil))
           by same_param?(f.rest_keywords, m)
-        assert substituted(f.return_type, f.return_type, m, nil, nil)
+        assert substituted(f.return_type, f.return_type, subst(m, nil, nil))
           by substituted_same(f.return_type, m)
-        show substituted_function(f, f, m, nil, nil)
+        show substituted_function(f, f, subst(m, nil, nil))
       else
-        assert substituted(f.return_type, f.return_type, m, nil, nil)
+        assert substituted(f.return_type, f.return_type, subst(m, nil, nil))
           by substituted_same(f.return_type, m)
-        show substituted_function(f, f, m, nil, nil)
+        show substituted_function(f, f, subst(m, nil, nil))
       end
     end
 
     lemma same_block: ∀ b :: Block?, m :: map⟨Symbol, t⟩.
-      m = {} ⇒ substituted_block(b, b, m, nil, nil)
+      m = {} ⇒ substituted_block(b, b, subst(m, nil, nil))
       decreases b, 1
       if b ≠ nil
-        assert substituted_function(b.type, b.type, m, nil, nil) by same_function(b.type, m)
-        assert substituted_optional(b.self_type, b.self_type, m, nil, nil)
+        assert substituted_function(b.type, b.type, subst(m, nil, nil)) by same_function(b.type, m)
+        assert substituted_optional(b.self_type, b.self_type, subst(m, nil, nil))
           by same_optional(b.self_type, m)
-        show substituted_block(b, b, m, nil, nil)
+        show substituted_block(b, b, subst(m, nil, nil))
       else
-        show substituted_block(b, b, m, nil, nil)
+        show substituted_block(b, b, subst(m, nil, nil))
       end
     end
 
-    lemma substituted_same: ∀ t :: t, m :: map⟨Symbol, t⟩. m = {} ⇒ substituted(t, t, m, nil, nil)
+    lemma substituted_same: ∀ t :: t, m :: map⟨Symbol, t⟩.
+      m = {} ⇒ substituted(t, t, subst(m, nil, nil))
       decreases t, 0
       if t is ClassSingleton
-        assert substituted_first(t.args, t.args, t.args.size, m, nil, nil)
+        assert substituted_first(t.args, t.args, t.args.size, subst(m, nil, nil))
           by same_first(t.args, t.args.size, m)
-        show substituted(t, t, m, nil, nil)
+        show substituted(t, t, subst(m, nil, nil))
       elsif t is Interface
-        assert substituted_first(t.args, t.args, t.args.size, m, nil, nil)
+        assert substituted_first(t.args, t.args, t.args.size, subst(m, nil, nil))
           by same_first(t.args, t.args.size, m)
-        show substituted(t, t, m, nil, nil)
+        show substituted(t, t, subst(m, nil, nil))
       elsif t is ClassInstance
-        assert substituted_first(t.args, t.args, t.args.size, m, nil, nil)
+        assert substituted_first(t.args, t.args, t.args.size, subst(m, nil, nil))
           by same_first(t.args, t.args.size, m)
-        show substituted(t, t, m, nil, nil)
+        show substituted(t, t, subst(m, nil, nil))
       elsif t is Alias
-        assert substituted_first(t.args, t.args, t.args.size, m, nil, nil)
+        assert substituted_first(t.args, t.args, t.args.size, subst(m, nil, nil))
           by same_first(t.args, t.args.size, m)
-        show substituted(t, t, m, nil, nil)
+        show substituted(t, t, subst(m, nil, nil))
       elsif t is Tuple
-        assert substituted_first(t.types, t.types, t.types.size, m, nil, nil)
+        assert substituted_first(t.types, t.types, t.types.size, subst(m, nil, nil))
           by same_first(t.types, t.types.size, m)
-        show substituted(t, t, m, nil, nil)
+        show substituted(t, t, subst(m, nil, nil))
       elsif t is Union
-        assert substituted_first(t.types, t.types, t.types.size, m, nil, nil)
+        assert substituted_first(t.types, t.types, t.types.size, subst(m, nil, nil))
           by same_first(t.types, t.types.size, m)
-        show substituted(t, t, m, nil, nil)
+        show substituted(t, t, subst(m, nil, nil))
       elsif t is Intersection
-        assert substituted_first(t.types, t.types, t.types.size, m, nil, nil)
+        assert substituted_first(t.types, t.types, t.types.size, subst(m, nil, nil))
           by same_first(t.types, t.types.size, m)
-        show substituted(t, t, m, nil, nil)
+        show substituted(t, t, subst(m, nil, nil))
       elsif t is Optional
-        assert substituted(t.type, t.type, m, nil, nil) by substituted_same(t.type, m)
-        show substituted(t, t, m, nil, nil)
+        assert substituted(t.type, t.type, subst(m, nil, nil)) by substituted_same(t.type, m)
+        show substituted(t, t, subst(m, nil, nil))
       elsif t is Proc
-        assert substituted_function(t.type, t.type, m, nil, nil) by same_function(t.type, m)
-        assert substituted_block(t.block, t.block, m, nil, nil) by same_block(t.block, m)
-        assert substituted_optional(t.self_type, t.self_type, m, nil, nil)
+        assert substituted_function(t.type, t.type, subst(m, nil, nil)) by same_function(t.type, m)
+        assert substituted_block(t.block, t.block, subst(m, nil, nil)) by same_block(t.block, m)
+        assert substituted_optional(t.self_type, t.self_type, subst(m, nil, nil))
           by same_optional(t.self_type, m)
-        show substituted(t, t, m, nil, nil)
+        show substituted(t, t, subst(m, nil, nil))
       else
-        show substituted(t, t, m, nil, nil)
+        show substituted(t, t, subst(m, nil, nil))
       end
     end
 
@@ -262,9 +245,7 @@ module RBS
           types,
           result,
           types.size,
-          s->mapping,
-          s.instance_type,
-          s.class_type
+          subst(s->mapping, s.instance_type, s.class_type)
         )
         let out = new Array⟨t⟩
         var index = 0
@@ -274,24 +255,32 @@ module RBS
             substituted(
               types->elements[i],
               out->elements[i],
-              s->mapping,
-              s.instance_type,
-              s.class_type
+              subst(s->mapping, s.instance_type, s.class_type)
             )
           decreases types.size - index
           out << types.fetch(index).sub(s)
           index += 1
         end
         let made = (out :: frozen Array⟨t⟩)
-        assert substituted_first(types, made, types.size, s->mapping, s.instance_type, s.class_type)
-          by substituted_each(types, made, types.size, s->mapping, s.instance_type, s.class_type)
+        assert substituted_first(
+          types,
+          made,
+          types.size,
+          subst(s->mapping, s.instance_type, s.class_type)
+        )
+          by substituted_each(
+            types,
+            made,
+            types.size,
+            subst(s->mapping, s.instance_type, s.class_type)
+          )
         made
       end
 
       # A parameter with the types of a substitution in its type
       def self.param(param :: Function::Param, s :: Substitution) → Function::Param
         decreases param
-        ensures   substituted_param(param, result, s->mapping, s.instance_type, s.class_type)
+        ensures   substituted_param(param, result, subst(s->mapping, s.instance_type, s.class_type))
         new Function::Param(type: param.type.sub(s), name: param.name, location: param.location)
       end
 
@@ -306,9 +295,7 @@ module RBS
           params,
           result,
           params.size,
-          s->mapping,
-          s.instance_type,
-          s.class_type
+          subst(s->mapping, s.instance_type, s.class_type)
         )
         return params if params.empty?
         let out = new Array⟨Function::Param⟩
@@ -319,9 +306,7 @@ module RBS
             substituted_param(
               params->elements[i],
               out->elements[i],
-              s->mapping,
-              s.instance_type,
-              s.class_type
+              subst(s->mapping, s.instance_type, s.class_type)
             )
           decreases params.size - index
           out << Substituting.param(params.fetch(index), s)
@@ -332,17 +317,13 @@ module RBS
           params,
           made,
           params.size,
-          s->mapping,
-          s.instance_type,
-          s.class_type
+          subst(s->mapping, s.instance_type, s.class_type)
         )
           by substituted_params_each(
             params,
             made,
             params.size,
-            s->mapping,
-            s.instance_type,
-            s.class_type
+            subst(s->mapping, s.instance_type, s.class_type)
           )
         made
       end
@@ -360,9 +341,7 @@ module RBS
           params,
           result,
           params->keys.size,
-          s->mapping,
-          s.instance_type,
-          s.class_type
+          subst(s->mapping, s.instance_type, s.class_type)
         )
         return params if params.empty?
         let keys = params.keys
@@ -376,9 +355,7 @@ module RBS
               substituted_param(
                 params->entries[params->keys[i]],
                 out->entries[params->keys[i]],
-                s->mapping,
-                s.instance_type,
-                s.class_type
+                subst(s->mapping, s.instance_type, s.class_type)
               )
           decreases keys.size - index
           let key = keys.fetch(index)
@@ -392,17 +369,13 @@ module RBS
           params,
           made,
           params->keys.size,
-          s->mapping,
-          s.instance_type,
-          s.class_type
+          subst(s->mapping, s.instance_type, s.class_type)
         )
           by substituted_keywords_each(
             params,
             made,
             params->keys.size,
-            s->mapping,
-            s.instance_type,
-            s.class_type
+            subst(s->mapping, s.instance_type, s.class_type)
           )
         made
       end
@@ -716,7 +689,7 @@ module RBS
       def sub(s)
         decreases self
         if s.empty?
-          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+          assert substituted(self, self, subst(s->mapping, s.instance_type, s.class_type))
             by substituted_same(self, s->mapping)
           return self
         end
@@ -750,7 +723,7 @@ module RBS
       def sub(s)
         decreases self
         if s.empty?
-          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+          assert substituted(self, self, subst(s->mapping, s.instance_type, s.class_type))
             by substituted_same(self, s->mapping)
           return self
         end
@@ -775,7 +748,7 @@ module RBS
       def sub(s)
         decreases self
         if s.empty?
-          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+          assert substituted(self, self, subst(s->mapping, s.instance_type, s.class_type))
             by substituted_same(self, s->mapping)
           return self
         end
@@ -800,7 +773,7 @@ module RBS
       def sub(s)
         decreases self
         if s.empty?
-          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+          assert substituted(self, self, subst(s->mapping, s.instance_type, s.class_type))
             by substituted_same(self, s->mapping)
           return self
         end
@@ -849,7 +822,7 @@ module RBS
       def sub(s)
         decreases self
         if s.empty?
-          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+          assert substituted(self, self, subst(s->mapping, s.instance_type, s.class_type))
             by substituted_same(self, s->mapping)
           return self
         end
@@ -945,7 +918,7 @@ module RBS
       def sub(s)
         decreases self
         if s.empty?
-          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+          assert substituted(self, self, subst(s->mapping, s.instance_type, s.class_type))
             by substituted_same(self, s->mapping)
           return self
         end
@@ -1068,7 +1041,7 @@ module RBS
       def sub(s)
         decreases self
         if s.empty?
-          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+          assert substituted(self, self, subst(s->mapping, s.instance_type, s.class_type))
             by substituted_same(self, s->mapping)
           return self
         end
@@ -1146,7 +1119,7 @@ module RBS
       def sub(s)
         decreases self
         if s.empty?
-          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+          assert substituted(self, self, subst(s->mapping, s.instance_type, s.class_type))
             by substituted_same(self, s->mapping)
           return self
         end
@@ -1226,7 +1199,7 @@ module RBS
       def sub(s)
         decreases self
         if s.empty?
-          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+          assert substituted(self, self, subst(s->mapping, s.instance_type, s.class_type))
             by substituted_same(self, s->mapping)
           return self
         end
@@ -1510,7 +1483,7 @@ module RBS
       def sub(s)
         decreases self
         if s.empty?
-          assert substituted_function(self, self, s->mapping, s.instance_type, s.class_type)
+          assert substituted_function(self, self, subst(s->mapping, s.instance_type, s.class_type))
             by same_function(self, s->mapping)
           return self
         end
@@ -1681,7 +1654,7 @@ module RBS
       def sub(s)
         decreases self
         if s.empty?
-          assert substituted_function(self, self, s->mapping, s.instance_type, s.class_type)
+          assert substituted_function(self, self, subst(s->mapping, s.instance_type, s.class_type))
             by same_function(self, s->mapping)
           return self
         end
@@ -1769,7 +1742,7 @@ module RBS
       def sub(s)
         decreases self
         if s.empty?
-          assert substituted_block(self, self, s->mapping, s.instance_type, s.class_type)
+          assert substituted_block(self, self, subst(s->mapping, s.instance_type, s.class_type))
             by same_block(self, s->mapping)
           return self
         end
@@ -1832,7 +1805,7 @@ module RBS
       def sub(s)
         decreases self
         if s.empty?
-          assert substituted(self, self, s->mapping, s.instance_type, s.class_type)
+          assert substituted(self, self, subst(s->mapping, s.instance_type, s.class_type))
             by substituted_same(self, s->mapping)
           return self
         end
