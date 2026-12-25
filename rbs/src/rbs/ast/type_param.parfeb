@@ -78,6 +78,19 @@ module RBS
       end
     end
 
+    # Whether `m` is the types of the arguments with the default types of those of the first `n` type parameters
+    # that have one and no argument, as `applied` says of all of them
+    measure defaults_added(ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩, n :: Integer, m :: map⟨Symbol, Types::t⟩, ignored :: set⟨Symbol⟩) → bool ≜
+      defaulted(
+        ps,
+        args,
+        n,
+        given_types(ps, args, required_types(ps, args, ps.size), ps.size),
+        m,
+        default_scope(ps, args),
+        ignored
+      )
+
     # One more type keeps what is said of those before it
     lemma normalized_added: ∀ ps :: seq⟨TypeParam⟩, args, rs :: seq⟨Types::t⟩, n :: Integer,
         r :: Types::t.
@@ -337,38 +350,25 @@ module RBS
           invariant required = required_count(params->elements, params.size)
           invariant app_subst.instance_type = nil ∧ app_subst.class_type = nil
           invariant param_subst->mapping = default_scope(params->elements, args->elements)
-          invariant defaulted(
-            params->elements,
-            args->elements,
-            index,
-            given_types(
-              params->elements,
-              args->elements,
-              required_types(params->elements, args->elements, params.size),
-              params.size
-            ),
-            app_subst->mapping,
-            default_scope(params->elements, args->elements),
-            ∅
-          )
+          invariant defaults_added(params->elements, args->elements, index, app_subst->mapping, ∅)
           decreases params.size - index
           let param = params.fetch(index)
           let default = param.default_type
           if default
             if required + optional >= args.size
               let ty = default.sub(param_subst)
-              assert defaulted(
+              assert substituted_optional(
+                param.default_type,
+                ty,
+                default_scope(params->elements, args->elements),
+                nil,
+                nil
+              )
+              assert defaults_added(
                 params->elements,
                 args->elements,
                 index,
-                given_types(
-                  params->elements,
-                  args->elements,
-                  required_types(params->elements, args->elements, params.size),
-                  params.size
-                ),
                 app_subst->mapping + {param.name => ty},
-                default_scope(params->elements, args->elements),
                 {param.name}
               )
                 by defaulted_added(
@@ -388,11 +388,43 @@ module RBS
                   ty
                 )
               app_subst.add(from: param.name, to: ty)
+              assert defaults_added(
+                params->elements,
+                args->elements,
+                index,
+                app_subst->mapping,
+                ∅ ∪ {param.name}
+              )
+              assert defaults_added(
+                params->elements,
+                args->elements,
+                index + 1,
+                app_subst->mapping,
+                ∅
+              )
+            else
+              assert argument_index(params->elements, index) < args.size
+              assert defaults_added(
+                params->elements,
+                args->elements,
+                index + 1,
+                app_subst->mapping,
+                ∅
+              )
             end
             optional += 1
+          else
+            assert defaults_added(
+              params->elements,
+              args->elements,
+              index + 1,
+              app_subst->mapping,
+              ∅
+            )
           end
           index += 1
         end
+        assert applied(params->elements, args->elements, app_subst->mapping)
         app_subst
       end
 

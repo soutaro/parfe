@@ -1005,23 +1005,27 @@ module RBS
       ensures ¬(ty is Types::Variable ∨ ty is Types::Bases::Instance ∨ ty is Types::Bases::Class) ⇒
         result = ty
 
-    # The types of the variables without the first `n` of `vars`
-    measure removed(m :: map⟨Symbol, Types::t⟩, vars :: seq⟨Symbol⟩, n :: Integer) → map⟨Symbol, Types::t⟩ ≜
-      if n ≤ 0 ∨ n > vars.size then m else removed(m, vars, n - 1) - {vars[n - 1]}
+    # The first `n` names of a sequence, as a set
+    measure first_names(names :: seq⟨Symbol⟩, n :: Integer) → set⟨Symbol⟩ ≜
+      if n ≤ 0 ∨ n > names.size then ∅ else first_names(names, n - 1) ∪ {names[n - 1]}
       decreases n
 
-    # The substitution without the variables
+    # The names of a sequence, as a set
+    measure set_of(names :: seq⟨Symbol⟩) → set⟨Symbol⟩ ≜ first_names(names, names.size)
+
+    # The substitution without the variables: it gives types to the other variables that this one gives types, and the
+    # same types
     def without(*vars :: Array⟨Symbol⟩) → fresh Substitution
-      ensures result->mapping′ = removed(mapping, vars->elements, vars.size) ∧
-        result.instance_type′ = instance_type ∧
-        result.class_type′ = class_type
+      ensures result->mapping.keys = mapping.keys - set_of(vars->elements)
+      ensures ∀ x ∈ result->mapping. result->mapping[x] = mapping[x]
+      ensures result.instance_type = instance_type ∧ result.class_type = class_type
 
     # The substitution without the variables of an array, which a caller that has them in one gives: what a rest
-    # parameter is given is not known where `without` is called
+    # parameter is given is not known where `without` is called. Its types are those of this one without the
+    # variables, which says what `without` says, as one map
     def except(vars :: view Array⟨Symbol⟩) → fresh Substitution
-      ensures result->mapping′ = removed(mapping, vars->elements, vars.size) ∧
-        result.instance_type′ = instance_type ∧
-        result.class_type′ = class_type
+      ensures result->mapping′ = mapping - set_of(vars->elements)
+      ensures result.instance_type′ = instance_type ∧ result.class_type′ = class_type
 
     # The substitution of this one after the other
     def +(other :: Substitution) → Substitution

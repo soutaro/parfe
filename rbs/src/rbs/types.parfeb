@@ -2116,7 +2116,8 @@ module RBS
       let types = @mapping.dup
       var index = 0
       while index < vars.size
-        invariant 0 ≤ index ≤ vars.size ∧ types->entries = removed(mapping, vars->elements, index)
+        invariant 0 ≤ index ≤ vars.size ∧
+          types->entries = mapping - first_names(vars->elements, index)
         decreases vars.size - index
         types.delete(vars.fetch(index))
         index += 1

@@ -3,7 +3,6 @@
 module RBS
   import AST::{substituted_type_param, substituted_type_params, substituted_type_params_each, same_type_params}
   import Types::{substituted_function, substituted_block, substituted_optional, same_function, same_block}
-  import Substitution::removed
 
   class MethodType
     def ==(other)

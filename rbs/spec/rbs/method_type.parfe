@@ -1,12 +1,12 @@
 module RBS
   import AST::substituted_type_params
   import Types::{substituted_function, substituted_block}
-  import Substitution::removed
+  import Substitution::set_of
 
   # The types of the type variables that are not the type parameters of a method type: those that `sub` of the method
   # type puts in their places
   measure outer(type_params :: frozen Array⟨AST::TypeParam⟩, m :: map⟨Symbol, Types::t⟩) → map⟨Symbol, Types::t⟩ ≜
-    removed(m, [param.name | param ∈ type_params->elements], type_params.size)
+    m - set_of([param.name | param ∈ type_params->elements])
 
   # The type of a method, as `[T] (T) { (T) -> void } -> Array[T]`
   data MethodType(
