@@ -1010,6 +1010,9 @@ module RBS
     # The names of a sequence, as a set
     measure set_of(names :: seq⟨Symbol⟩) → set⟨Symbol⟩ ≜ first_names(names, names.size)
 
+    # The type variable of a name
+    measure variable(x :: Symbol) → Types::Variable ≜ Types::Variable(x, nil)
+
     # The variables that a substitution gives types
     measure domain(s :: Substitution) → set⟨Symbol⟩ ≜ s->mapping.keys
 
@@ -1017,10 +1020,8 @@ module RBS
     # same types
     def without(*vars :: Array⟨Symbol⟩) → fresh Substitution
       ensures domain(result) = domain(self) - set_of(vars->elements)
-      ensures ∀ x ∈ domain(result).
-        result.apply(Types::Variable(x, nil)) = apply(Types::Variable(x, nil))
-      ensures result.apply(Types::Bases::Instance(nil)) = apply(Types::Bases::Instance(nil))
-      ensures result.apply(Types::Bases::Class(nil)) = apply(Types::Bases::Class(nil))
+      ensures ∀ x ∈ domain(result). result.apply(variable(x)) = apply(variable(x))
+      ensures result.instance_type = instance_type ∧ result.class_type = class_type
 
     # The substitution without the variables of an array, which a caller that has them in one gives: what a rest
     # parameter is given is not known where `without` is called. Its types are those of this one without the
