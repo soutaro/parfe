@@ -300,6 +300,92 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  # The type parameters and the method types take the keywords of the gem, and give its results
+  def test_method_types
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~OUTPUT, run_port(<<~'RUBY'))
+      [unchecked out T < Comparable = Integer, U] (T) { (U) [self: T] -> void } -> Array[T]
+      [:T, :U] [:V] [:W, :V]
+      [unchecked out T < Comparable = Integer, U] (T) { (U) [self: T] -> void } -> Array[bool]
+      true false
+      Comparable nil true false true
+      true true true false false
+      true false true
+      ["unchecked out A < Comparable = Integer", "B"]
+      ["bool", "Integer"] [] [[:U, "untyped"], [:T, "Integer"]]
+      nil ["T = Array[T]"]
+      ["out T < Array[T]"]
+      ["T", "Array[T]", "U", "void", "T"] (T) -> Array[T]
+      [unchecked out T < Comparable? = Integer?, U] (T) { (U) [self: T] -> void } -> Array[T]
+      {"name":"U","variance":"invariant","unchecked":false,"location":null,"upper_bound":null,"lower_bound":null,"default_type":null}
+      true true FrozenError
+    OUTPUT
+      require "json"
+      require "rbs/method_type"
+      include RBS
+
+      instance = ->(string, *args) { Types::ClassInstance.new(name: TypeName.parse(string), args: args, location: nil) }
+      variable = ->(name) { Types::Variable.new(name: name, location: nil) }
+      param = ->(type) { Types::Function::Param.new(type: type, name: nil) }
+      void = Types::Bases::Void.new(location: nil)
+      bool = Types::Bases::Bool.new(location: nil)
+
+      # `new` of the gem takes the bounds as `upper_bound` and `lower_bound`
+      t = AST::TypeParam.new(
+        name: :T, variance: :covariant, upper_bound: instance.("Comparable"), lower_bound: nil, location: nil,
+        default_type: instance.("Integer"), unchecked: 1
+      )
+      u = AST::TypeParam.new(name: :U, variance: :invariant, upper_bound: nil, lower_bound: nil, location: nil)
+      block = Types::Block.new(
+        type: Types::Function.empty(void).update(required_positionals: [param.(variable.(:U))]), required: true, self_type: variable.(:T)
+      )
+      type = Types::Function.empty(instance.("Array", variable.(:V))).update(required_positionals: [param.(variable.(:T))])
+      method_type = MethodType.new(type_params: [t, u], type: type, block: block, location: nil)
+      puts method_type.update(type: type.sub(Substitution.build([:V], [variable.(:T)])))
+      puts "#{method_type.type_param_names} #{method_type.free_variables.to_a} #{method_type.free_variables(Set[:T, :W]).to_a}"
+
+      # The type parameters are not the variables of a substitution
+      subst = Substitution.build([:T, :V], [instance.("String"), bool])
+      puts method_type.sub(subst)
+      puts "#{method_type.sub(Substitution.build([:T], [bool])).equal?(method_type)} #{method_type == method_type.sub(subst)}"
+
+      # `unchecked!` gives another parameter, where that of the gem changes its own
+      puts "#{t.upper_bound} #{u.upper_bound.inspect} #{t.unchecked?} #{t.unchecked!(nil).unchecked?} #{u.unchecked!.unchecked?}"
+      same = t.map_type { |bound| bound }
+      puts "#{t == same} #{t.eql?(same)} #{t.hash == same.hash} #{t == t.unchecked!(false)} #{t == u}"
+      copy = MethodType.new(type_params: [same, u], type: type, block: block, location: "elsewhere")
+      puts "#{method_type == copy} #{method_type == method_type.update(block: nil)} #{method_type.update.eql?(method_type)}"
+
+      puts AST::TypeParam.rename([t, u], new_names: [:A, :B]).map(&:to_s).inspect
+      # An argument that is left out is the default type of its parameter, and too few arguments are as they are
+      normalized = [[bool], []].map { |args| AST::TypeParam.normalize_args([u, t], args).map(&:to_s) }
+      puts "#{normalized[0]} #{normalized[1]} #{AST::TypeParam.application([t, u], []).mapping.map { |name, type| [name, type.to_s] }}"
+      cyclic = AST::TypeParam.new(
+        name: :T, variance: :invariant, upper_bound: nil, lower_bound: nil, location: nil, default_type: instance.("Array", variable.(:T))
+      )
+      puts "#{AST::TypeParam.validate([t, u]).inspect} #{AST::TypeParam.validate([cyclic]).map(&:to_s)}"
+
+      # A type that is written as the name of a parameter is its variable
+      params = [AST::TypeParam.new(name: :T, variance: :covariant, upper_bound: instance.("Array", instance.("T")), lower_bound: nil, location: nil)]
+      AST::TypeParam.resolve_variables(params)
+      puts "#{params.map(&:to_s)}"
+
+      method_type = method_type.update(type: type.sub(Substitution.build([:V], [variable.(:T)])))
+      puts "#{method_type.each_type.map(&:to_s)} #{method_type.update(type_params: [], block: nil)}"
+      puts method_type.map_type_bound { |bound| Types::Optional.new(type: bound, location: nil) }
+      puts u.to_json
+
+      # A method type does not change after it is made
+      error = begin
+        method_type.type_params << u
+      rescue FrozenError => e
+        e.class
+      end
+      puts "#{method_type.frozen?} #{t.frozen?} #{error}"
+    RUBY
+  end
+
   private
 
   def run_parfe(command)

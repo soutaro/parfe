@@ -1,0 +1,134 @@
+# shareable_constant_value: literal
+
+module RBS
+  class MethodType
+    def ==(other)
+      case other
+      when MethodType
+        type_params == other.type_params && self.type == other.type && block == other.block
+      else
+        false
+      end
+    end
+
+    def sub(s)
+      let sub = s.without(*type_param_names)
+      return self if sub.empty?
+      let block = self.block
+      var substituted = nil :: Types::Block?
+      substituted = block.sub(sub) if block
+      new MethodType(
+        type_params: type_params.map do |param|
+          param.map_type { |bound| bound.map_type { |ty| ty.sub(sub) } }
+        end,
+        type: self.type.sub(sub),
+        block: substituted,
+        location: location
+      )
+    end
+
+    def free_variables(set)
+      self.type.free_variables(set)
+      let block = self.block
+      block.type.free_variables(set) if block
+      type_params.each { |param| set.delete(param.name) }
+      set
+    end
+
+    def map_type(&blk)
+      let mapped_type = self.type.map_type(&blk)
+      let block = self.block
+      var mapped_block = nil :: Types::Block?
+      mapped_block = block.map_type(&blk) if block
+      new MethodType(
+        type_params: type_params,
+        type: mapped_type,
+        block: mapped_block,
+        location: location
+      )
+    end
+
+    def map_type_bound(&blk)
+      return self if type_params.empty?
+      let mapped = type_params.map { |param| param.map_type(&blk) }
+      new MethodType(type_params: mapped, type: self.type, block: block, location: location)
+    end
+
+    def each_type(&blk)
+      self.type.each_type { |ty| yield ty }
+      let block = self.block
+      if block
+        block.type.each_type { |ty| yield ty }
+        let self_type = block.self_type
+        yield self_type if self_type
+      end
+    end
+
+    def to_s
+      let s = signature
+      if type_params.empty?
+        s
+      else
+        "[#{type_params.join(", ")}] #{s}"
+      end
+    end
+
+    # The method type without its type parameters
+    private def signature → view String
+      let block = self.block
+      return "(#{self.type.param_to_s}) -> #{self.type.return_to_s}" unless block
+      let self_binding = Types::SelfTypeBindingHelper.self_type_binding_to_s(block.self_type)
+      if block.required
+        "(#{self.type.param_to_s}) { (#{block.type.param_to_s}) #{self_binding}-> #{block.type.return_to_s} } -> #{self.type.return_to_s}"
+      else
+        "(#{self.type.param_to_s}) ?{ (#{block.type.param_to_s}) #{self_binding}-> #{block.type.return_to_s} } -> #{self.type.return_to_s}"
+      end
+    end
+
+    def type_param_names
+      type_params.map { |param| param.name }
+    end
+
+    def has_self_type?
+      if self.type.has_self_type?
+        true
+      else
+        let block = self.block
+        if block
+          let self_type = block.self_type
+          block.type.has_self_type? || (!self_type.nil? && self_type.has_self_type?)
+        else
+          false
+        end
+      end
+    end
+
+    def has_classish_type?
+      if self.type.has_classish_type?
+        true
+      else
+        let block = self.block
+        if block
+          let self_type = block.self_type
+          block.type.has_classish_type? || (!self_type.nil? && self_type.has_classish_type?)
+        else
+          false
+        end
+      end
+    end
+
+    def with_nonreturn_void?
+      if self.type.with_nonreturn_void?
+        true
+      else
+        let block = self.block
+        if block
+          let self_type = block.self_type
+          block.type.with_nonreturn_void? || (!self_type.nil? && self_type.with_nonreturn_void?)
+        else
+          false
+        end
+      end
+    end
+  end
+end

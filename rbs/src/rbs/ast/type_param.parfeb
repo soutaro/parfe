@@ -1,0 +1,228 @@
+# shareable_constant_value: literal
+
+module RBS
+  module AST
+    class TypeParam
+      def upper_bound
+        let bound = upper_bound_type
+        case bound
+        when Types::ClassInstance, Types::ClassSingleton, Types::Interface then bound
+        else
+          nil
+        end
+      end
+
+      def lower_bound
+        let bound = lower_bound_type
+        case bound
+        when Types::ClassInstance, Types::ClassSingleton, Types::Interface then bound
+        else
+          nil
+        end
+      end
+
+      def unchecked?
+        unchecked
+      end
+
+      def unchecked!(value = true)
+        new TypeParam(
+          name: name,
+          variance: variance,
+          upper_bound_type: upper_bound_type,
+          lower_bound_type: lower_bound_type,
+          default_type: default_type,
+          location: location,
+          unchecked: value
+        )
+      end
+
+      def ==(other)
+        case other
+        when TypeParam
+          name == other.name && variance == other.variance && upper_bound_type == other.upper_bound_type && lower_bound_type == other.lower_bound_type && default_type == other.default_type && unchecked == other.unchecked
+        else
+          false
+        end
+      end
+
+      def eql?(other)
+        self == other
+      end
+
+      def hash
+        TypeParam.hash ^ name.hash ^ variance.hash ^ upper_bound_type.hash ^ lower_bound_type.hash ^ unchecked.hash ^ default_type.hash
+      end
+
+      def map_type(&blk)
+        let upper = upper_bound_type
+        var mapped_upper = nil :: Types::t?
+        mapped_upper = yield(upper) if upper
+        let lower = lower_bound_type
+        var mapped_lower = nil :: Types::t?
+        mapped_lower = yield(lower) if lower
+        let default = default_type
+        var mapped_default = nil :: Types::t?
+        mapped_default = yield(default) if default
+        new TypeParam(
+          name: name,
+          variance: variance,
+          upper_bound_type: mapped_upper,
+          lower_bound_type: mapped_lower,
+          default_type: mapped_default,
+          location: location,
+          unchecked: unchecked
+        )
+      end
+
+      def to_s
+        let s = "".dup
+        s << "unchecked " if unchecked
+        case variance
+        when :covariant then s << "out "
+        when :contravariant then s << "in "
+        when :invariant then nil
+        end
+        s << name.to_s
+        let upper = upper_bound_type
+        s << " < #{upper}" if upper
+        let lower = lower_bound_type
+        s << " > #{lower}" if lower
+        let default = default_type
+        s << " = #{default}" if default
+        s
+      end
+
+      def self.resolve_variables(params)
+        return if params.empty?
+        let vars = new Set⟨Symbol⟩
+        params.each { |param| vars << param.name }
+        let before = (params.dup :: frozen Array⟨TypeParam⟩)
+        var index = 0
+        while index < before.size
+          invariant 0 ≤ index ≤ before.size ∧ params.size = before.size
+          invariant ∀ i ∈ 0...before.size. params->elements[i].name = before->elements[i].name
+          decreases before.size - index
+          params[index] = before.fetch(index).map_type { |bound| subst_var(vars, bound) }
+          index += 1
+        end
+      end
+
+      def self.subst_var(vars, ty)
+        decreases trusted
+        case ty
+        when Types::ClassInstance
+          let namespace = ty.name.namespace
+          if namespace.relative? && namespace.empty? && vars.member?(ty.name.name)
+            return new Types::Variable(name: ty.name.name, location: ty.location)
+          end
+        end
+        ty.map_type { |inner| subst_var(vars, inner) }
+      end
+
+      def self.rename(params, new_names:)
+        raise unless params.size == new_names.size
+        let variables = new Array⟨Types::t⟩
+        new_names.each do |new_name|
+          variables << new Types::Variable(name: new_name, location: nil)
+        end
+        let subst = Substitution.build(params.map { |param| param.name }, variables)
+        let renamed = new Array⟨TypeParam⟩
+        var index = 0
+        while index < params.size
+          invariant 0 ≤ index ≤ params.size ∧ renamed.size = index
+          invariant ∀ i ∈ 0...index.
+            renamed->elements[i].name = new_names->elements[i] ∧
+              renamed->elements[i].variance = params->elements[i].variance ∧
+              renamed->elements[i].unchecked = params->elements[i].unchecked
+          decreases params.size - index
+          let param = params.fetch(index)
+          let upper = param.upper_bound_type
+          let lower = param.lower_bound_type
+          let default = param.default_type
+          renamed << new TypeParam(
+            name: new_names.fetch(index),
+            variance: param.variance,
+            upper_bound_type: upper ? upper.map_type { |ty| ty.sub(subst) } : nil,
+            lower_bound_type: lower ? lower.map_type { |ty| ty.sub(subst) } : nil,
+            default_type: default ? default.map_type { |ty| ty.sub(subst) } : nil,
+            location: param.location,
+            unchecked: param.unchecked
+          )
+          index += 1
+        end
+        renamed
+      end
+
+      def self.application(params, args)
+        return nil if params.empty?
+        let required_params = params.select { |param| param.default_type.nil? }
+        let optional_params = params.reject { |param| param.default_type.nil? }
+        let param_subst = new Substitution
+        let app_subst = new Substitution
+        required_params.each_with_index do |param, index|
+          let arg = args[index] || new Types::Bases::Any(location: nil)
+          param_subst.add(from: param.name, to: arg)
+          app_subst.add(from: param.name, to: arg)
+        end
+        optional_params.each do |param|
+          param_subst.add(from: param.name, to: new Types::Bases::Any(location: nil))
+        end
+        optional_params.each_with_index do |param, index|
+          let arg = args[required_params.size + index]
+          if arg
+            app_subst.add(from: param.name, to: arg)
+          else
+            let default = param.default_type
+            raise unless default
+            app_subst.add(from: param.name, to: default.sub(param_subst))
+          end
+        end
+        app_subst
+      end
+
+      def self.normalize_args(params, args)
+        let app = application(params, args)
+        return args unless app
+        let min_count = params.count { |param| param.default_type.nil? }
+        return args unless min_count <= args.size && args.size <= params.size
+        let normalized = new Array⟨Types::t⟩
+        var index = 0
+        while index < params.size
+          invariant 0 ≤ index ≤ params.size ∧ normalized.size = index
+          decreases params.size - index
+          let arg = args[index]
+          if arg
+            normalized << arg
+          else
+            let default = params.fetch(index).default_type
+            normalized << (if default
+              default.sub(app)
+            else
+              new Types::Bases::Any(location: nil)
+            end)
+          end
+          index += 1
+        end
+        normalized
+      end
+
+      def self.validate(type_params)
+        let optionals = type_params.reject { |param| param.default_type.nil? }
+        let names = optionals.map { |param| param.name }
+        let invalid = optionals.select do |param|
+          let default = param.default_type
+          raise unless default
+          let free = new Set⟨Symbol⟩
+          default.free_variables(free)
+          names.any? { |optional_name| free.include?(optional_name) }
+        end
+        if invalid.empty?
+          nil
+        else
+          invalid
+        end
+      end
+    end
+  end
+end

@@ -1,0 +1,50 @@
+module RBS
+  # The type of a method, as `[T] (T) { (T) -> void } -> Array[T]`
+  data MethodType(
+    type_params :: frozen Array⟨AST::TypeParam⟩,
+    type :: Types::function,
+    block :: Types::Block?,
+    location :: Location?
+  )
+    # Two method types are equal wherever they are written
+    override def ==(other :: unknown) → bool
+
+    # The method type with the types of the substitution for the type variables that are not its type parameters
+    def sub(s :: Substitution) → MethodType
+      ensures result.type_params.size = type_params.size ∧
+        result.location = location ∧
+        (result.block = nil ⇔ block = nil)
+
+    # Adds the type variables of the method type that are not its type parameters to the set, without those of the
+    # set that are
+    def free_variables(set :: Set⟨Symbol⟩) → Set⟨Symbol⟩
+      modifies set
+      ensures  result = set
+
+    # The method type with what the block gives for the types of its parameters, of its result, and of its block
+    def map_type(&blk :: λ(Types::t) → Types::t) → MethodType
+      ensures result.type_params->elements = type_params->elements ∧
+        result.location = location ∧
+        (result.block = nil ⇔ block = nil)
+
+    # The method type with what the block gives for the bounds and the default types of its type parameters
+    def map_type_bound(&blk :: λ(Types::t) → Types::t) → MethodType
+      ensures type_params.size = 0 ⇒ result = self
+      ensures result.type = self.type ∧ result.block = block ∧ result.location = location
+
+    # Gives the block the types of the parameters and of the result, and those of the block of the method
+    def each_type(&blk :: λ(Types::t) → void) → void
+
+    override def to_s → view String
+
+    # The names of the type parameters
+    def type_param_names → fresh Array⟨Symbol⟩
+      ensures result->elements = [param.name | param ∈ type_params->elements]
+
+    def has_self_type? → bool
+
+    def has_classish_type? → bool
+
+    def with_nonreturn_void? → bool
+  end
+end
