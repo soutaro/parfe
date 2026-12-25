@@ -7,104 +7,86 @@ Parfe is in early development and is not usable yet.
 
 ## Example
 
-A program is written in two kinds of files. The specification, `.parfe`, is what a human reads: the types and the contracts of the public methods.
+A calendar has bookings, and we look for the earliest time when the next `length` minutes are free. A human reads this, the specification:
 
 ```ruby
-# spec/account.parfe
-class Overdraft < StandardError
+# spec/calendar.parfe
+data Booking(start :: Integer, finish :: Integer)
+  invariant start < finish
 end
 
-# An account keeps every movement of money, and its balance is what they add up to
-class Account
-  model entries :: seq⟨Integer⟩
+module Calendar
+  # No booking overlaps the `length` minutes from `time`
+  measure free(bookings :: seq⟨Booking⟩, time :: Integer, length :: Integer) → bool ≜
+    ∀ b ∈ bookings. b.finish ≤ time ∨ time + length ≤ b.start
 
-  invariant  balance ≥ 0          # the balance is never negative
-  constraint entries ⊑ entries′   # the history only grows
+  # Each booking starts no later than those after it
+  measure sorted(bookings :: seq⟨Booking⟩) → bool ≜
+    ∀ i ∈ 0...bookings.size. ∀ j ∈ i...bookings.size. bookings[i].start ≤ bookings[j].start
 
-  def initialize → void
-    ensures entries′ = []
-
-  def balance → Integer ≜ Σ entry ∈ entries. entry
-
-  def deposit(amount :: Integer where amount > 0) → void
-    modifies entries
-    ensures  entries′ = entries + [amount]
-
-  # Takes money out, or raises without changing the account
-  def withdraw(amount :: Integer where amount > 0) → void
-    modifies entries
-    raises   Overdraft when amount > balance
-    ensures  entries′ = entries + [-amount]
+  # The earliest free time from `from`
+  def self.first_free(bookings :: view Array⟨Booking⟩, from :: Integer, length :: Integer) → Integer
+    requires length > 0 ∧ sorted(bookings->elements)
+    ensures  result ≥ from
+    ensures  free(bookings->elements, result, length)
+    ensures  ∀ time ∈ from...result. ¬free(bookings->elements, time, length)
 end
 ```
 
-`entries` is a model: a part of the state that the contracts read, and that the code does not. `entries′` is its value after the method. `withdraw` raises `Overdraft` when the amount is more than the balance, and only then.
+The bookings are sorted by `start`, which a caller has to show. The three `ensures` say what the result is: it is not before `from`, no booking overlaps it, and no earlier time would do.
 
-The implementation, `.parfeb`, is what an agent writes.
+An agent writes the implementation. It goes through the bookings once, and does not look like the specification at all, so it takes some thought to see that it is right:
 
 ```ruby
-# src/account.parfeb
-class Account
-  let @entries :: own Array⟨Integer⟩
-  var @balance :: Integer
-
-  model entries = @entries
-  invariant @balance = balance   # the balance is kept, and not added up each time
-
-  def initialize
-    @entries = new Array⟨Integer⟩
-    @balance = 0
-  end
-
-  def balance
-    @balance
-  end
-
-  def deposit(amount)
-    modifies @balance
-    @entries << amount
-    @balance += amount
-  end
-
-  def withdraw(amount)
-    modifies @balance
-    raise new Overdraft("the balance is #{@balance}") if amount > @balance
-    @entries << -amount
-    @balance -= amount
+# src/calendar.parfeb
+module Calendar
+  def self.first_free(bookings, from, length)
+    var time = from
+    var i = 0
+    while i < bookings.size
+      decreases bookings.size - i
+      invariant 0 ≤ i ≤ bookings.size
+      invariant time ≥ from
+      invariant ∀ j ∈ 0...i. bookings->elements[j].finish ≤ time
+      invariant ∀ t ∈ from...time. ¬free(bookings->elements, t, length)
+      let booking = bookings.fetch(i)
+      break if time + length <= booking.start
+      time = booking.finish if booking.finish > time
+      i += 1
+    end
+    time
   end
 end
 ```
 
-It says that the model is the elements of `@entries`. It also keeps the balance in `@balance`, which the specification does not show, with an invariant that `@balance` is what the entries add up to.
-
-`parfe check` proves the implementation against the specification:
+A human does not have to. `parfe check` proves that it does what the specification says, for every calendar and not only for those of some tests:
 
 ```console
 $ parfe check
 No errors
 ```
 
-A body that does something else is rejected, so a human does not have to find the bug by reading it. This is what `parfe check` says without the line that raises `Overdraft`, with values that show why:
+Now take `if booking.finish > time` away from the line that assigns `time`. The code still looks right. But with bookings from 9:00 to 12:00 and from 10:00 to 11:00, it says that an hour is free from 11:00, in the middle of the first one. A review can miss that, and so can the tests, if no booking in them is within another. `parfe check` does not:
 
 ```console
 $ parfe check
-src/account.parfeb:27:4: `withdraw` returns when `amount > balance`, and it raises `Overdraft` then, when amount = 591, balance = 0
-src/account.parfeb:27:4: the invariant `balance ≥ 0` does not hold when `withdraw` returns, when balance = -17943
+src/calendar.parfeb:9:6: the loop invariant `time ≥ from` does not hold at the end of the loop, when time = 1164, from = 11473
+src/calendar.parfeb:10:6: the loop invariant `∀ j ∈ 0...i. bookings->elements[j].finish ≤ time` does not hold at the end of the loop, when i = 3
 2 errors
 ```
+
+The agent writes the invariants of the loop too, which say why it is right. They are proved as well, so a human does not have to read them either.
 
 `parfe build` writes plain Ruby, without the contracts:
 
 ```ruby
 require_relative "build/loader"
 
-account = Account.new
-account.deposit(100)
-account.withdraw(30)
-account.balance # => 70
+bookings = [Booking.new(start: 540, finish: 720), Booking.new(start: 600, finish: 660)]
+Calendar.first_free(bookings, 540, 60) # => 720
 ```
 
-[`examples/ledger`](examples/ledger) is a larger account, whose entries have a kind and a memo, and its README lists 21 wrong bodies that `parfe check` rejects. The other programs are in [`examples`](examples).
+[`examples`](examples) has larger programs, as [an account](examples/ledger) with a list of 21 wrong bodies that `parfe check` rejects, and [a compressor](examples/lz77) that is proved to write the fewest tokens, and to give the bytes back.
 
 ## Development
 

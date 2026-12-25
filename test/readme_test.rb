@@ -43,29 +43,41 @@ class ReadmeTest < Minitest::Test
   end
 
   def test_example_is_proved
-    assert_equal ["spec/account.parfe", "src/account.parfeb"], FILES.keys
+    assert_equal ["spec/calendar.parfe", "src/calendar.parfeb"], FILES.keys
     in_project(FILES) do |dir|
       assert_equal CHECKS.fetch(0), parfe(dir, "check", "--no-cache")
     end
   end
 
-  def test_example_without_the_overdraft_is_rejected
-    path = "src/account.parfeb"
-    changed = FILES.fetch(path).lines.reject { |line| line.include?("raise new Overdraft") }.join
-    refute_equal FILES.fetch(path), changed
-    in_project(FILES.merge(path => changed)) do |dir|
+  # The change of the body that the README tells of, which goes back to the end of a booking that is within another one
+  def files_with_the_bug
+    path = "src/calendar.parfeb"
+    condition = " if booking.finish > time"
+    assert_equal 1, FILES.fetch(path).scan(condition).size
+    FILES.merge(path => FILES.fetch(path).sub(condition, ""))
+  end
+
+  # Builds the files, and returns what the program of the README prints with them
+  def run_program(files)
+    program = BLOCKS.find { |block| block.start_with?("require_relative") }
+    in_project(files) do |dir|
+      parfe(dir, "build")
+      ::File.write(::File.join(dir, "main.rb"), program.sub(/^(Calendar\..*) # => \d+$/, 'puts \1'))
+      output, status = ::Open3.capture2e(::RbConfig.ruby, ::File.join(dir, "main.rb"))
+      assert status.success?, output
+      output
+    end
+  end
+
+  def test_example_with_the_bug_is_rejected
+    in_project(files_with_the_bug) do |dir|
       assert_equal without_values(CHECKS.fetch(1)), without_values(parfe(dir, "check", "--no-cache"))
     end
   end
 
   def test_ruby_of_the_example_runs
-    program = BLOCKS.find { |block| block.start_with?("require_relative") }
-    in_project(FILES) do |dir|
-      parfe(dir, "build")
-      ::File.write(::File.join(dir, "main.rb"), program.sub(/^(account\.balance) # => (\d+)$/, 'puts \1'))
-      output, status = ::Open3.capture2e(::RbConfig.ruby, ::File.join(dir, "main.rb"))
-      assert status.success?, output
-      assert_equal program[/# => (.*\n)/, 1], output
-    end
+    assert_equal "720\n", run_program(FILES)
+    assert_includes BLOCKS.last, "# => 720\n"
+    assert_equal "660\n", run_program(files_with_the_bug)
   end
 end
