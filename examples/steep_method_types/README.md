@@ -54,15 +54,21 @@ For 20,000 random pairs of method types, Steep and `build` give the same type bu
 
 ## The type of two overloads
 
-Steep checks the body of a `def` once, with the type that `+` gives of the overloads of the method (`for_new_method` of `TypeConstruction`). A body that is right for each overload is one of the type `a & b`. `a + b` has the parameters of `a & b`, but the result and the block of `a | b`, and nil in the type of a parameter that one overload needs and the other does not have. So `steep check` of Steep 2.2.0 reports no error of these, each of which was run:
+Steep checks the body of a `def` once, with the type that `+` gives of the overloads of the method (`for_new_method` of `TypeConstruction`). A body that is right for each overload is one of the type `a & b`, which would have it return what both overloads return. `a + b` has the parameters of `a & b`, but the result and the block of `a | b`: Steep means it so, as a body whose result depends on the overload of the call is not checked without checking it once for each. So `steep check` of Steep 2.2.0 reports no error of these, each of which was run:
 
-| Overloads | Body | What is wrong |
+| Overloads | Body | What `a + b` allows |
 | --- | --- | --- |
 | `(Integer) -> Integer` and `(String) -> String` | `x.is_a?(Integer) ? "one" : 1` | it returns a `String` for an `Integer`: `overload_returns` |
 | `() { (Integer) -> void } -> void` and `() { (String) -> void } -> void` | `yield "text"` | a block of the first is given a `String`: `overload_yields` |
-| `() { (Integer) -> void } -> void` and `() { () -> void } -> void` | `yield nil` | a block of the first is given nil |
 
-And it reports an error of a body that is right: `def add(x = 0) = x + 1` of `(Integer) -> Integer` and `() -> Integer`, where `x` is `Integer | nil`.
+What is not meant is the nil that `+` adds to the type of a parameter that one overload needs and the other does not have, of the method and of its block:
+
+| Overloads | Body | What is wrong |
+| --- | --- | --- |
+| `(Integer) -> Integer` and `() -> Integer` | `def add(x = 0) = x + 1` | an error of a body that is right, as `x` is `Integer \| nil` |
+| `() { (Integer) -> void } -> void` and `() { () -> void } -> void` | `yield nil` | no error, and a block of the first is given nil |
+
+The specification here says what Steep does, with the nil.
 
 For the 20,000 pairs, Steep and `build` give the same `a + b` in all of them.
 
