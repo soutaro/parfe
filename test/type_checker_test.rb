@@ -29844,4 +29844,216 @@ class TypeCheckerTest < Minitest::Test
       PARFE
     )
   end
+
+  # `let x = e in φ` names a term of a formula, in the state where it is written: in every clause of a contract, in a
+  # measure and its `decreases`, in a rule, and in a lemma, whose `⇒` is read in it
+  def test_let_in_formulas
+    assert_errors(
+      [],
+      <<~PARFE
+        data Variable(name :: Symbol, location :: Integer?)
+        end
+
+        data Node(outer :: Node?, last :: Symbol)
+        end
+
+        measure cost(xs :: seq⟨Integer⟩) → Integer ≜ let n = xs.size in n * 2 + 1
+
+        measure sum_to(n :: Integer) → Integer ≜ let m = n - 1 in if m < 0 then 0 else sum_to(m) + n
+          decreases n
+
+        measure same(a :: Integer, b :: Integer) → bool ≜ let c = a + 1 in c = b + 1
+
+        measure names(node :: Node) → seq⟨Symbol⟩ ≜ let outer = node.outer in (if outer = nil then [] else names(outer)) + [node.last]
+          decreases node
+
+        least predicate even(n :: Integer)
+          | even(0)
+          | let m = n in even(m) ⟹ even(n + 2)
+
+        lemma positive: ∀ n :: Integer. let k = n + 1 in let m = k + 1 in k > 0 ∧ n < 100 ⇒ m > 1 ∧ m < 102
+        end
+
+        lemma sum_to_nonnegative: ∀ n :: Integer. let s = sum_to(n) in n ≥ 0 ⇒ s ≥ 0
+          decreases n
+          if n > 0
+            assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)
+            show sum_to(n) = sum_to(n - 1) + n ≥ 0
+          else
+            show sum_to(n) = 0
+          end
+        end
+
+        lemma four: let a = sum_to(2) in a = 3
+        end
+
+        class Counter
+          var @count :: Integer
+          var @names :: Hash⟨Symbol, Variable⟩
+          attr_reader :count
+
+          invariant let c = @count in c ≥ 0
+
+          def initialize → void
+            ensures let c = @count′ in c = 0
+            @count = 0
+            @names = new Hash⟨Symbol, Variable⟩()
+          end
+
+          def bump(by :: Integer) → void
+            requires let b = by in 0 < b ∧ b < 10
+            modifies @count
+            ensures let before = @count in @count′ = before + by ∧ @count′ > before
+            @count += by
+          end
+
+          def twice → Integer ≜ let c = count in c + c
+            let n = @count
+            n + n
+          end
+
+          def big?(limit :: Integer) → bool ≜ let c = count in c > limit
+            @count > limit
+          end
+
+          def named(x :: Symbol) → Variable
+            ensures let ty = Variable(x, nil) in result = ty ∧ result.name = ty.name
+            new Variable(name: x, location: nil)
+          end
+
+          def self.first(xs :: Array⟨Integer?⟩) → Integer
+            requires xs.size > 0
+            requires let x = xs->elements[0] in x ≠ nil ∧ x > 3
+            ensures let x = xs->elements[0] in x ≠ nil ⇒ result = x + 1
+            ensures (let x = xs->elements[0] in x ≠ nil) ⇒ result = xs->elements[0] + 1
+            let x = xs[0]
+            if x
+              x + 1
+            else
+              0
+            end
+          end
+
+          def self.up(xs :: Array⟨Integer⟩) → fresh Array⟨Integer⟩
+            ensures ∀ i ∈ 0...xs.size. let x = xs->elements[i] in result->elements[i] = x + 1
+            ensures result->elements = [let y = x + 1 in y | x ∈ xs->elements]
+            ensures (Σ x ∈ result->elements. let y = x in y) = (Σ x ∈ result->elements. x)
+            xs.map { |x| x + 1 }
+          end
+
+          def self.use(n :: Integer) → void
+            requires n ≥ 0
+            assert let s = sum_to(n) in s ≥ 0 by sum_to_nonnegative(n)
+            let c = new Counter()
+            c.bump(3)
+            check! let k = 4 in c.count < k
+            assert let k = 3 in c.count = k ∧ c.twice = k * 2 ∧ c.big?(2)
+            var i = 0
+            while i < n
+              invariant let j = i in 0 ≤ j ≤ n
+              decreases let left = n - i in left
+              i += 1
+            end
+            assert even(2)
+            assert names(Node(Node(nil, :a), :b)) = [:a, :b]
+            assert cost([1, 2]) = 5 ∧ same(1, 1)
+          end
+
+          # A name hides a reader of `self`
+          def hidden → void
+            assert let count = -1 in count < 0 ∧ self.count > count
+          end
+        end
+      PARFE
+    )
+  end
+
+  def test_let_in_formulas_that_do_not_hold
+    assert_errors(
+      [
+        "1:81: `decreases n` of `down` does not decrease at the call `down(m)`, when n = 0",
+        "5:19: a rule of `odd` reads `odd` where it does not hold, as under `¬` or on the left of `⇒`: a rule derives what holds from what holds",
+        "7:6: the proof of `wrong` does not show `k > 1`, when n = 0, k = 1",
+        "11:2: the precondition `k > 0` of `wrong` does not hold, when n = 0, k = 1",
+        "26:4: the postcondition `let before = @count in @count′ = before + by` of `bump` does not hold, when @count = 0, @count′ = 1, before = 0, by = 0",
+        "30:16: `by` is already a name here: write another name",
+        "31:29: `n` is already a name here: write another name",
+        "32:33: `x` is already a name here: write another name",
+        "33:29: `n′` is the variable `n`, which does not change: write `n`, or `′` after what is read of it, as `xs.size′`",
+        "34:26: `n` is `Integer`, which is not a condition: compare it, as `n ≠ nil`",
+        "35:20: `missing` is not a parameter or a variable",
+        "36:21: `by = 1` is not supported in contracts yet",
+        "37:38: `n` is not a parameter or a variable",
+        "38:4: the postcondition `let by = 1 in result = by` of `shadow` does not hold, when result = 3, by = 1",
+        "38:4: the postcondition `let n = 1 in let n = 2 in result = n` of `shadow` does not hold, when result = 3, n = 2",
+        "43:4: the postcondition `(let n = a in result ≥ n) ∧ (let n = b in result ≥ n)` of `two` does not hold, when a = -1, result = -1, n = -1, b = 0",
+        "49:4: cannot prove `c.count = n + 1`, when c.count = 0, n = 0",
+        "50:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
+        "58:4: the precondition `let m = n + 1 in m > 5` of `needs` does not hold, when n = 1, m = 2"
+      ],
+      <<~PARFE
+        measure down(n :: Integer) → Integer ≜ let m = n + 1 in if m < 0 then 0 else down(m)
+          decreases n
+
+        least predicate odd(n :: Integer)
+          | let m = n in ¬odd(m) ⟹ odd(n + 1)
+
+        lemma wrong: ∀ n :: Integer. let k = n + 1 in k > 0 ⇒ k > 1
+        end
+
+        lemma use_wrong: ∀ n :: Integer. let k = n + 1 in k > 0 ⇒ k > 0
+          assert 1 > 0 by wrong(-5)
+          show n + 1 > 0
+        end
+
+        class Counter
+          var @count :: Integer
+          attr_reader :count
+
+          def initialize → void
+            @count = 0
+          end
+
+          def bump(by :: Integer) → void
+            modifies @count
+            ensures let before = @count in @count′ = before + by
+            @count += by + 1
+          end
+
+          def shadow(by :: Integer) → Integer
+            ensures let by = 1 in result = by
+            ensures let n = 1 in let n = 2 in result = n
+            ensures ∀ x ∈ 0...3. let x = 2 in x = x
+            ensures let n = count in n′ = 0
+            ensures let n = by in n
+            ensures let n = missing in n = 1
+            ensures let c = (by = 1) in c
+            ensures (let n = by in n > 0) ∧ n > 0
+            by
+          end
+
+          def two(a :: Integer, b :: Integer) → Integer
+            ensures (let n = a in result ≥ n) ∧ (let n = b in result ≥ n)
+            a
+          end
+
+          def called(n :: Integer) → void
+            let c = new Counter()
+            c.bump(n)
+            assert c.count = n + 1
+            check! let t = "a" in t = t
+          end
+
+          def needs(n :: Integer) → void
+            requires let m = n + 1 in m > 5
+          end
+
+          def calls → void
+            needs(1)
+            needs(8)
+          end
+        end
+      PARFE
+    )
+  end
 end

@@ -930,6 +930,13 @@ module Parfe
           @given = given
           else_branch = formula(node.else_branch, else_scope, labels)
           then_branch && else_branch ? ::Parfe::TypeChecker::SMT.condition(test, then_branch, else_branch) : nil
+        when ::Parfe::AST::Spec::Let
+          inner = let_scope(node, scope, labels)
+          unless inner
+            return nil
+          end
+          @given = given
+          formula(node.body, inner, let_labels(node, inner, labels))
         when ::Parfe::AST::Spec::Literal
           literal = node.value
           if literal == true
@@ -1163,9 +1170,35 @@ module Parfe
           scope
         when ::Parfe::AST::Spec::Unary
           node.operator == :"¬" ? narrow(node.operand, !truthy, scope, labels) : scope
+        when ::Parfe::AST::Spec::Let
+          # The types are of the terms, so what the body narrows by the name is narrowed after it, where the name is not
+          inner = let_scope(node, scope, ::Parfe::Shared::Table.new())
+          inner ? scope.with(narrowed: narrow(node.body, truthy, inner, ::Parfe::Shared::Table.new()).narrowed) : scope
         else
           scope
         end
+      end
+
+      # The scope of the body of `let x = e in φ`, where `x` is the term `e` in the state where it is written, or nil
+      # after reporting an error
+      private def let_scope(node, scope, labels)
+
+        # A formula that is read for a call has its error where it is written
+        if scope.variables.key?(node.name) && !scope.called
+          error("`#{node.name}` is already a name here: write another name", node.name_location)
+          return nil
+        end
+        bound = value(node.value, scope, labels)
+        bound ? scope.with(variables: scope.variables.merge({ node.name => bound }.freeze)) : nil
+      end
+
+      # The values in the body of a `let` that are shown where a proof breaks: with those around it, unless the name is
+      # that of another value there, as of another `let`, whose terms are written as those of this one
+      private def let_labels(node, inner, labels)
+        name = node.name.to_s
+        shown = labels.key?(name) ? labels[name] : nil
+        bound = inner.variables[node.name]
+        shown.nil? || (bound && shown.to_s == bound.term.to_s) ? labels : ::Parfe::Shared::Table.new()
       end
 
       # A variable, an instance variable, a path of readers, `self`, `result`, `x′`, `nil`, `true`, `false`, or a symbol
@@ -1280,6 +1313,9 @@ module Parfe
             return ::Parfe::TypeChecker::Bound.new(
               term: ::Parfe::TypeChecker::SMT.condition(test, then_branch.term, else_branch.term), type: branches_type(then_branch.type, else_branch.type)
             )
+          when ::Parfe::AST::Spec::Let
+            inner = let_scope(node, scope, labels)
+            return inner ? value(node.body, inner, let_labels(node, inner, labels)) : nil
           when ::Parfe::AST::Spec::Sequence
             sequence_literal(node, scope, labels)
           when ::Parfe::AST::Spec::Map
@@ -3825,12 +3861,21 @@ module Parfe
       end
 
       # The preconditions of a lemma, the formulas that `∧` joins on the left of the `⇒` of its statement, and its
-      # postconditions, those on the right, or of the statement without `⇒`
+      # postconditions, those on the right, or of the statement without `⇒`. Each formula of a statement that is
+      # `let x = e in φ ⇒ ψ` has the `let` around it.
       private def preconditions(statement)
+
+        if statement.is_a?(::Parfe::AST::Spec::Let)
+          return (preconditions(statement.body).map { |part| statement.with(body: part, location: part.location) }).freeze
+        end
         (::Parfe::TypeChecker::MeasureCalls.conjuncts(statement.is_a?(::Parfe::AST::Spec::Binary) && statement.operator == :"⇒" ? statement.left : nil)).freeze
       end
 
       private def postconditions(statement)
+
+        if statement.is_a?(::Parfe::AST::Spec::Let)
+          return (postconditions(statement.body).map { |part| statement.with(body: part, location: part.location) }).freeze
+        end
         (::Parfe::TypeChecker::MeasureCalls.conjuncts(statement.is_a?(::Parfe::AST::Spec::Binary) && statement.operator == :"⇒" ? statement.right : statement)).freeze
       end
 
