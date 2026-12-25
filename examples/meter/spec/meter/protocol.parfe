@@ -10,10 +10,10 @@ module Meter
   measure put(value :: Integer) → text ≜ "PUT " + value.to_s + "\n"
 
   # The line was sent once, and the server answered `OK` to it
-  measure accepted(line :: text) → seq⟨Event⟩ ≜ [Event(:sent, line), Event(:received, "OK\n")]
+  measure accepted(line :: text) → seq⟨event⟩ ≜ [event(:sent, line), event(:received, "OK\n")]
 
   # Each of the values from the index `i` on was sent once, in their order, after the server accepted the one before it
-  measure submitted(values :: seq⟨Integer⟩, i :: Integer) → seq⟨Event⟩ ≜
+  measure submitted(values :: seq⟨Integer⟩, i :: Integer) → seq⟨event⟩ ≜
     if 0 ≤ i < values.size then accepted(put(values[i])) + submitted(values, i + 1) else []
     decreases values.size - i
 end

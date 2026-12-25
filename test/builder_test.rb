@@ -697,6 +697,88 @@ class BuilderTest < Minitest::Test
     end
   end
 
+  # The Ruby and the RBS have no `model data`, and neither do the lines after it move
+  def test_model_data
+    files = {
+      "parfe.yml" => CONFIG,
+      "spec/tally.parfe" => <<~PARFE,
+        module Tallies
+          model data tally(
+            total :: Integer,
+            names :: set⟨Symbol⟩
+          )
+
+          measure added(t :: tally, name :: Symbol) → tally ≜ tally(t.total + 1, t.names ∪ {name})
+
+          class Tally
+            model total :: Integer
+            model names :: set⟨Symbol⟩
+
+            def initialize → void
+              ensures value(self)′ = tally(0, ∅)
+
+            def add(name :: Symbol) → Integer
+              modifies total, names
+              ensures  value(self)′ = added(value(self), name)
+              ensures  result = total′
+          end
+
+          measure value(t :: Tally) → tally ≜ tally(t->total, t->names)
+        end
+      PARFE
+      "spec/user.parfe" => <<~PARFE,
+        import Tallies::{Tally, tally, value}
+
+        class User
+          def use(tally :: Tally) → Integer
+            requires value(tally) = Tallies::tally(0, ∅)
+            modifies tally
+            ensures  result = 1
+        end
+      PARFE
+      "src/user.parfeb" => <<~PARFE,
+        class User
+          def use(tally)
+            tally.add(:a)
+          end
+        end
+      PARFE
+      "src/tally.parfeb" => <<~PARFE
+        module Tallies
+          model data step(by :: Integer)
+
+          class Tally
+            var @total :: Integer
+            let @names :: own Set⟨Symbol⟩
+
+            model total = @total
+            model names = @names
+
+            def initialize
+              @total = 0
+              @names = new Set⟨Symbol⟩()
+            end
+
+            def add(name)
+              @names << name
+              @total += 1
+              assert @total = total + step(1).by
+              @total
+            end
+          end
+        end
+      PARFE
+    }
+    build(files) do |project, result|
+      assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+      assert_equal "1\n", run_ruby(project, "puts User.new.use(Tallies::Tally.new)")
+      specification = ::File.read(::File.join(project.output, "tally.parfe.rb"))
+      assert_equal "  class Tally", specification.lines(chomp: true)[8]
+      refute_match(/\btally|Data|added|value/, specification)
+      refute_match(/step|Data/, ::File.read(::File.join(project.output, "tally.parfeb.rb")))
+    end
+  end
+
   # A private method of a class is loaded, and is called only in the class
   def test_private_class_method
     files = {

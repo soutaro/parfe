@@ -2,8 +2,8 @@
 
 module Parfe
   # The constants that a program declares: the classes, the modules, the `data`, the interfaces, and the constants of
-  # its files and of the `extern` declarations, and the type aliases, the measures, and the lemmas, which the Ruby does
-  # not have.
+  # its files and of the `extern` declarations, and the type aliases, the `model data`, the measures, and the lemmas,
+  # which the Ruby does not have.
   #
   # A class or a module can be opened in many places, but only one of them is its definition, which has the members:
   # the superclass, the methods, the instance variables, `mix`, and so on. The others only nest declarations in it,
@@ -48,7 +48,7 @@ module Parfe
     # The paths of the classes and the constants that only the implementations declare
     model internals :: map⟨seq⟨Symbol⟩, bool⟩
 
-    # The paths of the type aliases, the measures, and the lemmas
+    # The paths of the type aliases, the `model data`, the measures, and the lemmas
     model erasures :: map⟨seq⟨Symbol⟩, bool⟩
 
     # The paths of the classes marked `unchecked`
@@ -103,7 +103,7 @@ module Parfe
     # The statements in a body that nest declarations, and are not members
     measure nesting(node :: AST::node) → bool ≜
       node is AST::ClassNode ∨ node is AST::ModuleNode ∨ node is AST::DataNode ∨ node is AST::InterfaceNode ∨
-        node is AST::TypeAliasNode ∨ node is AST::ConstantWriteNode ∨
+        node is AST::TypeAliasNode ∨ node is AST::ModelDataNode ∨ node is AST::ConstantWriteNode ∨
         node is AST::ImportNode ∨ node is AST::ExternNode
 
     def self.nested?(node :: AST::node) → bool
@@ -165,7 +165,7 @@ module Parfe
     # Whether the class at the path inherits `StandardError`, or is it
     def standard_error?(path :: view Array⟨Symbol⟩) → bool ≜ inherits(declared, superclasses, path->elements, [:StandardError])
 
-    # Whether a type alias, a measure, or a lemma is at the absolute path, which the Ruby does not have
+    # Whether a type alias, a `model data`, a measure, or a lemma is at the absolute path, which the Ruby does not have
     def erased?(path :: view Array⟨Symbol⟩) → bool
       ensures result ⇔ path->elements ∈ erasures
 

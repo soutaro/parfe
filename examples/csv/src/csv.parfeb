@@ -16,54 +16,54 @@ module Csv
   end
 
   # A reader before a field
-  measure at(rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩) → Reader ≜ Reader(rows, row, "", :start)
+  measure at(rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩) → reader ≜ reader(rows, row, "", :start)
 
   # A reader after a field `t` that is written
-  measure past(rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩, t :: text) → Reader ≜
-    Reader(rows, row, t, if t ≠ "" ∧ plain(t) then :plain else :closed)
+  measure past(rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩, t :: text) → reader ≜
+    reader(rows, row, t, if t ≠ "" ∧ plain(t) then :plain else :closed)
 
   # Reads the characters of a field that is written as it is
   lemma read_plain: ∀ p :: text, rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩, t :: text.
-    after(p) = at(rows, row) ∧ plain(t) ∧ t ≠ "" ⇒ after(p + t) = Reader(rows, row, t, :plain)
+    after(p) = at(rows, row) ∧ plain(t) ∧ t ≠ "" ⇒ after(p + t) = reader(rows, row, t, :plain)
     decreases t.size
     let before = t.first(t.size - 1)
     let c = t[t.size - 1]
     assert t = before + c ∧ c.size = 1 by split(t)
     assert after(p + before + c) = step(after(p + before), c) by after_snoc(p + before, c)
     if before = ""
-      show after(p + t) = step(at(rows, row), c) = Reader(rows, row, t, :plain)
+      show after(p + t) = step(at(rows, row), c) = reader(rows, row, t, :plain)
     else
-      assert after(p + before) = Reader(rows, row, before, :plain)
+      assert after(p + before) = reader(rows, row, before, :plain)
         by read_plain(p, rows, row, before)
-      show after(p + t) = step(Reader(rows, row, before, :plain), c) = Reader(rows, row, t, :plain)
+      show after(p + t) = step(reader(rows, row, before, :plain), c) = reader(rows, row, t, :plain)
     end
   end
 
   # Reads the characters of a field in quotes
   lemma read_doubled: ∀ p :: text, rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩, t :: text.
-    after(p) = Reader(rows, row, "", :quoted) ⇒
-      after(p + doubled(t)) = Reader(rows, row, t, :quoted)
+    after(p) = reader(rows, row, "", :quoted) ⇒
+      after(p + doubled(t)) = reader(rows, row, t, :quoted)
     decreases t.size
     if t.size = 0
-      show after(p + doubled(t)) = after(p) = Reader(rows, row, t, :quoted)
+      show after(p + doubled(t)) = after(p) = reader(rows, row, t, :quoted)
     else
       let before = t.first(t.size - 1)
       let c = t[t.size - 1]
       let q = p + doubled(before)
       assert t = before + c ∧ c.size = 1 by split(t)
-      assert after(q) = Reader(rows, row, before, :quoted) by read_doubled(p, rows, row, before)
+      assert after(q) = reader(rows, row, before, :quoted) by read_doubled(p, rows, row, before)
       assert after(q + c) = step(after(q), c) by after_snoc(q, c)
       if c = "\""
         assert after(q + c + c) = step(after(q + c), c) by after_snoc(q + c, c)
         assert p + doubled(t) = q + c + c
         show after(p + doubled(t)) =
-          step(Reader(rows, row, before, :closed), c) =
-          Reader(rows, row, t, :quoted)
+          step(reader(rows, row, before, :closed), c) =
+          reader(rows, row, t, :quoted)
       else
         assert p + doubled(t) = q + c
         show after(p + doubled(t)) =
-          step(Reader(rows, row, before, :quoted), c) =
-          Reader(rows, row, t, :quoted)
+          step(reader(rows, row, before, :quoted), c) =
+          reader(rows, row, t, :quoted)
       end
     end
   end
@@ -76,11 +76,11 @@ module Csv
     else
       let q = p + "\""
       assert after(q) = step(after(p), "\"") by after_snoc(p, "\"")
-      assert after(q + doubled(t)) = Reader(rows, row, t, :quoted) by read_doubled(q, rows, row, t)
+      assert after(q + doubled(t)) = reader(rows, row, t, :quoted) by read_doubled(q, rows, row, t)
       assert after(q + doubled(t) + "\"") = step(after(q + doubled(t)), "\"")
         by after_snoc(q + doubled(t), "\"")
       assert p + field(t) = q + doubled(t) + "\""
-      show after(p + field(t)) = step(Reader(rows, row, t, :quoted), "\"") = past(rows, row, t)
+      show after(p + field(t)) = step(reader(rows, row, t, :quoted), "\"") = past(rows, row, t)
     end
   end
 
@@ -165,7 +165,7 @@ module Csv
   end
 
   # The reader `r` after the first `i` characters reads the next one
-  lemma read_next: ∀ t :: text, i :: Integer, r :: Reader.
+  lemma read_next: ∀ t :: text, i :: Integer, r :: reader.
     0 ≤ i < t.size ∧ after(t.first(i)) = r ⇒ after(t.first(i + 1)) = step(r, t[i])
     show after(t.first(i + 1)) = step(r, t[i]) by after_next(t, i)
   end
@@ -360,8 +360,8 @@ module Csv
   end
 
   # The reader that has read the rows, the fields of a row, and the characters of a field
-  measure reading(rows :: seq⟨row⟩, cells :: seq⟨frozen String⟩, part :: text, place :: place) → Reader ≜
-    Reader(table(rows), texts(cells), part, place)
+  measure reading(rows :: seq⟨row⟩, cells :: seq⟨frozen String⟩, part :: text, place :: place) → reader ≜
+    reader(table(rows), texts(cells), part, place)
 
   # The first `i` characters of the text are read so
   measure reads(t :: text, i :: Integer, rows :: seq⟨row⟩, cells :: seq⟨frozen String⟩, part :: text, place :: place) → bool ≜
@@ -423,7 +423,7 @@ module Csv
           assert read(source->text) = nil by refused(source->text, i)
           raise new Malformed("a carriage return without a newline")
         end
-        assert after(source->text.first(i + 1)) = Reader(
+        assert after(source->text.first(i + 1)) = reader(
           table(rows->elements) + [texts(cells->elements)],
           [],
           "",
@@ -452,7 +452,7 @@ module Csv
         place = :plain
         assert reads(source->text, i + 1, rows->elements, cells->elements, part->text, :plain)
       elsif found == :comma
-        assert after(source->text.first(i + 1)) = Reader(
+        assert after(source->text.first(i + 1)) = reader(
           table(rows->elements),
           texts(cells->elements) + [part->text],
           "",
@@ -464,7 +464,7 @@ module Csv
       else
         # The line ends, with the field that is read, unless it has no characters
         assert after(source->text.first(i + 1)) = (if found = :newline
-          then Reader(
+          then reader(
             table(rows->elements) + [ended(
               reading(rows->elements, cells->elements, part->text, place)
             )],
@@ -472,7 +472,7 @@ module Csv
             "",
             :start
           )
-          else Reader(
+          else reader(
             table(rows->elements),
             ended(reading(rows->elements, cells->elements, part->text, place)),
             "",
@@ -486,8 +486,8 @@ module Csv
           end_field(cells, part)
         end
         assert after(source->text.first(i + 1)) = (if found = :newline
-          then Reader(table(rows->elements) + [texts(cells->elements)], [], "", :start)
-          else Reader(table(rows->elements), texts(cells->elements), "", :returned))
+          then reader(table(rows->elements) + [texts(cells->elements)], [], "", :start)
+          else reader(table(rows->elements), texts(cells->elements), "", :returned))
         if found == :newline
           let row = taken_row(cells)
           assert table(rows->elements + [row]) = table(rows->elements) + [texts(row->elements)]

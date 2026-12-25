@@ -64,7 +64,7 @@ module Parfe
     measure declaration(node :: AST::node) → bool ≜
       node is AST::ClassNode ∨ node is AST::ModuleNode ∨ node is AST::DataNode ∨ node is AST::InterfaceNode ∨
         node is AST::ImportNode ∨ node is AST::TypeAliasNode ∨ node is AST::MeasureNode ∨ node is AST::LemmaNode ∨
-        node is AST::ExternNode
+        node is AST::ModelDataNode ∨ node is AST::ExternNode
 
     # One of the statements is code
     least predicate has_code(statements :: seq⟨AST::node⟩)

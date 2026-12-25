@@ -209,6 +209,24 @@ class LinkerTest < Minitest::Test
     assert_equal [], check(files(implementation: implementation))
   end
 
+  # A `model data` of an implementation is internal, as a measure of one is
+  def test_model_data
+    values = "# The funds\nmodel data wallet(funds :: Integer)\n\n"
+    specification = SPECIFICATION.sub("ensures  funds′ = funds + amount", "ensures  wallet(funds′) = wallet(funds + amount)")
+    main = "let account = new Account\naccount.deposit(10)\nassert wallet(account->funds) = wallet(10)\n"
+    assert_equal [], check(files(specification: values + specification, main: main))
+    implementation = IMPLEMENTATION.sub("    add(amount)\n", "    add(amount)\n    assert wallet(@balance).funds = @balance\n")
+    assert_equal [], check(files(implementation: values + implementation))
+    assert_equal(
+      [
+        "spec/account.parfe:1:18: `wallet` is internal to the implementation, and a specification cannot name it",
+        "spec/account.parfe:15:13: `wallet` is internal to the implementation, and a specification cannot name it",
+        "spec/account.parfe:15:32: `wallet` is internal to the implementation, and a specification cannot name it"
+      ],
+      check(files(specification: "measure size(w :: wallet) → Integer ≜ 1\n\n" + specification, implementation: values + IMPLEMENTATION, main: ""))
+    )
+  end
+
   # The specification says what a method changes. The implementation adds `modifies` of the instance variables that no
   # model is, which no contract reads, those that are `var` and those whose objects `self` owns, and of what the
   # specification names, and of nothing else, which the callers would read and the reader of the specification would not.

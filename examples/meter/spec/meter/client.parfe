@@ -21,7 +21,7 @@ module Meter
     # else to it, and where it raises another exception, it is not known whether the server has the value.
     def submit(value :: Integer) → void
       modifies socket
-      raises   Refused ensures socket->history + [Event(:sent, put(value))] ⊑ socket->history′
+      raises   Refused ensures socket->history + [event(:sent, put(value))] ⊑ socket->history′
       raises   IOError, SystemCallError
       ensures  socket->history′ = socket->history + accepted(put(value))
 

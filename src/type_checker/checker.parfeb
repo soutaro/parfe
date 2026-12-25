@@ -706,6 +706,11 @@ module Parfe
             statement.fields.each { |field| check_refinements(field.type, current_context, parameters, true, true) }
             check_field_defaults(statement.name, current_context)
             class_body(statement.name, statement.body, current_context)
+          when AST::ModelDataNode
+            check_header(statement.name, statement.type_parameters, nil, current_context)
+            check_variance(statement, current_context)
+            let parameters = statement.type_parameters.map { |parameter| parameter.name }
+            statement.fields.each { |field| check_refinements(field.type, current_context, parameters, true, true) }
           when AST::DefNode
             if current_context.class_name
               check_signature(statement, current_context)
@@ -805,7 +810,7 @@ module Parfe
 
       # The type of the syntax in the code
       private def resolve(node :: AST::Types::node, context :: Context) → Types::ty
-        let resolved = @definitions.resolve(node, type_context(context))
+        let resolved = @definitions.code_type(@definitions.resolve(node, type_context(context)), node.location)
         check_type_arguments(resolved, node.location)
         check_new_types(resolved, node.location, true)
         resolved
@@ -957,7 +962,7 @@ module Parfe
       # of the objects but the private ones, which are called on `self` with its values, and `initialize` and `with`
       # of a `data`, which create objects, of the attributes, and of the classes and the modules that it inherits, mixes in, and
       # implements, which it is given as
-      private def check_variance(statement :: AST::ClassNode | AST::DataNode | AST::InterfaceNode | AST::ModuleNode, context :: Context) → void
+      private def check_variance(statement :: AST::ClassNode | AST::DataNode | AST::InterfaceNode | AST::ModelDataNode | AST::ModuleNode, context :: Context) → void
         let path = context.scopes.fetch(0).namespace + [statement.name]
         let definition = @definitions.class_definition(path)
         if definition.nil?
@@ -2077,6 +2082,9 @@ module Parfe
         when AST::MeasureNode
           let kind = node.rules ? "a least predicate" : "a measure"
           error("#{kind} is declared at the top of a file, or in the body of a module or a class", node.location)
+          new Typed(type: nil_type, locals: locals)
+        when AST::ModelDataNode
+          error("a `model data` is declared at the top of a file, or in the body of a module or a class", node.location)
           new Typed(type: nil_type, locals: locals)
         when AST::LemmaNode
           error("a lemma is declared at the top of a file, or in the body of a module or a class", node.location)

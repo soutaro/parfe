@@ -15959,39 +15959,39 @@ class TypeCheckerTest < Minitest::Test
   # that call each other, and a loop whose rounds a lemma proves
   def test_lemmas_of_walks
     assert_errors(
-      ["98:6: the loop invariant `same(walk(names, aliases, start->elements, rest->elements.first(i), fuel), Res(true, current->elements))` does not hold at the end of the loop, when i = 2, fuel = 3, same(walk(names, aliases, start->elements, rest->elements.first(i), fuel), Res(true, current->elements)) = false"],
+      ["98:6: the loop invariant `same(walk(names, aliases, start->elements, rest->elements.first(i), fuel), res(true, current->elements))` does not hold at the end of the loop, when i = 2, fuel = 3, same(walk(names, aliases, start->elements, rest->elements.first(i), fuel), res(true, current->elements)) = false"],
       <<~PARFE
-        data Alias(name :: seq⟨Symbol⟩, old :: seq⟨Symbol⟩)
-        end
+        model data renamed(name :: seq⟨Symbol⟩, old :: seq⟨Symbol⟩)
+
 
         # The module that a walk reaches, or none
-        data Res(found :: bool, path :: seq⟨Symbol⟩)
-        end
+        model data res(found :: bool, path :: seq⟨Symbol⟩)
+
 
         measure declared_from(names :: seq⟨seq⟨Symbol⟩⟩, k :: Integer, p :: seq⟨Symbol⟩) → bool ≜
           if k < 0 ∨ k ≥ names.size then false else names[k] = p ∨ declared_from(names, k + 1, p)
           decreases names.size - k
 
-        measure alias_index(aliases :: seq⟨Alias⟩, k :: Integer, p :: seq⟨Symbol⟩) → Integer ≜
+        measure alias_index(aliases :: seq⟨renamed⟩, k :: Integer, p :: seq⟨Symbol⟩) → Integer ≜
           if k < 0 ∨ k ≥ aliases.size then -1 else (if aliases[k].name = p then k else alias_index(aliases, k + 1, p))
           decreases aliases.size - k
 
-        measure denote(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩, p :: seq⟨Symbol⟩, fuel :: Integer) → Res ≜
-          if declared_from(names, 0, p) then Res(true, p) else (if alias_index(aliases, 0, p) < 0 ∨ fuel ≤ 0 then Res(false, []) else walk(names, aliases, [], aliases[alias_index(aliases, 0, p)].old, fuel - 1))
+        measure denote(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨renamed⟩, p :: seq⟨Symbol⟩, fuel :: Integer) → res ≜
+          if declared_from(names, 0, p) then res(true, p) else (if alias_index(aliases, 0, p) < 0 ∨ fuel ≤ 0 then res(false, []) else walk(names, aliases, [], aliases[alias_index(aliases, 0, p)].old, fuel - 1))
           decreases fuel, 0
 
-        measure walk(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩, cur :: seq⟨Symbol⟩, rest :: seq⟨Symbol⟩, fuel :: Integer) → Res ≜
-          if rest = [] then Res(true, cur) else (if denote(names, aliases, cur + rest.first(1), fuel).found then walk(names, aliases, denote(names, aliases, cur + rest.first(1), fuel).path, rest.last(rest.size - 1), fuel) else Res(false, []))
+        measure walk(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨renamed⟩, cur :: seq⟨Symbol⟩, rest :: seq⟨Symbol⟩, fuel :: Integer) → res ≜
+          if rest = [] then res(true, cur) else (if denote(names, aliases, cur + rest.first(1), fuel).found then walk(names, aliases, denote(names, aliases, cur + rest.first(1), fuel).path, rest.last(rest.size - 1), fuel) else res(false, []))
           decreases fuel, rest.size + 1
 
-        measure step(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩, r :: Res, x :: Symbol, fuel :: Integer) → Res ≜
-          if r.found then denote(names, aliases, r.path + [x], fuel) else Res(false, [])
+        measure step(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨renamed⟩, r :: res, x :: Symbol, fuel :: Integer) → res ≜
+          if r.found then denote(names, aliases, r.path + [x], fuel) else res(false, [])
 
         # The same module, or none of both
-        measure same(r :: Res, t :: Res) → bool ≜ r.found = t.found ∧ (r.found ⇒ r.path = t.path)
+        measure same(r :: res, t :: res) → bool ≜ r.found = t.found ∧ (r.found ⇒ r.path = t.path)
 
         # One name more after a walk is one step more, by induction on the names
-        lemma walk_snoc: ∀ names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩, c, s :: seq⟨Symbol⟩,
+        lemma walk_snoc: ∀ names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨renamed⟩, c, s :: seq⟨Symbol⟩,
             x :: Symbol, f :: Integer.
           same(
             walk(names, aliases, c, s + [x], f),
@@ -16005,22 +16005,22 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # One round of the loop of `resolve`
-        lemma round: ∀ names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩,
+        lemma round: ∀ names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨renamed⟩,
             start, rest, current, found :: seq⟨Symbol⟩, i, fuel :: Integer.
           0 ≤ i < rest.size ∧
-          same(walk(names, aliases, start, rest.first(i), fuel), Res(true, current)) ∧
+          same(walk(names, aliases, start, rest.first(i), fuel), res(true, current)) ∧
           denote(names, aliases, current + [rest[i]], fuel).found ∧
           found = denote(names, aliases, current + [rest[i]], fuel).path ⇒
-            same(walk(names, aliases, start, rest.first(i + 1), fuel), Res(true, found))
+            same(walk(names, aliases, start, rest.first(i + 1), fuel), res(true, found))
           assert same(walk(names, aliases, start, rest.first(i) + [rest[i]], fuel), step(names, aliases, walk(names, aliases, start, rest.first(i), fuel), rest[i], fuel)) by walk_snoc(names, aliases, start, rest.first(i), rest[i], fuel)
           assert rest.first(i + 1) = rest.first(i) + [rest[i]]
-          show same(walk(names, aliases, start, rest.first(i + 1), fuel), Res(true, found))
+          show same(walk(names, aliases, start, rest.first(i + 1), fuel), res(true, found))
         end
 
         # The modules `A` and `A::B`, and `C` for `A`
         measure names → seq⟨seq⟨Symbol⟩⟩ ≜ [[:A], [:A, :B]]
 
-        measure aliases → seq⟨Alias⟩ ≜ [Alias([:C], [:A])]
+        measure aliases → seq⟨renamed⟩ ≜ [renamed([:C], [:A])]
 
         measure fuel → Integer ≜ 3
 
@@ -16033,18 +16033,18 @@ class TypeCheckerTest < Minitest::Test
 
         class Walker
           def resolve(table :: Table, start :: Array⟨Symbol⟩, rest :: Array⟨Symbol⟩) → Array⟨Symbol⟩?
-            ensures result ≠ nil ⇒ same(walk(names, aliases, start->elements, rest->elements, fuel), Res(true, result->elements))
+            ensures result ≠ nil ⇒ same(walk(names, aliases, start->elements, rest->elements, fuel), res(true, result->elements))
             var current = start
             var i = 0
             while i < rest.size
               invariant 0 ≤ i ≤ rest.size
-              invariant same(walk(names, aliases, start->elements, rest->elements.first(i), fuel), Res(true, current->elements))
+              invariant same(walk(names, aliases, start->elements, rest->elements.first(i), fuel), res(true, current->elements))
               decreases rest.size - i
               let found = table.lookup(current, rest.fetch(i))
               if found.nil?
                 return nil
               end
-              assert same(walk(names, aliases, start->elements, rest->elements.first(i + 1), fuel), Res(true, found->elements)) by round(names, aliases, start->elements, rest->elements, current->elements, found->elements, i, fuel)
+              assert same(walk(names, aliases, start->elements, rest->elements.first(i + 1), fuel), res(true, found->elements)) by round(names, aliases, start->elements, rest->elements, current->elements, found->elements, i, fuel)
               current = found
               i = i + 1
             end
@@ -16053,12 +16053,12 @@ class TypeCheckerTest < Minitest::Test
 
           # The round of the loop is not proved without the lemma
           def without_lemma(table :: Table, start :: Array⟨Symbol⟩, rest :: Array⟨Symbol⟩) → Array⟨Symbol⟩?
-            ensures result ≠ nil ⇒ same(walk(names, aliases, start->elements, rest->elements, fuel), Res(true, result->elements))
+            ensures result ≠ nil ⇒ same(walk(names, aliases, start->elements, rest->elements, fuel), res(true, result->elements))
             var current = start
             var i = 0
             while i < rest.size
               invariant 0 ≤ i ≤ rest.size
-              invariant same(walk(names, aliases, start->elements, rest->elements.first(i), fuel), Res(true, current->elements))
+              invariant same(walk(names, aliases, start->elements, rest->elements.first(i), fuel), res(true, current->elements))
               decreases rest.size - i
               let found = table.lookup(current, rest.fetch(i))
               if found.nil?
@@ -16169,8 +16169,8 @@ class TypeCheckerTest < Minitest::Test
         "67:4: `arity` takes 1 argument"
       ],
       <<~PARFE
-        data Name(namespace :: seq⟨Symbol⟩, name :: Symbol)
-        end
+        model data qualified(namespace :: seq⟨Symbol⟩, name :: Symbol)
+
 
         # A context, outermost first, finds a name where it is declared, innermost first
         least predicate found(known :: set⟨seq⟨Symbol⟩⟩, ctx :: seq⟨seq⟨Symbol⟩⟩, head :: Symbol, full :: seq⟨Symbol⟩)
@@ -16202,10 +16202,10 @@ class TypeCheckerTest < Minitest::Test
         lemma second: first([1, 0]) ∧ ¬first([])
         end
 
-        least predicate placed(n :: Name, ns :: seq⟨Symbol⟩)
-          | placed(Name(ns, x), ns)
+        least predicate placed(n :: qualified, ns :: seq⟨Symbol⟩)
+          | placed(qualified(ns, x), ns)
 
-        lemma placed_of: ∀ n :: Name. placed(n, n.namespace)
+        lemma placed_of: ∀ n :: qualified. placed(n, n.namespace)
         end
 
         least predicate same(a :: Integer, b :: Integer)
@@ -16365,41 +16365,41 @@ class TypeCheckerTest < Minitest::Test
   def test_least_functions_that_call_each_other
     assert_errors(
       [
-        "27:6: the proof of `deeper` does not show `means(d, a, Name([], :C), []) = [:A]`",
+        "27:6: the proof of `deeper` does not show `means(d, a, qualified([], :C), []) = [:A]`",
         "43:2: this rule and the one on line 42 can give `first` two values of the same arguments"
       ],
       <<~PARFE
-        data Name(namespace :: seq⟨Symbol⟩, name :: Symbol)
-        end
+        model data qualified(namespace :: seq⟨Symbol⟩, name :: Symbol)
 
-        data Alias(old :: Name, context :: seq⟨seq⟨Symbol⟩⟩)
-        end
 
-        least function placed(d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩, n :: Name) → seq⟨Symbol⟩?
-          | placed(d, a, Name([], x)) = [x]
-          | means(d, a, Name(ns, y), []) = m ⟹ placed(d, a, Name(ns + [y], x)) = m + [x]
+        model data renamed(old :: qualified, context :: seq⟨seq⟨Symbol⟩⟩)
 
-        least function means(d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩, n :: Name, ctx :: seq⟨seq⟨Symbol⟩⟩) → seq⟨Symbol⟩?
+
+        least function placed(d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, renamed⟩, n :: qualified) → seq⟨Symbol⟩?
+          | placed(d, a, qualified([], x)) = [x]
+          | means(d, a, qualified(ns, y), []) = m ⟹ placed(d, a, qualified(ns + [y], x)) = m + [x]
+
+        least function means(d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, renamed⟩, n :: qualified, ctx :: seq⟨seq⟨Symbol⟩⟩) → seq⟨Symbol⟩?
           | placed(d, a, n) = full ∧ full ∈ d ⟹ means(d, a, n, ctx) = full
-          | placed(d, a, n) = full ∧ full ∉ d ∧ a[full] = Alias(old, actx) ⟹ means(d, a, n, ctx) = means(d, a, old, actx)
+          | placed(d, a, n) = full ∧ full ∉ d ∧ a[full] = renamed(old, actx) ⟹ means(d, a, n, ctx) = means(d, a, old, actx)
 
-        lemma declared: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩.
-          [:A] ∈ d ∧ [:A, :B] ∈ d ⇒ placed(d, a, Name([:A], :B)) = [:A, :B]
-          assert means(d, a, Name([], :A), []) = [:A]
-          show placed(d, a, Name([:A], :B)) = [:A, :B]
+        lemma declared: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, renamed⟩.
+          [:A] ∈ d ∧ [:A, :B] ∈ d ⇒ placed(d, a, qualified([:A], :B)) = [:A, :B]
+          assert means(d, a, qualified([], :A), []) = [:A]
+          show placed(d, a, qualified([:A], :B)) = [:A, :B]
         end
 
-        lemma aliased: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩.
-          d = {[:A]} ∧ a = {[:C] => Alias(Name([], :A), [])} ⇒ means(d, a, Name([], :C), []) = [:A]
-          assert means(d, a, Name([], :A), []) = [:A]
-          show means(d, a, Name([], :C), []) = [:A]
+        lemma aliased: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, renamed⟩.
+          d = {[:A]} ∧ a = {[:C] => renamed(qualified([], :A), [])} ⇒ means(d, a, qualified([], :C), []) = [:A]
+          assert means(d, a, qualified([], :A), []) = [:A]
+          show means(d, a, qualified([], :C), []) = [:A]
         end
 
-        lemma deeper: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩.
-          d = {[:A]} ∧ a = {[:C] => Alias(Name([], :A), [])} ⇒ means(d, a, Name([], :C), []) = [:A]
+        lemma deeper: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, renamed⟩.
+          d = {[:A]} ∧ a = {[:C] => renamed(qualified([], :A), [])} ⇒ means(d, a, qualified([], :C), []) = [:A]
         end
 
-        lemma result_declared: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩, n :: Name,
+        lemma result_declared: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, renamed⟩, n :: qualified,
             ctx :: seq⟨seq⟨Symbol⟩⟩.
           means(d, a, n, ctx) ≠ nil ⇒ means(d, a, n, ctx) ∈ d
           decreases means(d, a, n, ctx)
@@ -21129,16 +21129,16 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [],
       <<~'PARFE'
-        data Reader(row :: seq⟨text⟩, field :: text)
-        end
+        model data reader(row :: seq⟨text⟩, field :: text)
 
-        measure step(r :: Reader?, c :: text) → Reader? ≜
+
+        measure step(r :: reader?, c :: text) → reader? ≜
           if r = nil
             then nil
-            else if c = "," then Reader(if r.row.size = 0 then [] else r.row, r.field) else Reader(r.row, r.field + c)
+            else if c = "," then reader(if r.row.size = 0 then [] else r.row, r.field) else reader(r.row, r.field + c)
 
-        measure after(t :: text) → Reader? ≜
-          if t.size = 0 then Reader([], "") else step(after(t.first(t.size - 1)), t[t.size - 1])
+        measure after(t :: text) → reader? ≜
+          if t.size = 0 then reader([], "") else step(after(t.first(t.size - 1)), t[t.size - 1])
           decreases t.size
 
         lemma snoc: ∀ t, c :: text.
@@ -29847,6 +29847,305 @@ class TypeCheckerTest < Minitest::Test
 
   # `let x = e in φ` names a term of a formula, in the state where it is written: in every clause of a contract, in a
   # measure and its `decreases`, in a rule, and in a lemma, whose `⇒` is read in it
+  # A value that only the specifications have, whose fields can be of their types
+  def test_model_data
+    assert_errors(
+      [],
+      <<~PARFE
+        module Shop
+          model data cart(items :: seq⟨Symbol⟩, prices :: map⟨Symbol, Integer⟩, note :: text?)
+
+          model data pair⟨A, B⟩(left :: A, right :: B)
+
+          model data tree(left :: tree?, value :: Integer, right :: tree?)
+
+          data Leaf(value :: Integer)
+          end
+
+          type either = tree | Leaf | nil
+
+          measure empty → cart ≜ cart([], {}, nil)
+
+          measure added(c :: cart, item :: Symbol, price :: Integer) → cart ≜
+            cart(c.items + [item], c.prices + {item => price}, c.note)
+
+          measure filled(n :: Integer) → cart ≜ if n ≤ 0 then empty else added(filled(n - 1), :a, n)
+            decreases n
+
+          measure depth(t :: tree?) → Integer ≜ if t = nil then 0 else 1 + depth(t.left)
+            decreases t
+
+          measure weight(x :: either) → Integer ≜ if x is tree then x.value else 0
+
+          # The fields are what the value is written with, and two values with the same fields are the same value
+          lemma fields: ∀ c :: cart, x :: Symbol. added(c, x, 1).items = c.items + [x] ∧ added(c, x, 1).prices[x] = 1
+          end
+
+          lemma same: ∀ c :: cart. c = cart(c.items, c.prices, c.note)
+          end
+
+          lemma different: ∀ c :: cart, x :: Symbol. added(c, x, 1) ≠ c
+          end
+
+          lemma arguments: pair⟨Integer, Symbol⟩(1, :x).right = :x ∧ Shop::pair⟨Integer, Symbol⟩(1, :x).left = 1
+          end
+
+          lemma classes: weight(tree(nil, 5, nil)) = 5 ∧ weight(Leaf(3)) = 0 ∧ depth(tree(nil, 1, nil)) = 1
+          end
+
+          lemma collections: ∀ m :: map⟨Symbol, tree⟩.
+            let t = tree(nil, 1, nil) in (m + {:a => t})[:a] = t ∧ t ∈ {t, tree(nil, 2, nil)} ∧ (Σ x ∈ [t, t]. x.value) = 2
+          end
+
+          lemma counted: ∀ n :: Integer. n ≥ 0 ⇒ filled(n).items.size = n
+            decreases n
+            if n > 0
+              assert filled(n - 1).items.size = n - 1 by counted(n - 1)
+              show filled(n).items.size = filled(n - 1).items.size + 1 = n
+            else
+              show filled(n).items.size = 0 = n
+            end
+          end
+
+          # A pattern of `when`, and a shape in the conclusion of a rule
+          lemma sized: ∀ c :: cart. c.items.size ≥ 0
+            case c
+            when cart(items, prices, note)
+              show c.items.size = items.size ≥ 0
+            end
+          end
+
+          least predicate reached(c :: cart)
+            | reached(empty)
+            | reached(cart(items, prices, nil)) ⟹ reached(cart(items + [:a], prices, nil))
+
+          lemma one: reached(cart([:a], {}, nil))
+            show reached(cart([:a], {}, nil))
+          end
+
+          class Cart
+            model data step(by :: Integer)
+
+            let @items :: own Array⟨Symbol⟩
+            let @prices :: own Hash⟨Symbol, Integer⟩
+
+            model items :: seq⟨Symbol⟩
+            model prices :: map⟨Symbol, Integer⟩
+
+            model items = @items
+            model prices = @prices
+
+            def initialize → void
+              ensures value(self)′ = empty
+              @items = new Array⟨Symbol⟩()
+              @prices = new Hash⟨Symbol, Integer⟩()
+            end
+
+            def add(item :: Symbol, price :: Integer) → void
+              modifies @items, @prices
+              ensures  value(self)′ = added(value(self), item, price)
+              @items << item
+              @prices[item] = price
+            end
+
+            def next(n :: Integer) → Integer
+              ensures step(result) = step(n + 1)
+              n + 1
+            end
+          end
+
+          measure value(c :: Cart) → cart ≜ cart(c->items, c->prices, nil)
+        end
+
+        module Other
+          import Shop::{cart, tree as bush}
+
+          measure one → bush ≜ bush(nil, 1, nil)
+
+          # The nearest of the measures and the values of the name
+          measure tree(x :: Integer) → Integer ≜ x
+
+          lemma l: cart([], {}, nil) = Shop::cart([], {}, nil) ∧ one.value = tree(1)
+          end
+        end
+
+        # `str.len` and `str.at` are functions of Z3
+        model data str(len :: Integer, at :: text)
+
+        lemma strings: ∀ s :: str. str(s.len, s.at) = s ∧ str(1, "a").len = 1 ∧ str(1, "a").at = "a"
+        end
+      PARFE
+    )
+  end
+
+  def test_model_data_that_do_not_hold
+    assert_errors(
+      [
+        "5:6: the proof of `same` does not show `pair(1, :a) = pair(2, :a)`",
+        "8:6: the proof of `one` does not show `p.left = 1`, when p.left = 3",
+        "11:29: `pair` has 2 fields: `left`, `right`",
+        "14:50: `:b` is `:b`, and the field `left` of `pair` is `Integer`",
+        "17:29: `middle` of `pair` is not a reader, a field of `data`, or a method with a formula",
+        "20:25: `pair(1, :a)` is `pair`, which is not a condition"
+      ],
+      <<~PARFE
+        model data pair(left :: Integer, right :: Symbol)
+
+        measure twice(p :: pair) → pair ≜ pair(p.left * 2, p.right)
+
+        lemma same: pair(1, :a) = pair(2, :a)
+        end
+
+        lemma one: ∀ p :: pair. p.left = 1
+        end
+
+        lemma few: ∀ x :: Integer. pair(x) = pair(x, :a)
+        end
+
+        lemma other: ∀ x :: Integer. pair(x, :a) = pair(:b, :a)
+        end
+
+        lemma none: ∀ p :: pair. p.middle = 1
+        end
+
+        lemma formula: 1 = 1 ∧ pair(1, :a)
+        end
+      PARFE
+    )
+  end
+
+  # The code has no values of a `model data`: no place of its types names one, and nothing creates one
+  def test_model_data_in_the_code
+    assert_errors(
+      [
+        "6:17: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `Shop::either`",
+        "8:23: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `frozen Array⟨Shop::either⟩`",
+        "15:18: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `Shop::cart | nil`",
+        "17:22: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `Shop::cart`",
+        "20:17: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `frozen Array⟨Shop::cart⟩`",
+        "24:22: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `Shop::cart`",
+        "27:27: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `λ(Shop::either) → void`",
+        "31:21: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `Shop::cart`",
+        "33:20: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `Shop::Box⟨Shop::cart⟩`",
+        "34:24: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `frozen Array⟨Shop::cart⟩`",
+        "15:4: `@state` has no value: `Shop::Cart` has no `initialize` that assigns it",
+        "32:19: `cart` is not a method of `Shop::Cart`",
+        "34:18: the type of an empty array needs an annotation: `[] :: frozen Array⟨T⟩`, or `new Array⟨T⟩()` for one that changes",
+        "35:6: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
+      ],
+      <<~PARFE
+        module Shop
+          model data cart(size :: Integer)
+
+          type either = cart | nil
+
+          LIMIT = nil :: either
+
+          data Holder(value :: frozen Array⟨either⟩)
+          end
+
+          class Box⟨T⟩
+          end
+
+          class Cart
+            var @state :: cart?
+
+            def take(state :: cart) → void
+            end
+
+            def give → frozen Array⟨cart⟩
+              raise "none"
+            end
+
+            def bounded⟨T < cart⟩(value :: T) → void
+            end
+
+            def called(callback :: λ(either) → void) → void
+            end
+
+            def creates → void
+              let made = new cart(1)
+              let called = cart(1)
+              let box = new Box⟨cart⟩()
+              let empty = [] :: frozen Array⟨cart⟩
+              check! cart(1).size = 1
+            end
+          end
+        end
+      PARFE
+    )
+  end
+
+  # The fields of a `data` are values of the code, so none is of a type of the specifications
+  def test_data_with_fields_of_the_specifications
+    message = lambda do |type, field, name|
+      "the values of `#{type}` are of the specifications, and the field `#{field}` of a `data` is a value of the code: " \
+        "a `model data`, as `model data #{name}(…)`, has such a field"
+    end
+    assert_errors(
+      [
+        "3:18: #{message["text", "field", "row"]}",
+        "3:52: #{message["seq", "fields", "row"]}",
+        "6:21: #{message["map", "named", "tables"]}",
+        "11:22: #{message["set", "names", "event"]}"
+      ],
+      <<~PARFE
+        type fields = seq⟨text⟩ | nil
+
+        data Row(field :: text, count :: Integer, fields :: fields)
+        end
+
+        data Tables(named :: frozen Array⟨map⟨Symbol, Integer⟩⟩)
+        end
+
+        extern "socket"
+          # The declarations of `extern` too
+          data Event(names :: set⟨Symbol⟩)
+          end
+        end
+      PARFE
+    )
+  end
+
+  def test_declarations_of_model_data
+    assert_errors(
+      [
+        "1:11: `seq` is a type of the specifications, and a `model data` has another name",
+        "8:11: `cart` is already declared",
+        "11:11: `item` is already declared",
+        "12:8: `item` is already declared",
+        "3:34: the field `size` is already declared",
+        "5:24: cannot find the type `Missing`",
+        "14:13: `item` is a `model data`, and a class does not inherit from one",
+        "19:4: a `model data` is declared at the top of a file, or in the body of a module or a class"
+      ],
+      <<~PARFE
+        model data seq(size :: Integer)
+
+        model data twice(size :: Integer, size :: Integer)
+
+        model data once(size :: Missing)
+
+        type cart = Integer
+        model data cart(size :: Integer)
+
+        model data item(size :: Integer)
+        model data item(size :: Integer)
+        measure item(size :: Integer) → Integer ≜ size
+
+        class Cart < item
+        end
+
+        class Shop
+          def count → Integer
+            model data local(size :: Integer)
+            1
+          end
+        end
+      PARFE
+    )
+  end
+
   def test_let_in_formulas
     assert_errors(
       [],
