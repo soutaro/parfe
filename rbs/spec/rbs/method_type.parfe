@@ -5,8 +5,8 @@ module RBS
 
   # The types of the type variables that are not the type parameters of a method type: those that `sub` of the method
   # type puts in their places
-  measure outer(type_params :: frozen Array⟨AST::TypeParam⟩, m :: map⟨Symbol, Types::t⟩) → map⟨Symbol, Types::t⟩ ≜
-    m - set_of([param.name | param ∈ type_params->elements])
+  measure outer(type_params :: frozen Array⟨AST::TypeParam⟩, s :: Substitution) → map⟨Symbol, Types::t⟩ ≜
+    s->mapping - set_of([param.name | param ∈ type_params->elements])
 
   # The type of a method, as `[T] (T) { (T) -> void } -> Array[T]`
   data MethodType(
@@ -25,21 +25,21 @@ module RBS
         type_params,
         result.type_params,
         type_params.size,
-        outer(type_params, s->mapping),
+        outer(type_params, s),
         s.instance_type,
         s.class_type
       )
       ensures substituted_function(
         self.type,
         result.type,
-        outer(type_params, s->mapping),
+        outer(type_params, s),
         s.instance_type,
         s.class_type
       )
       ensures substituted_block(
         block,
         result.block,
-        outer(type_params, s->mapping),
+        outer(type_params, s),
         s.instance_type,
         s.class_type
       )

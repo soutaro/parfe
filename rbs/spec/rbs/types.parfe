@@ -212,6 +212,18 @@ module RBS
             substituted_optional(b.self_type, c.self_type, m, of_instance, of_class))
       decreases b, 0
 
+    # Whether `r` is `t` with the types of a substitution: what `t.sub(s)` gives
+    measure substituted_by(t :: t, r :: t, s :: Substitution) → bool ≜
+      substituted(t, r, s->mapping, s.instance_type, s.class_type)
+
+    # Whether `g` is the function `f` with the types of a substitution: what `f.sub(s)` gives
+    measure substituted_function_by(f :: function, g :: function, s :: Substitution) → bool ≜
+      substituted_function(f, g, s->mapping, s.instance_type, s.class_type)
+
+    # Whether `c` is the block `b` with the types of a substitution: what `b.sub(s)` gives
+    measure substituted_block_by(b :: Block?, c :: Block?, s :: Substitution) → bool ≜
+      substituted_block(b, c, s->mapping, s.instance_type, s.class_type)
+
     # A type without type variables
     module NoFreeVariables
       self :: t
@@ -226,8 +238,7 @@ module RBS
 
       overridable def sub(s :: Substitution) → t
         ensures ¬(self is Bases::Instance ∨ self is Bases::Class) ⇒ result = self
-        ensures ¬(self is Bases::Instance ∨ self is Bases::Class) ⇒
-          substituted(self, result, s->mapping, s.instance_type, s.class_type)
+        ensures ¬(self is Bases::Instance ∨ self is Bases::Class) ⇒ substituted_by(self, result, s)
     end
 
     # A type without type names
@@ -358,8 +369,8 @@ module RBS
         mix NoTypeName
 
         override def sub(s :: Substitution) → t
-          ensures substituted(self, result, s->mapping, s.instance_type, s.class_type)
-          ensures result = (if s.instance_type ≠ nil then s.instance_type else self)
+          ensures substituted_by(self, result, s)
+          ensures result = s.apply(self)
       end
 
       data Class(location :: Location?)
@@ -370,8 +381,8 @@ module RBS
         mix NoTypeName
 
         override def sub(s :: Substitution) → t
-          ensures substituted(self, result, s->mapping, s.instance_type, s.class_type)
-          ensures result = (if s.class_type ≠ nil then s.class_type else self)
+          ensures substituted_by(self, result, s)
+          ensures result = s.apply(self)
       end
     end
 
@@ -394,8 +405,8 @@ module RBS
         ensures  result = set ∧ set->elements′ = set->elements ∪ {name}
 
       def sub(s :: Substitution) → t
-        ensures substituted(self, result, s->mapping, s.instance_type, s.class_type)
-        ensures result = (if name ∈ s->mapping then s->mapping[name] else self)
+        ensures substituted_by(self, result, s)
+        ensures result = s.apply(self)
 
       # The variable of a name, or those of the names
       def self.build(v :: Symbol | view Array⟨Symbol⟩) → Variable | Array⟨Variable⟩
@@ -451,7 +462,7 @@ module RBS
 
       # The type with the types of the substitution for its variables, and for `instance` and `class`
       def sub(s :: Substitution) → t
-        ensures substituted(self, result, s->mapping, s.instance_type, s.class_type)
+        ensures substituted_by(self, result, s)
 
       override def to_s(level = 0 :: Integer) → view String
 
@@ -468,7 +479,7 @@ module RBS
 
       # The type with the types of the substitution for its variables, and for `instance` and `class`
       def sub(s :: Substitution) → t
-        ensures substituted(self, result, s->mapping, s.instance_type, s.class_type)
+        ensures substituted_by(self, result, s)
 
       # The type with what the block gives for each type name in it
       def map_type_name(&blk :: λ(TypeName, Location?, t) → TypeName) → Interface
@@ -483,7 +494,7 @@ module RBS
 
       # The type with the types of the substitution for its variables, and for `instance` and `class`
       def sub(s :: Substitution) → t
-        ensures substituted(self, result, s->mapping, s.instance_type, s.class_type)
+        ensures substituted_by(self, result, s)
 
       # The type with what the block gives for each type name in it
       def map_type_name(&blk :: λ(TypeName, Location?, t) → TypeName) → ClassInstance
@@ -498,7 +509,7 @@ module RBS
 
       # The type with the types of the substitution for its variables, and for `instance` and `class`
       def sub(s :: Substitution) → t
-        ensures substituted(self, result, s->mapping, s.instance_type, s.class_type)
+        ensures substituted_by(self, result, s)
 
       # The type with what the block gives for each type name in it
       def map_type_name(&blk :: λ(TypeName, Location?, t) → TypeName) → Alias
@@ -522,7 +533,7 @@ module RBS
 
       # The type with the types of the substitution for its variables, and for `instance` and `class`
       def sub(s :: Substitution) → t
-        ensures substituted(self, result, s->mapping, s.instance_type, s.class_type)
+        ensures substituted_by(self, result, s)
 
       override def to_s(level = 0 :: Integer) → view String
 
@@ -565,7 +576,7 @@ module RBS
 
       # The type with the types of the substitution for its variables, and for `instance` and `class`
       def sub(s :: Substitution) → t
-        ensures substituted(self, result, s->mapping, s.instance_type, s.class_type)
+        ensures substituted_by(self, result, s)
 
       override def to_s(level = 0 :: Integer) → view String
 
@@ -600,7 +611,7 @@ module RBS
 
       # The type with the types of the substitution for its variables, and for `instance` and `class`
       def sub(s :: Substitution) → t
-        ensures substituted(self, result, s->mapping, s.instance_type, s.class_type)
+        ensures substituted_by(self, result, s)
 
       override def to_s(level = 0 :: Integer) → view String
 
@@ -635,7 +646,7 @@ module RBS
 
       # The type with the types of the substitution for its variables, and for `instance` and `class`
       def sub(s :: Substitution) → t
-        ensures substituted(self, result, s->mapping, s.instance_type, s.class_type)
+        ensures substituted_by(self, result, s)
 
       override def to_s(level = 0 :: Integer) → view String
 
@@ -670,7 +681,7 @@ module RBS
 
       # The type with the types of the substitution for its variables, and for `instance` and `class`
       def sub(s :: Substitution) → t
-        ensures substituted(self, result, s->mapping, s.instance_type, s.class_type)
+        ensures substituted_by(self, result, s)
 
       override def to_s(level = 0 :: Integer) → view String
 
@@ -800,7 +811,7 @@ module RBS
       def each_param(&blk :: λ(Param) → void) → void
 
       def sub(s :: Substitution) → Function
-        ensures substituted_function(self, result, s->mapping, s.instance_type, s.class_type)
+        ensures substituted_function_by(self, result, s)
 
       # The function without parameters
       def self.empty(return_type :: t) → Function
@@ -847,7 +858,7 @@ module RBS
       def each_param(&blk :: λ(Function::Param) → void) → void
 
       def sub(s :: Substitution) → UntypedFunction
-        ensures substituted_function(self, result, s->mapping, s.instance_type, s.class_type)
+        ensures substituted_function_by(self, result, s)
 
       def with_return_type(ty :: t) → UntypedFunction
         ensures result = UntypedFunction(ty)
@@ -882,7 +893,7 @@ module RBS
       override def hash → Integer
 
       def sub(s :: Substitution) → Block
-        ensures substituted_block(self, result, s->mapping, s.instance_type, s.class_type)
+        ensures substituted_block_by(self, result, s)
 
       def map_type(&blk :: λ(t) → t) → Block
     end
@@ -907,7 +918,7 @@ module RBS
 
       # The type with the types of the substitution for its variables, and for `instance` and `class`
       def sub(s :: Substitution) → t
-        ensures substituted(self, result, s->mapping, s.instance_type, s.class_type)
+        ensures substituted_by(self, result, s)
 
       override def to_s(level = 0 :: Integer) → view String
 
@@ -970,11 +981,11 @@ module RBS
       ensures self.class_type′ = value ∧ result = value
 
     def initialize → void
-      ensures mapping′ = {} ∧ self.instance_type′ = nil ∧ self.class_type′ = nil
+      ensures domain(self)′ = ∅ ∧ self.instance_type′ = nil ∧ self.class_type′ = nil
 
     # Whether the substitution changes no type
     def empty? → bool
-      ensures result ⇒ mapping = {} ∧ instance_type = nil ∧ class_type = nil
+      ensures result ⇒ domain(self) = ∅ ∧ instance_type = nil ∧ class_type = nil
 
     def add(from: :: Symbol, to: :: Types::t) → void
       modifies mapping
