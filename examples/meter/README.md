@@ -37,7 +37,7 @@ Each row is one change of `client.parfeb`. `parfe check` rejects each of them, a
 
 | Change | Rejected by |
 | --- | --- |
-| `submit` sends nothing | `raises Refused ensures socket->history + [Event(:sent, put(value))] ⊑ socket->history′`; the postcondition does not hold either |
+| `submit` sends nothing | `raises Refused ensures socket->history + [event(:sent, put(value))] ⊑ socket->history′`; the postcondition does not hold either |
 | `submit` sends the value twice | `ensures socket->history′ = socket->history + accepted(put(value))` |
 | `submit` sends another value | the same clause of `raises Refused`; the postcondition does not hold either |
 | `submit` sends no newline | the same clause of `raises Refused`; the postcondition does not hold either |

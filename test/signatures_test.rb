@@ -85,13 +85,11 @@ class SignaturesTest < Minitest::Test
           type items = seq⟨Integer⟩
 
           # What a reader has read, which only the contracts write
-          data Reader(items :: items, last :: Reader?)
-          end
+          model data reader(items :: items, last :: reader?)
 
-          type reader = Reader | nil
+          type last_reader = reader | nil
 
-          data Readers(all :: frozen Array⟨reader⟩)
-          end
+          model data readers(all :: seq⟨last_reader⟩)
 
           unchecked class Full < StandardError
           end

@@ -245,9 +245,6 @@ module Parfe
       modifies self
       let inner = inner_context(node.name, context)
       let fields = node.fields.map { |field| new TypeChecker::Types::RecordField(name: field.name, type: @definitions.resolve(field.type, inner)) }
-      if fields.any? { |field| specification?(field.type) }
-        return nil
-      end
       let items = new Array⟨Item⟩()
       var index = 0
       while index < node.fields.size
@@ -564,39 +561,9 @@ module Parfe
       end
     end
 
-    # Whether the type has a type of the specifications in it, as `seq⟨T⟩` or a `model data`, itself, through its aliases,
-    # or in a field of a `data`, whose values only the contracts write then
+    # Whether the type has a type of the specifications in it, as `seq⟨T⟩` or a `model data`, itself or through its aliases
     private def specification?(ty :: TypeChecker::Types::ty) → bool
-      specified?(ty, new Hash⟨frozen Array⟨Symbol⟩, bool⟩(), DEPTH)
-    end
-
-    # The same, without the types whose names are `read`, which it adds those that it reads to
-    private def specified?(ty :: TypeChecker::Types::ty, read :: Hash⟨frozen Array⟨Symbol⟩, bool⟩, depth :: Integer) → bool
-      modifies read
-      decreases depth
-      if depth <= 0
-        return false
-      end
-      var found = false
-      TypeChecker::Types.names(ty).freeze.each do |name|
-        if read.key?(name)
-          next
-        end
-        read[name] = true
-        let aliased = @definitions.alias_definition(name)
-        let definition = @definitions.class_definition(name)
-        if aliased
-          let context = new TypeChecker::TypeContext(scopes: aliased.scopes, variables: aliased.type_parameters)
-          found ||= specified?(@definitions.resolve(aliased.node.type, context), read, depth - 1)
-        elsif definition && definition.model_data
-          found = true
-        elsif definition && definition.kind == :data
-          definition.fields.each { |field| found ||= specified?(field.type, read, depth - 1) }
-        else
-          found ||= name.size == 1 && Parser::SPEC_TYPES.include?(name.fetch(0).to_s)
-        end
-      end
-      found
+      !@definitions.specified_type(ty, true).nil?
     end
 
     # --- Names

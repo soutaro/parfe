@@ -245,9 +245,6 @@ module Parfe
 
       inner = inner_context(node.name, context)
       fields = node.fields.map { |field| ::Parfe::TypeChecker::Types::RecordField.new(name: field.name, type: @definitions.resolve(field.type, inner)) }
-      if fields.any? { |field| specification?(field.type) }
-        return nil
-      end
       items = ::Array.new()
       index = 0
       while index < node.fields.size
@@ -564,39 +561,9 @@ module Parfe
       end
     end
 
-    # Whether the type has a type of the specifications in it, as `seq⟨T⟩` or a `model data`, itself, through its aliases,
-    # or in a field of a `data`, whose values only the contracts write then
+    # Whether the type has a type of the specifications in it, as `seq⟨T⟩` or a `model data`, itself or through its aliases
     private def specification?(ty)
-      specified?(ty, ::Hash.new(), ::Parfe::Signatures::DEPTH)
-    end
-
-    # The same, without the types whose names are `read`, which it adds those that it reads to
-    private def specified?(ty, read, depth)
-
-
-      if depth <= 0
-        return false
-      end
-      found = false
-      ::Parfe::TypeChecker::Types.names(ty).freeze.each do |name|
-        if read.key?(name)
-          next
-        end
-        read[name] = true
-        aliased = @definitions.alias_definition(name)
-        definition = @definitions.class_definition(name)
-        if aliased
-          context = ::Parfe::TypeChecker::TypeContext.new(scopes: aliased.scopes, variables: aliased.type_parameters)
-          found ||= specified?(@definitions.resolve(aliased.node.type, context), read, depth - 1)
-        elsif definition && definition.model_data
-          found = true
-        elsif definition && definition.kind == :data
-          definition.fields.each { |field| found ||= specified?(field.type, read, depth - 1) }
-        else
-          found ||= name.size == 1 && ::Parfe::Parser::SPEC_TYPES.include?(name.fetch(0).to_s)
-        end
-      end
-      found
+      !@definitions.specified_type(ty, true).nil?
     end
 
     # --- Names

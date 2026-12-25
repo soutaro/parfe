@@ -863,6 +863,14 @@ module Parfe
         let fields = new Array⟨FieldDefinition⟩()
         node.fields.each do |field|
           let field_type = resolve_code(field.type, context)
+          let specified = specified_type(field_type, true)
+          if specified
+            error(
+              "the values of `#{specified.join("::")}` are of the specifications, and the field `#{field.name}` of a `data` is a value of the code: " \
+              "a `model data`, as `model data #{node.name.to_s.downcase}(…)`, has such a field",
+              field.type.location
+            )
+          end
           if field.visibility == :public
             check_public_signature(name, "field `#{field.name}`", [field_type], field.location)
           end
@@ -1850,7 +1858,7 @@ module Parfe
       # The type of a value of the code, or that of an error where it has a type of the specifications in it, none of whose
       # values the code has
       def code_type(subject :: Types::ty, location :: Location) → Types::ty
-        let found = model_type(subject, new Hash⟨frozen Array⟨Symbol⟩, bool⟩(), DEPTH)
+        let found = specified_type(subject, false)
         unless found
           return subject
         end
@@ -1858,8 +1866,14 @@ module Parfe
         new Types::Invalid()
       end
 
-      # The path of a `model data` in the type, itself or through its aliases, or nil. `read` has the names that are read.
-      private def model_type(subject :: Types::ty, read :: Hash⟨frozen Array⟨Symbol⟩, bool⟩, depth :: Integer) → frozen Array⟨Symbol⟩?
+      # The path of a `model data` in the type, itself or through its aliases, or nil, and where `all` of a type of the
+      # specifications too, as `seq`
+      def specified_type(subject :: Types::ty, all :: bool) → frozen Array⟨Symbol⟩?
+        find_specified(subject, all, new Hash⟨frozen Array⟨Symbol⟩, bool⟩(), DEPTH)
+      end
+
+      # The same, without the types whose names are `read`, which it adds those that it reads to
+      private def find_specified(subject :: Types::ty, all :: bool, read :: Hash⟨frozen Array⟨Symbol⟩, bool⟩, depth :: Integer) → frozen Array⟨Symbol⟩?
         modifies read
         decreases depth
         if depth <= 0
@@ -1870,11 +1884,11 @@ module Parfe
             next
           end
           read[name] = true
-          if model_data?(name)
+          if model_data?(name) || (all && name.size == 1 && Parser::SPEC_TYPES.include?(name.fetch(0).to_s))
             return name
           end
           let aliased = @alias_types[name]
-          let found = aliased ? model_type(aliased, read, depth - 1) : nil
+          let found = aliased ? find_specified(aliased, all, read, depth - 1) : nil
           if found
             return found
           end

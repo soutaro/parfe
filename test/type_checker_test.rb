@@ -15959,39 +15959,39 @@ class TypeCheckerTest < Minitest::Test
   # that call each other, and a loop whose rounds a lemma proves
   def test_lemmas_of_walks
     assert_errors(
-      ["98:6: the loop invariant `same(walk(names, aliases, start->elements, rest->elements.first(i), fuel), Res(true, current->elements))` does not hold at the end of the loop, when i = 2, fuel = 3, same(walk(names, aliases, start->elements, rest->elements.first(i), fuel), Res(true, current->elements)) = false"],
+      ["98:6: the loop invariant `same(walk(names, aliases, start->elements, rest->elements.first(i), fuel), res(true, current->elements))` does not hold at the end of the loop, when i = 2, fuel = 3, same(walk(names, aliases, start->elements, rest->elements.first(i), fuel), res(true, current->elements)) = false"],
       <<~PARFE
-        data Alias(name :: seq⟨Symbol⟩, old :: seq⟨Symbol⟩)
-        end
+        model data renamed(name :: seq⟨Symbol⟩, old :: seq⟨Symbol⟩)
+
 
         # The module that a walk reaches, or none
-        data Res(found :: bool, path :: seq⟨Symbol⟩)
-        end
+        model data res(found :: bool, path :: seq⟨Symbol⟩)
+
 
         measure declared_from(names :: seq⟨seq⟨Symbol⟩⟩, k :: Integer, p :: seq⟨Symbol⟩) → bool ≜
           if k < 0 ∨ k ≥ names.size then false else names[k] = p ∨ declared_from(names, k + 1, p)
           decreases names.size - k
 
-        measure alias_index(aliases :: seq⟨Alias⟩, k :: Integer, p :: seq⟨Symbol⟩) → Integer ≜
+        measure alias_index(aliases :: seq⟨renamed⟩, k :: Integer, p :: seq⟨Symbol⟩) → Integer ≜
           if k < 0 ∨ k ≥ aliases.size then -1 else (if aliases[k].name = p then k else alias_index(aliases, k + 1, p))
           decreases aliases.size - k
 
-        measure denote(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩, p :: seq⟨Symbol⟩, fuel :: Integer) → Res ≜
-          if declared_from(names, 0, p) then Res(true, p) else (if alias_index(aliases, 0, p) < 0 ∨ fuel ≤ 0 then Res(false, []) else walk(names, aliases, [], aliases[alias_index(aliases, 0, p)].old, fuel - 1))
+        measure denote(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨renamed⟩, p :: seq⟨Symbol⟩, fuel :: Integer) → res ≜
+          if declared_from(names, 0, p) then res(true, p) else (if alias_index(aliases, 0, p) < 0 ∨ fuel ≤ 0 then res(false, []) else walk(names, aliases, [], aliases[alias_index(aliases, 0, p)].old, fuel - 1))
           decreases fuel, 0
 
-        measure walk(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩, cur :: seq⟨Symbol⟩, rest :: seq⟨Symbol⟩, fuel :: Integer) → Res ≜
-          if rest = [] then Res(true, cur) else (if denote(names, aliases, cur + rest.first(1), fuel).found then walk(names, aliases, denote(names, aliases, cur + rest.first(1), fuel).path, rest.last(rest.size - 1), fuel) else Res(false, []))
+        measure walk(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨renamed⟩, cur :: seq⟨Symbol⟩, rest :: seq⟨Symbol⟩, fuel :: Integer) → res ≜
+          if rest = [] then res(true, cur) else (if denote(names, aliases, cur + rest.first(1), fuel).found then walk(names, aliases, denote(names, aliases, cur + rest.first(1), fuel).path, rest.last(rest.size - 1), fuel) else res(false, []))
           decreases fuel, rest.size + 1
 
-        measure step(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩, r :: Res, x :: Symbol, fuel :: Integer) → Res ≜
-          if r.found then denote(names, aliases, r.path + [x], fuel) else Res(false, [])
+        measure step(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨renamed⟩, r :: res, x :: Symbol, fuel :: Integer) → res ≜
+          if r.found then denote(names, aliases, r.path + [x], fuel) else res(false, [])
 
         # The same module, or none of both
-        measure same(r :: Res, t :: Res) → bool ≜ r.found = t.found ∧ (r.found ⇒ r.path = t.path)
+        measure same(r :: res, t :: res) → bool ≜ r.found = t.found ∧ (r.found ⇒ r.path = t.path)
 
         # One name more after a walk is one step more, by induction on the names
-        lemma walk_snoc: ∀ names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩, c, s :: seq⟨Symbol⟩,
+        lemma walk_snoc: ∀ names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨renamed⟩, c, s :: seq⟨Symbol⟩,
             x :: Symbol, f :: Integer.
           same(
             walk(names, aliases, c, s + [x], f),
@@ -16005,22 +16005,22 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # One round of the loop of `resolve`
-        lemma round: ∀ names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩,
+        lemma round: ∀ names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨renamed⟩,
             start, rest, current, found :: seq⟨Symbol⟩, i, fuel :: Integer.
           0 ≤ i < rest.size ∧
-          same(walk(names, aliases, start, rest.first(i), fuel), Res(true, current)) ∧
+          same(walk(names, aliases, start, rest.first(i), fuel), res(true, current)) ∧
           denote(names, aliases, current + [rest[i]], fuel).found ∧
           found = denote(names, aliases, current + [rest[i]], fuel).path ⇒
-            same(walk(names, aliases, start, rest.first(i + 1), fuel), Res(true, found))
+            same(walk(names, aliases, start, rest.first(i + 1), fuel), res(true, found))
           assert same(walk(names, aliases, start, rest.first(i) + [rest[i]], fuel), step(names, aliases, walk(names, aliases, start, rest.first(i), fuel), rest[i], fuel)) by walk_snoc(names, aliases, start, rest.first(i), rest[i], fuel)
           assert rest.first(i + 1) = rest.first(i) + [rest[i]]
-          show same(walk(names, aliases, start, rest.first(i + 1), fuel), Res(true, found))
+          show same(walk(names, aliases, start, rest.first(i + 1), fuel), res(true, found))
         end
 
         # The modules `A` and `A::B`, and `C` for `A`
         measure names → seq⟨seq⟨Symbol⟩⟩ ≜ [[:A], [:A, :B]]
 
-        measure aliases → seq⟨Alias⟩ ≜ [Alias([:C], [:A])]
+        measure aliases → seq⟨renamed⟩ ≜ [renamed([:C], [:A])]
 
         measure fuel → Integer ≜ 3
 
@@ -16033,18 +16033,18 @@ class TypeCheckerTest < Minitest::Test
 
         class Walker
           def resolve(table :: Table, start :: Array⟨Symbol⟩, rest :: Array⟨Symbol⟩) → Array⟨Symbol⟩?
-            ensures result ≠ nil ⇒ same(walk(names, aliases, start->elements, rest->elements, fuel), Res(true, result->elements))
+            ensures result ≠ nil ⇒ same(walk(names, aliases, start->elements, rest->elements, fuel), res(true, result->elements))
             var current = start
             var i = 0
             while i < rest.size
               invariant 0 ≤ i ≤ rest.size
-              invariant same(walk(names, aliases, start->elements, rest->elements.first(i), fuel), Res(true, current->elements))
+              invariant same(walk(names, aliases, start->elements, rest->elements.first(i), fuel), res(true, current->elements))
               decreases rest.size - i
               let found = table.lookup(current, rest.fetch(i))
               if found.nil?
                 return nil
               end
-              assert same(walk(names, aliases, start->elements, rest->elements.first(i + 1), fuel), Res(true, found->elements)) by round(names, aliases, start->elements, rest->elements, current->elements, found->elements, i, fuel)
+              assert same(walk(names, aliases, start->elements, rest->elements.first(i + 1), fuel), res(true, found->elements)) by round(names, aliases, start->elements, rest->elements, current->elements, found->elements, i, fuel)
               current = found
               i = i + 1
             end
@@ -16053,12 +16053,12 @@ class TypeCheckerTest < Minitest::Test
 
           # The round of the loop is not proved without the lemma
           def without_lemma(table :: Table, start :: Array⟨Symbol⟩, rest :: Array⟨Symbol⟩) → Array⟨Symbol⟩?
-            ensures result ≠ nil ⇒ same(walk(names, aliases, start->elements, rest->elements, fuel), Res(true, result->elements))
+            ensures result ≠ nil ⇒ same(walk(names, aliases, start->elements, rest->elements, fuel), res(true, result->elements))
             var current = start
             var i = 0
             while i < rest.size
               invariant 0 ≤ i ≤ rest.size
-              invariant same(walk(names, aliases, start->elements, rest->elements.first(i), fuel), Res(true, current->elements))
+              invariant same(walk(names, aliases, start->elements, rest->elements.first(i), fuel), res(true, current->elements))
               decreases rest.size - i
               let found = table.lookup(current, rest.fetch(i))
               if found.nil?
@@ -16169,8 +16169,8 @@ class TypeCheckerTest < Minitest::Test
         "67:4: `arity` takes 1 argument"
       ],
       <<~PARFE
-        data Name(namespace :: seq⟨Symbol⟩, name :: Symbol)
-        end
+        model data qualified(namespace :: seq⟨Symbol⟩, name :: Symbol)
+
 
         # A context, outermost first, finds a name where it is declared, innermost first
         least predicate found(known :: set⟨seq⟨Symbol⟩⟩, ctx :: seq⟨seq⟨Symbol⟩⟩, head :: Symbol, full :: seq⟨Symbol⟩)
@@ -16202,10 +16202,10 @@ class TypeCheckerTest < Minitest::Test
         lemma second: first([1, 0]) ∧ ¬first([])
         end
 
-        least predicate placed(n :: Name, ns :: seq⟨Symbol⟩)
-          | placed(Name(ns, x), ns)
+        least predicate placed(n :: qualified, ns :: seq⟨Symbol⟩)
+          | placed(qualified(ns, x), ns)
 
-        lemma placed_of: ∀ n :: Name. placed(n, n.namespace)
+        lemma placed_of: ∀ n :: qualified. placed(n, n.namespace)
         end
 
         least predicate same(a :: Integer, b :: Integer)
@@ -16365,41 +16365,41 @@ class TypeCheckerTest < Minitest::Test
   def test_least_functions_that_call_each_other
     assert_errors(
       [
-        "27:6: the proof of `deeper` does not show `means(d, a, Name([], :C), []) = [:A]`",
+        "27:6: the proof of `deeper` does not show `means(d, a, qualified([], :C), []) = [:A]`",
         "43:2: this rule and the one on line 42 can give `first` two values of the same arguments"
       ],
       <<~PARFE
-        data Name(namespace :: seq⟨Symbol⟩, name :: Symbol)
-        end
+        model data qualified(namespace :: seq⟨Symbol⟩, name :: Symbol)
 
-        data Alias(old :: Name, context :: seq⟨seq⟨Symbol⟩⟩)
-        end
 
-        least function placed(d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩, n :: Name) → seq⟨Symbol⟩?
-          | placed(d, a, Name([], x)) = [x]
-          | means(d, a, Name(ns, y), []) = m ⟹ placed(d, a, Name(ns + [y], x)) = m + [x]
+        model data renamed(old :: qualified, context :: seq⟨seq⟨Symbol⟩⟩)
 
-        least function means(d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩, n :: Name, ctx :: seq⟨seq⟨Symbol⟩⟩) → seq⟨Symbol⟩?
+
+        least function placed(d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, renamed⟩, n :: qualified) → seq⟨Symbol⟩?
+          | placed(d, a, qualified([], x)) = [x]
+          | means(d, a, qualified(ns, y), []) = m ⟹ placed(d, a, qualified(ns + [y], x)) = m + [x]
+
+        least function means(d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, renamed⟩, n :: qualified, ctx :: seq⟨seq⟨Symbol⟩⟩) → seq⟨Symbol⟩?
           | placed(d, a, n) = full ∧ full ∈ d ⟹ means(d, a, n, ctx) = full
-          | placed(d, a, n) = full ∧ full ∉ d ∧ a[full] = Alias(old, actx) ⟹ means(d, a, n, ctx) = means(d, a, old, actx)
+          | placed(d, a, n) = full ∧ full ∉ d ∧ a[full] = renamed(old, actx) ⟹ means(d, a, n, ctx) = means(d, a, old, actx)
 
-        lemma declared: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩.
-          [:A] ∈ d ∧ [:A, :B] ∈ d ⇒ placed(d, a, Name([:A], :B)) = [:A, :B]
-          assert means(d, a, Name([], :A), []) = [:A]
-          show placed(d, a, Name([:A], :B)) = [:A, :B]
+        lemma declared: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, renamed⟩.
+          [:A] ∈ d ∧ [:A, :B] ∈ d ⇒ placed(d, a, qualified([:A], :B)) = [:A, :B]
+          assert means(d, a, qualified([], :A), []) = [:A]
+          show placed(d, a, qualified([:A], :B)) = [:A, :B]
         end
 
-        lemma aliased: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩.
-          d = {[:A]} ∧ a = {[:C] => Alias(Name([], :A), [])} ⇒ means(d, a, Name([], :C), []) = [:A]
-          assert means(d, a, Name([], :A), []) = [:A]
-          show means(d, a, Name([], :C), []) = [:A]
+        lemma aliased: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, renamed⟩.
+          d = {[:A]} ∧ a = {[:C] => renamed(qualified([], :A), [])} ⇒ means(d, a, qualified([], :C), []) = [:A]
+          assert means(d, a, qualified([], :A), []) = [:A]
+          show means(d, a, qualified([], :C), []) = [:A]
         end
 
-        lemma deeper: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩.
-          d = {[:A]} ∧ a = {[:C] => Alias(Name([], :A), [])} ⇒ means(d, a, Name([], :C), []) = [:A]
+        lemma deeper: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, renamed⟩.
+          d = {[:A]} ∧ a = {[:C] => renamed(qualified([], :A), [])} ⇒ means(d, a, qualified([], :C), []) = [:A]
         end
 
-        lemma result_declared: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩, n :: Name,
+        lemma result_declared: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, renamed⟩, n :: qualified,
             ctx :: seq⟨seq⟨Symbol⟩⟩.
           means(d, a, n, ctx) ≠ nil ⇒ means(d, a, n, ctx) ∈ d
           decreases means(d, a, n, ctx)
@@ -21129,16 +21129,16 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [],
       <<~'PARFE'
-        data Reader(row :: seq⟨text⟩, field :: text)
-        end
+        model data reader(row :: seq⟨text⟩, field :: text)
 
-        measure step(r :: Reader?, c :: text) → Reader? ≜
+
+        measure step(r :: reader?, c :: text) → reader? ≜
           if r = nil
             then nil
-            else if c = "," then Reader(if r.row.size = 0 then [] else r.row, r.field) else Reader(r.row, r.field + c)
+            else if c = "," then reader(if r.row.size = 0 then [] else r.row, r.field) else reader(r.row, r.field + c)
 
-        measure after(t :: text) → Reader? ≜
-          if t.size = 0 then Reader([], "") else step(after(t.first(t.size - 1)), t[t.size - 1])
+        measure after(t :: text) → reader? ≜
+          if t.size = 0 then reader([], "") else step(after(t.first(t.size - 1)), t[t.size - 1])
           decreases t.size
 
         lemma snoc: ∀ t, c :: text.
@@ -30070,6 +30070,37 @@ class TypeCheckerTest < Minitest::Test
               let empty = [] :: frozen Array⟨cart⟩
               check! cart(1).size = 1
             end
+          end
+        end
+      PARFE
+    )
+  end
+
+  # The fields of a `data` are values of the code, so none is of a type of the specifications
+  def test_data_with_fields_of_the_specifications
+    message = lambda do |type, field, name|
+      "the values of `#{type}` are of the specifications, and the field `#{field}` of a `data` is a value of the code: " \
+        "a `model data`, as `model data #{name}(…)`, has such a field"
+    end
+    assert_errors(
+      [
+        "3:18: #{message["text", "field", "row"]}",
+        "3:52: #{message["seq", "fields", "row"]}",
+        "6:21: #{message["map", "named", "tables"]}",
+        "11:22: #{message["set", "names", "event"]}"
+      ],
+      <<~PARFE
+        type fields = seq⟨text⟩ | nil
+
+        data Row(field :: text, count :: Integer, fields :: fields)
+        end
+
+        data Tables(named :: frozen Array⟨map⟨Symbol, Integer⟩⟩)
+        end
+
+        extern "socket"
+          # The declarations of `extern` too
+          data Event(names :: set⟨Symbol⟩)
           end
         end
       PARFE
