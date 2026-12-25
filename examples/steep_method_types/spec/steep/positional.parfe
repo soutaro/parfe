@@ -1,0 +1,124 @@
+module Steep
+  # The positional parameters of a method type, one after another: `(Integer, ?String, *Symbol)` is
+  # `Required(Integer, Optional(String, Rest(Symbol)))`, and `()` is nil
+  data Required(type :: ty, tail :: positional)
+  end
+
+  data Optional(type :: ty, tail :: positional)
+    # No parameter is required after an optional one
+    invariant ¬(tail is Required)
+  end
+
+  data Rest(type :: ty)
+  end
+
+  type positional = Required | Optional | Rest | nil
+  module Positional
+    # No list of arguments is one that both parameters take
+    class Apart < StandardError
+    end
+
+    def self.union(p :: positional, q :: positional) → positional
+      ensures positional_united(p, q, result)
+
+    def self.intersection(p :: positional, q :: positional) → positional
+      raises  Apart when positional_apart(p, q)
+      ensures positional_intersected(p, q, result)
+
+    # The parameters after the first argument: a rest parameter takes the next one too
+    measure after(p :: positional) → positional ≜
+      if p is Required ∨ p is Optional then p.tail else p
+
+    # The parameters take the arguments from the `i`th on, which are objects of the classes `args`
+    measure positional_accepts(p :: positional, args :: seq⟨Symbol⟩, i :: Integer) → bool ≜
+      if i ≥ args.size
+        then ¬(p is Required)
+        else p ≠ nil ∧ has(p.type, args[i]) ∧ positional_accepts(after(p), args, i + 1)
+      decreases args.size - i
+
+    # `p` takes all the arguments that `q` does, by their types: a method with `p` is one with `q` too
+    measure positional_covers(p :: positional, q :: positional) → bool ≜
+      if q = nil
+        then ¬(p is Required)
+        else if p = nil
+          then false
+          else (p is Required ⇒ q is Required) ∧
+            below(q.type, p.type) ∧
+            (if p is Rest ∧ q is Rest then true else positional_covers(after(p), after(q)))
+      decreases p, q
+
+    lemma positional_covers_itself: ∀ p :: positional. positional_covers(p, p)
+
+    lemma positional_covers_accepts: ∀ p, q :: positional, args :: seq⟨Symbol⟩, i :: Integer.
+      positional_covers(p, q) ∧ 0 ≤ i ≤ args.size ∧ positional_accepts(q, args, i) ⇒
+        positional_accepts(p, args, i)
+
+    # `r` is `p | q`: it takes what `p` or `q` takes at each place
+    measure positional_united(p :: positional, q :: positional, r :: positional) → bool ≜
+      if p is Required ∨ p is Optional ∨ q is Required ∨ q is Optional
+        then (if p is Required ∧ q is Required then r is Required else r is Optional) ∧
+          (r is Required ∨ r is Optional) ∧
+          (if p = nil
+            then same(q, r)
+            else if q = nil then same(p, r) else either(p.type, q.type, r.type)) ∧
+          positional_united(after(p), after(q), after(r))
+        else if p = nil
+          then r = q
+          else if q = nil then r = p else r is Rest ∧ either(p.type, q.type, r.type)
+      decreases p, q
+
+    measure same(p :: positional, r :: positional) → bool ≜ p ≠ nil ∧ r ≠ nil ∧ p.type = r.type
+
+    # `r` is `p & q`: it takes what `p` and `q` take at each place
+    measure positional_intersected(p :: positional, q :: positional, r :: positional) → bool ≜
+      if p = nil ∨ q = nil
+        then r = nil
+        else r ≠ nil ∧
+          both(p.type, q.type, r.type) ∧
+          (r is Required ⇔ p is Required ∨ q is Required) ∧
+          (r is Rest ⇔ p is Rest ∧ q is Rest) ∧
+          (if p is Rest ∧ q is Rest
+            then true
+            else positional_intersected(after(p), after(q), after(r)))
+      decreases p, q
+
+    # One needs an argument that the other does not take
+    measure positional_apart(p :: positional, q :: positional) → bool ≜
+      if p = nil
+        then q is Required
+        else if q = nil
+          then p is Required
+          else if p is Rest ∧ q is Rest then false else positional_apart(after(p), after(q))
+      decreases p, q
+
+    # `p | q` takes what each of them does, and what takes that takes it
+    lemma positional_union_covers: ∀ p, q, r :: positional.
+      positional_united(p, q, r) ⇒ positional_covers(r, p) ∧ positional_covers(r, q)
+
+    lemma positional_union_least: ∀ p, q, r, u :: positional.
+      positional_united(p, q, r) ∧ positional_covers(u, p) ∧ positional_covers(u, q) ⇒
+        positional_covers(u, r)
+
+    lemma positional_intersection_covered: ∀ p, q, r :: positional.
+      ¬positional_apart(p, q) ∧ positional_intersected(p, q, r) ⇒
+        positional_covers(p, r) ∧ positional_covers(q, r)
+
+    lemma positional_intersection_greatest: ∀ p, q, r, l :: positional.
+      positional_intersected(p, q, r) ∧ positional_covers(p, l) ∧ positional_covers(q, l) ⇒
+        positional_covers(r, l)
+
+    # What `p & q` takes is what both take
+    lemma positional_intersection_accepts: ∀ p, q, r :: positional, args :: seq⟨Symbol⟩,
+        i :: Integer.
+      ¬positional_apart(p, q) ∧ positional_intersected(p, q, r) ∧ 0 ≤ i ≤ args.size ⇒
+        (positional_accepts(r, args, i) ⇔
+          positional_accepts(p, args, i) ∧ positional_accepts(q, args, i))
+
+    lemma positional_apart_none: ∀ p, q, l :: positional.
+      positional_apart(p, q) ∧ positional_covers(p, l) ⇒ ¬positional_covers(q, l)
+
+    lemma positional_apart_calls: ∀ p, q :: positional, args :: seq⟨Symbol⟩, i :: Integer.
+      positional_apart(p, q) ∧ 0 ≤ i ≤ args.size ∧ positional_accepts(p, args, i) ⇒
+        ¬positional_accepts(q, args, i)
+  end
+end

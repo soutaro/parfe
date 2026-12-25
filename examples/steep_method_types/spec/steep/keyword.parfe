@@ -1,0 +1,96 @@
+module Steep
+  data Keyword(type :: ty, optional :: bool)
+  end
+
+  # The keyword parameters of a method type: `(a: Integer, ?b: String, **Symbol)`
+  data Keywords(list :: frozen Hash⟨Symbol, Keyword⟩, rest :: ty?)
+    # The type of the argument of the keyword `x`, or nil where it is not taken
+    def takes(x :: Symbol) → ty? ≜ if x ∈ list->entries then list->entries[x].type else rest
+
+    # A call has the keyword `x`
+    def needs?(x :: Symbol) → bool ≜ x ∈ list->entries ∧ ¬list->entries[x].optional
+
+    def |(other :: Keywords) → Keywords
+      ensures keywords_united(self, other, result)
+
+    def &(other :: Keywords) → Keywords?
+      ensures result = nil ⇔ keywords_apart(self, other)
+      ensures result ≠ nil ⇒ keywords_intersected(self, other, result)
+
+    # The parameters take the keywords `args`, whose values are objects of the classes
+    measure keywords_accepts(k :: Keywords, args :: map⟨Symbol, Symbol⟩) → bool ≜
+      (∀ x ∈ k.list->entries. k.needs?(x) ⇒ x ∈ args) ∧
+        (∀ x ∈ args. let t = k.takes(x) in t ≠ nil ∧ has(t, args[x]))
+
+    # `p` takes all the keywords that `q` does, by their types
+    measure keywords_covers(p :: Keywords, q :: Keywords) → bool ≜
+      (∀ x ∈ p.list->entries. p.needs?(x) ⇒ q.needs?(x)) ∧
+        (∀ x ∈ q.list->entries. let t = p.takes(x) in t ≠ nil ∧ below(q.list->entries[x].type, t)) ∧
+        (q.rest ≠ nil ⇒
+          p.rest ≠ nil ∧
+            below(q.rest, p.rest) ∧
+            (∀ x ∈ p.list->entries. x ∉ q.list->entries ⇒ below(q.rest, p.list->entries[x].type)))
+
+    lemma keywords_covers_itself: ∀ p :: Keywords. keywords_covers(p, p)
+
+    lemma keywords_covers_accepts: ∀ p, q :: Keywords, args :: map⟨Symbol, Symbol⟩.
+      keywords_covers(p, q) ∧ keywords_accepts(q, args) ⇒ keywords_accepts(p, args)
+
+    # `r` is `p | q`
+    measure keywords_united(p :: Keywords, q :: Keywords, r :: Keywords) → bool ≜
+      (∀ x ∈ p.list->entries. x ∈ r.list->entries) ∧
+        (∀ x ∈ q.list->entries. x ∈ r.list->entries) ∧
+        (∀ x ∈ r.list->entries. keywords_united_at(p, q, x, r.list->entries[x])) ∧
+        joined(p.rest, q.rest, r.rest)
+
+    # `k` is what `p | q` has of the keyword `x`: it is needed where both need it
+    measure keywords_united_at(p :: Keywords, q :: Keywords, x :: Symbol, k :: Keyword) → bool ≜
+      (x ∈ p.list->entries ∨ x ∈ q.list->entries) ∧
+        joined(p.takes(x), q.takes(x), k.type) ∧
+        (k.optional ⇔ ¬(p.needs?(x) ∧ q.needs?(x)))
+
+    # `r` is `p & q`
+    measure keywords_intersected(p :: Keywords, q :: Keywords, r :: Keywords) → bool ≜
+      (∀ x ∈ p.list->entries. q.takes(x) ≠ nil ⇒ x ∈ r.list->entries) ∧
+        (∀ x ∈ q.list->entries. p.takes(x) ≠ nil ⇒ x ∈ r.list->entries) ∧
+        (∀ x ∈ r.list->entries. keywords_intersected_at(p, q, x, r.list->entries[x])) ∧
+        met(p.rest, q.rest, r.rest)
+
+    # `k` is what `p & q` has of the keyword `x`: it is needed where one needs it
+    measure keywords_intersected_at(p :: Keywords, q :: Keywords, x :: Symbol, k :: Keyword) → bool ≜
+      (x ∈ p.list->entries ∨ x ∈ q.list->entries) ∧
+        met(p.takes(x), q.takes(x), k.type) ∧
+        (k.optional ⇔ ¬(p.needs?(x) ∨ q.needs?(x)))
+
+    # One needs a keyword that the other does not take
+    measure keywords_apart(p :: Keywords, q :: Keywords) → bool ≜
+      (∃ x ∈ p.list->entries. p.needs?(x) ∧ q.takes(x) = nil) ∨
+        (∃ x ∈ q.list->entries. q.needs?(x) ∧ p.takes(x) = nil)
+
+    lemma keywords_union_covers: ∀ p, q, r :: Keywords.
+      keywords_united(p, q, r) ⇒ keywords_covers(r, p) ∧ keywords_covers(r, q)
+
+    lemma keywords_union_least: ∀ p, q, r, u :: Keywords.
+      keywords_united(p, q, r) ∧ keywords_covers(u, p) ∧ keywords_covers(u, q) ⇒
+        keywords_covers(u, r)
+
+    lemma keywords_intersection_covered: ∀ p, q, r :: Keywords.
+      ¬keywords_apart(p, q) ∧ keywords_intersected(p, q, r) ⇒
+        keywords_covers(p, r) ∧ keywords_covers(q, r)
+
+    lemma keywords_intersection_greatest: ∀ p, q, r, l :: Keywords.
+      keywords_intersected(p, q, r) ∧ keywords_covers(p, l) ∧ keywords_covers(q, l) ⇒
+        keywords_covers(r, l)
+
+    # What `p & q` takes is what both take
+    lemma keywords_intersection_accepts: ∀ p, q, r :: Keywords, args :: map⟨Symbol, Symbol⟩.
+      ¬keywords_apart(p, q) ∧ keywords_intersected(p, q, r) ⇒
+        (keywords_accepts(r, args) ⇔ keywords_accepts(p, args) ∧ keywords_accepts(q, args))
+
+    lemma keywords_apart_none: ∀ p, q, l :: Keywords.
+      keywords_apart(p, q) ∧ keywords_covers(p, l) ⇒ ¬keywords_covers(q, l)
+
+    lemma keywords_apart_calls: ∀ p, q :: Keywords, args :: map⟨Symbol, Symbol⟩.
+      keywords_apart(p, q) ∧ keywords_accepts(p, args) ⇒ ¬keywords_accepts(q, args)
+  end
+end

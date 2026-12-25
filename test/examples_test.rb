@@ -10,8 +10,13 @@ class ExamplesTest < Minitest::Test
   JOBS = [::Etc.nprocessors, 2].max
 
   # A change of a body of an example, of `from`, which the file has once, to `to`, and what the type checker says
-  # first of the changed example, without the values that it shows
-  Change = ::Data.define(:name, :from, :to, :error)
+  # first of the changed example, without the values that it shows. `file` is the file of the body, where the changes
+  # of an example are of more than one.
+  Change = ::Data.define(:name, :from, :to, :error, :file) do
+    def initialize(name:, from:, to:, error:, file: nil)
+      super
+    end
+  end
 
   DEPOSIT = "@entries << new Entry(kind: :deposit, amount: amount, memo: memo)"
   WITHDRAWAL = "@entries << new Entry(kind: :withdrawal, amount: amount, memo: memo)"
@@ -593,6 +598,63 @@ class ExamplesTest < Minitest::Test
     Change.new(name: "shrink gives the block another value", from: "yield key, value", to: "yield key, \"\"", error: nil)
   ]
 
+  POSITIONAL = "src/steep/positional.parfeb"
+
+  # Changes of the bodies of `examples/steep_method_types`, of `src/steep/method_type.parfeb` where no file is named:
+  # those of the README that write what Steep 2.2.0 does, and two others
+  STEEP_CHANGES = [
+    Change.new(
+      name: "the union of parameters loses a rest parameter, as Steep's does",
+      file: POSITIONAL,
+      from: "let tail = union(rest(p), rest(q))",
+      to: "let tail = p.is_a?(Optional) && q.is_a?(Rest) ? union(p.tail, nil) : union(rest(p), rest(q))",
+      error: "the postcondition `positional_united(p, q, result)` of `union` does not hold"
+    ),
+    Change.new(
+      name: "the intersection of parameters takes an argument that one does not",
+      file: POSITIONAL,
+      from: "        raise new Apart(\"too few parameters\") if p.is_a?(Required)\n",
+      to: "",
+      error: "`intersection` returns when `positional_apart(p, q)`, and it raises `Apart` then"
+    ),
+    Change.new(
+      name: "| keeps an optional block that the other does not take, as Steep's does",
+      from: "        return nil if others && !others.optional\n",
+      to: "        return nil if others && !others.optional\n        both = mine || others\n",
+      error: "the postcondition `result ≠ nil ⇒ united(self, other, result)` of `|` does not hold"
+    ),
+    Change.new(
+      name: "| gives the block bot as self where one has the type of it, as Steep's does",
+      from: "          new Top\n",
+      to: "          new Classes(names: new Set⟨Symbol⟩())\n",
+      error: "the postcondition `united_blocks(a, b, result)` of `united_block` does not hold"
+    ),
+    Change.new(
+      name: "| is nil where the blocks have different numbers of parameters, as Steep's is",
+      from: "        both = united_block(mine, others)\n",
+      to: "        return nil if (mine.type.params & others.type.params).nil?\n        both = united_block(mine, others)\n",
+      error: "the postcondition `result = nil ⇔ no_union(self, other)` of `|` does not hold"
+    ),
+    Change.new(
+      name: "| has no block where one needs it",
+      from: "        return nil if mine && !mine.optional\n",
+      to: "",
+      error: "the postcondition `result = nil ⇔ no_union(self, other)` of `|` does not hold"
+    ),
+    Change.new(
+      name: "& needs the block that the other does not take, as Steep's does",
+      from: "either = mine.with(optional: true)",
+      to: "either = mine",
+      error: "the postcondition `result ≠ nil ⇒ intersected(self, other, result)` of `&` does not hold"
+    ),
+    Change.new(
+      name: "& gives the block top as self where one has the type of it, as Steep's does",
+      from: "      return nil if s.nil? && t.is_a?(Classes) || t.nil? && s.is_a?(Classes)\n",
+      to: "",
+      error: "the postcondition `result = nil ⇔ params_apart(a.type.params, b.type.params) ∨ a.self_type = nil ∧ b.self_type is Classes ∨ b.self_type = nil ∧ a.self_type is Classes` of `intersected_block` does not hold"
+    )
+  ].freeze
+
   # Checks the example, builds it in a temporary directory, and returns what it prints
   def run_example(name)
     project = ::Parfe::Project.load(::File.join(ROOT, "examples", name, "parfe.yml"))
@@ -633,7 +695,7 @@ class ExamplesTest < Minitest::Test
         ::Thread.new do
           errors = {}
           while (change = queue.pop)
-            errors[change.name] = first_error_of_changed_example(name, file, change, cache)
+            errors[change.name] = first_error_of_changed_example(name, change.file || file, change, cache)
           end
           errors
         end
@@ -795,6 +857,38 @@ class ExamplesTest < Minitest::Test
   def test_lru_cache_rejects_the_changes_of_the_bodies
     errors = errors_of_changed_example("lru_cache", "src/lru.parfeb", LRU_CACHE_CHANGES)
     assert_equal(LRU_CACHE_CHANGES.to_h { |change| [change.name, change.error] }, errors)
+  end
+
+  def test_steep_method_types
+    assert_equal(<<~OUTPUT, run_example("steep_method_types"))
+      a:     (?Integer, ?String) -> Integer
+      b:     (*Symbol) -> String
+      a | b: (?bot, ?bot) -> (Integer | String)
+      a & b: (?(Integer | Symbol), ?(String | Symbol), *Symbol) -> bot
+
+      a:     (Integer, ?size: Integer) -> Integer
+      b:     (?(Integer | Symbol), ?(String | Symbol), *Symbol) -> String
+      a | b: (Integer) -> (Integer | String)
+      a & b: (?(Integer | Symbol), ?(String | Symbol), *Symbol, ?size: Integer) -> bot
+
+      a:     (Integer, ?size: Integer) -> Integer
+      b:     () { (*Symbol) -> String } -> Integer
+      a | b: none
+      a & b: (?Integer, ?size: Integer) ?{ (*Symbol) -> String } -> Integer
+
+      a:     () ?{ (?Integer, ?String) [self: String] -> String } -> Integer
+      b:     () { (*Symbol) -> String } -> Integer
+      a | b: () { (?(Integer | Symbol), ?(String | Symbol), *Symbol) [self: top] -> String } -> Integer
+      a & b: none
+
+    OUTPUT
+  end
+
+  # The specification of the method types rejects the unions and the intersections that Steep 2.2.0 gives where they are
+  # not the least type above both, and the greatest below both
+  def test_steep_method_types_rejects_the_changes_of_the_bodies
+    errors = errors_of_changed_example("steep_method_types", "src/steep/method_type.parfeb", STEEP_CHANGES)
+    assert_equal(STEEP_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
 
   # The specification of the account rejects the bodies that do something else

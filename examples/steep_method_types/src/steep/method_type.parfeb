@@ -1,0 +1,233 @@
+import Steep::Params::{params_covers, params_united, params_intersected, params_apart, params_accepts}
+import Steep::Params::{params_covers_itself, params_covers_accepts, params_union_covers, params_union_least}
+import Steep::Params::{params_intersection_covered, params_intersection_greatest}
+import Steep::Params::{params_intersection_accepts, params_apart_none, params_apart_calls}
+
+module Steep
+  class MethodType
+    lemma subtype_accepts(a, b, args, names, block)
+      assert params_accepts(a.type.params, args, names)
+        by params_covers_accepts(a.type.params, b.type.params, args, names)
+      show accepts(a, args, names, block)
+    end
+
+    lemma subtype_yields(a, b, args, names, receiver)
+      assert params_accepts(b.block.type.params, args, names)
+        by params_covers_accepts(b.block.type.params, a.block.type.params, args, names)
+      show yields(b.block, args, names, receiver)
+    end
+
+    # The blocks of `a`, of `b`, and of `a | b`
+    lemma union_blocks_above: ∀ a, b, r :: Block?.
+      united_blocks(a, b, r) ∧ (a = nil ∨ b ≠ nil ∨ a.optional) ∧ (b = nil ∨ a ≠ nil ∨ b.optional) ⇒
+        block_below(a, r) ∧ block_below(b, r)
+      if a ≠ nil ∧ b ≠ nil ∧ r ≠ nil
+        assert params_covers(r.type.params, a.type.params) ∧
+          params_covers(r.type.params, b.type.params)
+          by params_union_covers(a.type.params, b.type.params, r.type.params)
+        show block_below(a, r) ∧ block_below(b, r)
+      else
+        show block_below(a, r) ∧ block_below(b, r)
+      end
+    end
+
+    lemma union_above(a, b, r)
+      assert block_below(a.block, r.block) ∧ block_below(b.block, r.block)
+        by union_blocks_above(a.block, b.block, r.block)
+      show subtype(a, r) ∧ subtype(b, r)
+        by params_intersection_covered(a.type.params, b.type.params, r.type.params)
+    end
+
+    lemma union_accepts(a, b, r, args, names, block)
+      assert params_accepts(r.type.params, args, names) ⇔
+        params_accepts(a.type.params, args, names) ∧ params_accepts(b.type.params, args, names)
+        by params_intersection_accepts(a.type.params, b.type.params, r.type.params, args, names)
+      show accepts(r, args, names, block) ⇔
+        accepts(a, args, names, block) ∧ accepts(b, args, names, block)
+    end
+
+    lemma union_blocks_least: ∀ a, b, r, u :: Block?.
+      united_blocks(a, b, r) ∧ block_below(a, u) ∧ block_below(b, u) ⇒ block_below(r, u)
+      if a ≠ nil ∧ b ≠ nil ∧ r ≠ nil ∧ u ≠ nil
+        assert params_covers(u.type.params, r.type.params)
+          by params_union_least(a.type.params, b.type.params, r.type.params, u.type.params)
+        show block_below(r, u)
+      else
+        show block_below(r, u)
+      end
+    end
+
+    lemma union_least(a, b, r, u)
+      assert block_below(r.block, u.block) by union_blocks_least(a.block, b.block, r.block, u.block)
+      show subtype(r, u)
+        by params_intersection_greatest(a.type.params, b.type.params, r.type.params, u.type.params)
+    end
+
+    lemma no_union_above(a, b, u)
+      if params_apart(a.type.params, b.type.params)
+        assert ¬params_covers(b.type.params, u.type.params)
+          by params_apart_none(a.type.params, b.type.params, u.type.params)
+        show ¬subtype(b, u)
+      else
+        show ¬subtype(b, u)
+      end
+    end
+
+    lemma no_union_calls(a, b, args, names, block)
+      if params_apart(a.type.params, b.type.params)
+        assert ¬params_accepts(b.type.params, args, names)
+          by params_apart_calls(a.type.params, b.type.params, args, names)
+        show ¬accepts(b, args, names, block)
+      else
+        show ¬accepts(b, args, names, block)
+      end
+    end
+
+    lemma intersection_blocks_below: ∀ a, b, r :: Block?.
+      intersected_blocks(a, b, r) ∧
+      (a ≠ nil ∧ b ≠ nil ⇒
+        ¬params_apart(a.type.params, b.type.params) ∧
+          ¬(a.self_type = nil ∧ b.self_type is Classes) ∧
+          ¬(b.self_type = nil ∧ a.self_type is Classes)) ⇒
+        block_below(r, a) ∧ block_below(r, b)
+      if a ≠ nil ∧ b ≠ nil ∧ r ≠ nil
+        assert params_covers(a.type.params, r.type.params) ∧
+          params_covers(b.type.params, r.type.params)
+          by params_intersection_covered(a.type.params, b.type.params, r.type.params)
+        show block_below(r, a) ∧ block_below(r, b)
+      elsif a ≠ nil
+        show block_below(r, a) ∧ block_below(r, b) by params_covers_itself(a.type.params)
+      elsif b ≠ nil
+        show block_below(r, a) ∧ block_below(r, b) by params_covers_itself(b.type.params)
+      else
+        show block_below(r, a) ∧ block_below(r, b)
+      end
+    end
+
+    lemma intersection_below(a, b, r)
+      assert block_below(r.block, a.block) ∧ block_below(r.block, b.block)
+        by intersection_blocks_below(a.block, b.block, r.block)
+      show subtype(r, a) ∧ subtype(r, b)
+        by params_union_covers(a.type.params, b.type.params, r.type.params)
+    end
+
+    lemma intersection_blocks_greatest: ∀ a, b, r, l :: Block?.
+      intersected_blocks(a, b, r) ∧ block_below(l, a) ∧ block_below(l, b) ⇒ block_below(l, r)
+      if a ≠ nil ∧ b ≠ nil ∧ r ≠ nil ∧ l ≠ nil
+        assert params_covers(r.type.params, l.type.params)
+          by params_intersection_greatest(
+            a.type.params,
+            b.type.params,
+            r.type.params,
+            l.type.params
+          )
+        show block_below(l, r)
+      else
+        show block_below(l, r)
+      end
+    end
+
+    lemma intersection_greatest(a, b, r, l)
+      assert block_below(l.block, r.block)
+        by intersection_blocks_greatest(a.block, b.block, r.block, l.block)
+      show subtype(l, r)
+        by params_union_least(a.type.params, b.type.params, r.type.params, l.type.params)
+    end
+
+    lemma no_intersection_below(a, b, l)
+      if l.block ≠ nil ∧
+        a.block ≠ nil ∧
+        b.block ≠ nil ∧
+        params_apart(a.block.type.params, b.block.type.params)
+        assert ¬params_covers(b.block.type.params, l.block.type.params)
+          by params_apart_none(a.block.type.params, b.block.type.params, l.block.type.params)
+        show ¬subtype(l, b)
+      else
+        show ¬subtype(l, b)
+      end
+    end
+
+    def |(other)
+      let params = self.type.params & other.type.params
+      return nil if params.nil?
+      let mine = block
+      let others = other.block
+      var both = nil :: Block?
+      if mine && others
+        both = united_block(mine, others)
+      else
+        return nil if mine && !mine.optional
+        return nil if others && !others.optional
+      end
+      new MethodType(
+        type: new Function(
+          params: params,
+          return_type: Type.union(self.type.return_type, other.type.return_type)
+        ),
+        block: both
+      )
+    end
+
+    private def united_block(a :: Block, b :: Block) → Block
+      ensures united_blocks(a, b, result)
+      let s = a.self_type
+      let t = b.self_type
+      new Block(
+        type: new Function(
+          params: a.type.params | b.type.params,
+          return_type: Type.intersection(a.type.return_type, b.type.return_type)
+        ),
+        optional: a.optional && b.optional,
+        self_type: if s && t
+          Type.union(s, t)
+        elsif s || t
+          new Top
+        else
+          nil
+        end
+      )
+    end
+
+    def &(other)
+      let mine = block
+      let others = other.block
+      var either = nil :: Block?
+      if mine && others
+        either = intersected_block(mine, others)
+        return nil if either.nil?
+      elsif mine
+        either = mine.with(optional: true)
+      elsif others
+        either = others.with(optional: true)
+      end
+      new MethodType(
+        type: new Function(
+          params: self.type.params | other.type.params,
+          return_type: Type.intersection(self.type.return_type, other.type.return_type)
+        ),
+        block: either
+      )
+    end
+
+    private def intersected_block(a :: Block, b :: Block) → Block?
+      ensures result = nil ⇔
+        params_apart(a.type.params, b.type.params) ∨
+          a.self_type = nil ∧ b.self_type is Classes ∨
+          b.self_type = nil ∧ a.self_type is Classes
+      ensures result ≠ nil ⇒ intersected_blocks(a, b, result)
+      let s = a.self_type
+      let t = b.self_type
+      return nil if s.nil? && t.is_a?(Classes) || t.nil? && s.is_a?(Classes)
+      let params = a.type.params & b.type.params
+      return nil if params.nil?
+      new Block(
+        type: new Function(
+          params: params,
+          return_type: Type.union(a.type.return_type, b.type.return_type)
+        ),
+        optional: a.optional || b.optional,
+        self_type: Type.meet(s, t)
+      )
+    end
+  end
+end

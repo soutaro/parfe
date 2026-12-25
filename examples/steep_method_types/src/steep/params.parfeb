@@ -1,0 +1,114 @@
+import Steep::Positional::positional_intersection_accepts
+import Steep::Keywords::keywords_intersection_accepts
+import Steep::Positional::{positional_accepts, positional_covers, positional_united}
+import Steep::Positional::{positional_intersected, positional_apart}
+import Steep::Keywords::{keywords_accepts, keywords_covers, keywords_united, keywords_intersected}
+import Steep::Keywords::keywords_apart
+import Steep::Positional::{positional_covers_itself, positional_covers_accepts, positional_union_covers}
+import Steep::Positional::{positional_union_least, positional_intersection_covered}
+import Steep::Positional::{positional_intersection_greatest, positional_apart_none}
+import Steep::Positional::positional_apart_calls
+import Steep::Keywords::{keywords_covers_itself, keywords_covers_accepts, keywords_union_covers, keywords_union_least}
+import Steep::Keywords::{keywords_intersection_covered, keywords_intersection_greatest}
+import Steep::Keywords::{keywords_apart_none, keywords_apart_calls}
+
+module Steep
+  class Params
+    lemma params_covers_itself(p)
+      assert positional_covers(p.positional, p.positional) by positional_covers_itself(p.positional)
+      show params_covers(p, p) by keywords_covers_itself(p.keywords)
+    end
+
+    lemma params_covers_accepts(p, q, args, names)
+      assert positional_accepts(p.positional, args, 0)
+        by positional_covers_accepts(p.positional, q.positional, args, 0)
+      assert keywords_accepts(p.keywords, names)
+        by keywords_covers_accepts(p.keywords, q.keywords, names)
+      show params_accepts(p, args, names)
+    end
+
+    lemma params_union_covers(p, q, r)
+      assert positional_covers(r.positional, p.positional) ∧
+        positional_covers(r.positional, q.positional)
+        by positional_union_covers(p.positional, q.positional, r.positional)
+      assert keywords_covers(r.keywords, p.keywords) ∧ keywords_covers(r.keywords, q.keywords)
+        by keywords_union_covers(p.keywords, q.keywords, r.keywords)
+      show params_covers(r, p) ∧ params_covers(r, q)
+    end
+
+    lemma params_union_least(p, q, r, u)
+      assert positional_covers(u.positional, r.positional)
+        by positional_union_least(p.positional, q.positional, r.positional, u.positional)
+      assert keywords_covers(u.keywords, r.keywords)
+        by keywords_union_least(p.keywords, q.keywords, r.keywords, u.keywords)
+      show params_covers(u, r)
+    end
+
+    lemma params_intersection_covered(p, q, r)
+      assert positional_covers(p.positional, r.positional) ∧
+        positional_covers(q.positional, r.positional)
+        by positional_intersection_covered(p.positional, q.positional, r.positional)
+      assert keywords_covers(p.keywords, r.keywords) ∧ keywords_covers(q.keywords, r.keywords)
+        by keywords_intersection_covered(p.keywords, q.keywords, r.keywords)
+      show params_covers(p, r) ∧ params_covers(q, r)
+    end
+
+    lemma params_intersection_greatest(p, q, r, l)
+      assert positional_covers(r.positional, l.positional)
+        by positional_intersection_greatest(p.positional, q.positional, r.positional, l.positional)
+      assert keywords_covers(r.keywords, l.keywords)
+        by keywords_intersection_greatest(p.keywords, q.keywords, r.keywords, l.keywords)
+      show params_covers(r, l)
+    end
+
+    lemma params_intersection_accepts(p, q, r, args, names)
+      assert positional_accepts(r.positional, args, 0) ⇔
+        positional_accepts(p.positional, args, 0) ∧ positional_accepts(q.positional, args, 0)
+        by positional_intersection_accepts(p.positional, q.positional, r.positional, args, 0)
+      assert keywords_accepts(r.keywords, names) ⇔
+        keywords_accepts(p.keywords, names) ∧ keywords_accepts(q.keywords, names)
+        by keywords_intersection_accepts(p.keywords, q.keywords, r.keywords, names)
+      show params_accepts(r, args, names) ⇔
+        params_accepts(p, args, names) ∧ params_accepts(q, args, names)
+    end
+
+    lemma params_apart_none(p, q, l)
+      if positional_apart(p.positional, q.positional)
+        assert ¬positional_covers(q.positional, l.positional)
+          by positional_apart_none(p.positional, q.positional, l.positional)
+        show ¬params_covers(q, l)
+      else
+        assert ¬keywords_covers(q.keywords, l.keywords)
+          by keywords_apart_none(p.keywords, q.keywords, l.keywords)
+        show ¬params_covers(q, l)
+      end
+    end
+
+    lemma params_apart_calls(p, q, args, names)
+      if positional_apart(p.positional, q.positional)
+        assert ¬positional_accepts(q.positional, args, 0)
+          by positional_apart_calls(p.positional, q.positional, args, 0)
+        show ¬params_accepts(q, args, names)
+      else
+        assert ¬keywords_accepts(q.keywords, names)
+          by keywords_apart_calls(p.keywords, q.keywords, names)
+        show ¬params_accepts(q, args, names)
+      end
+    end
+
+    def |(other)
+      new Params(
+        positional: Positional.union(positional, other.positional),
+        keywords: keywords | other.keywords
+      )
+    end
+
+    def &(other)
+      let both = keywords & other.keywords
+      return nil if both.nil?
+      new Params(positional: Positional.intersection(positional, other.positional), keywords: both)
+    rescue Positional::Apart
+      nil
+    end
+  end
+end
