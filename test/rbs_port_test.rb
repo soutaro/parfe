@@ -313,6 +313,8 @@ class RBSPortTest < Minitest::Test
       true true true false false
       true false true
       ["unchecked out A < Comparable = Integer", "B"]
+      [S < bool = bool] (String) -> Array[bool]
+      ["A", "B = A"]
       ["bool", "Integer"] [] [[:U, "untyped"], [:T, "Integer"]]
       nil ["T = Array[T]"]
       ["out T < Array[T]"]
@@ -358,6 +360,15 @@ class RBSPortTest < Minitest::Test
       puts "#{method_type == copy} #{method_type == method_type.update(block: nil)} #{method_type.update.eql?(method_type)}"
 
       puts AST::TypeParam.rename([t, u], new_names: [:A, :B]).map(&:to_s).inspect
+      # A bound or a default type that is a type variable is replaced too, which the gem leaves as it is
+      bounded = AST::TypeParam.new(
+        name: :S, variance: :invariant, upper_bound: variable.(:V), lower_bound: nil, location: nil, default_type: variable.(:V)
+      )
+      puts MethodType.new(type_params: [bounded], type: type, block: nil, location: nil).sub(subst)
+      default = AST::TypeParam.new(
+        name: :W, variance: :invariant, upper_bound: nil, lower_bound: nil, location: nil, default_type: variable.(:U)
+      )
+      puts AST::TypeParam.rename([u, default], new_names: [:A, :B]).map(&:to_s).inspect
       # An argument that is left out is the default type of its parameter, and too few arguments are as they are
       normalized = [[bool], []].map { |args| AST::TypeParam.normalize_args([u, t], args).map(&:to_s) }
       puts "#{normalized[0]} #{normalized[1]} #{AST::TypeParam.application([t, u], []).mapping.map { |name, type| [name, type.to_s] }}"
