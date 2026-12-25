@@ -29847,6 +29847,274 @@ class TypeCheckerTest < Minitest::Test
 
   # `let x = e in φ` names a term of a formula, in the state where it is written: in every clause of a contract, in a
   # measure and its `decreases`, in a rule, and in a lemma, whose `⇒` is read in it
+  # A value that only the specifications have, whose fields can be of their types
+  def test_model_data
+    assert_errors(
+      [],
+      <<~PARFE
+        module Shop
+          model data cart(items :: seq⟨Symbol⟩, prices :: map⟨Symbol, Integer⟩, note :: text?)
+
+          model data pair⟨A, B⟩(left :: A, right :: B)
+
+          model data tree(left :: tree?, value :: Integer, right :: tree?)
+
+          data Leaf(value :: Integer)
+          end
+
+          type either = tree | Leaf | nil
+
+          measure empty → cart ≜ cart([], {}, nil)
+
+          measure added(c :: cart, item :: Symbol, price :: Integer) → cart ≜
+            cart(c.items + [item], c.prices + {item => price}, c.note)
+
+          measure filled(n :: Integer) → cart ≜ if n ≤ 0 then empty else added(filled(n - 1), :a, n)
+            decreases n
+
+          measure depth(t :: tree?) → Integer ≜ if t = nil then 0 else 1 + depth(t.left)
+            decreases t
+
+          measure weight(x :: either) → Integer ≜ if x is tree then x.value else 0
+
+          # The fields are what the value is written with, and two values with the same fields are the same value
+          lemma fields: ∀ c :: cart, x :: Symbol. added(c, x, 1).items = c.items + [x] ∧ added(c, x, 1).prices[x] = 1
+          end
+
+          lemma same: ∀ c :: cart. c = cart(c.items, c.prices, c.note)
+          end
+
+          lemma different: ∀ c :: cart, x :: Symbol. added(c, x, 1) ≠ c
+          end
+
+          lemma arguments: pair⟨Integer, Symbol⟩(1, :x).right = :x ∧ Shop::pair⟨Integer, Symbol⟩(1, :x).left = 1
+          end
+
+          lemma classes: weight(tree(nil, 5, nil)) = 5 ∧ weight(Leaf(3)) = 0 ∧ depth(tree(nil, 1, nil)) = 1
+          end
+
+          lemma collections: ∀ m :: map⟨Symbol, tree⟩.
+            let t = tree(nil, 1, nil) in (m + {:a => t})[:a] = t ∧ t ∈ {t, tree(nil, 2, nil)} ∧ (Σ x ∈ [t, t]. x.value) = 2
+          end
+
+          lemma counted: ∀ n :: Integer. n ≥ 0 ⇒ filled(n).items.size = n
+            decreases n
+            if n > 0
+              assert filled(n - 1).items.size = n - 1 by counted(n - 1)
+              show filled(n).items.size = filled(n - 1).items.size + 1 = n
+            else
+              show filled(n).items.size = 0 = n
+            end
+          end
+
+          # A pattern of `when`, and a shape in the conclusion of a rule
+          lemma sized: ∀ c :: cart. c.items.size ≥ 0
+            case c
+            when cart(items, prices, note)
+              show c.items.size = items.size ≥ 0
+            end
+          end
+
+          least predicate reached(c :: cart)
+            | reached(empty)
+            | reached(cart(items, prices, nil)) ⟹ reached(cart(items + [:a], prices, nil))
+
+          lemma one: reached(cart([:a], {}, nil))
+            show reached(cart([:a], {}, nil))
+          end
+
+          class Cart
+            model data step(by :: Integer)
+
+            let @items :: own Array⟨Symbol⟩
+            let @prices :: own Hash⟨Symbol, Integer⟩
+
+            model items :: seq⟨Symbol⟩
+            model prices :: map⟨Symbol, Integer⟩
+
+            model items = @items
+            model prices = @prices
+
+            def initialize → void
+              ensures value(self)′ = empty
+              @items = new Array⟨Symbol⟩()
+              @prices = new Hash⟨Symbol, Integer⟩()
+            end
+
+            def add(item :: Symbol, price :: Integer) → void
+              modifies @items, @prices
+              ensures  value(self)′ = added(value(self), item, price)
+              @items << item
+              @prices[item] = price
+            end
+
+            def next(n :: Integer) → Integer
+              ensures step(result) = step(n + 1)
+              n + 1
+            end
+          end
+
+          measure value(c :: Cart) → cart ≜ cart(c->items, c->prices, nil)
+        end
+
+        module Other
+          import Shop::{cart, tree as bush}
+
+          measure one → bush ≜ bush(nil, 1, nil)
+
+          # The nearest of the measures and the values of the name
+          measure tree(x :: Integer) → Integer ≜ x
+
+          lemma l: cart([], {}, nil) = Shop::cart([], {}, nil) ∧ one.value = tree(1)
+          end
+        end
+
+        # `str.len` and `str.at` are functions of Z3
+        model data str(len :: Integer, at :: text)
+
+        lemma strings: ∀ s :: str. str(s.len, s.at) = s ∧ str(1, "a").len = 1 ∧ str(1, "a").at = "a"
+        end
+      PARFE
+    )
+  end
+
+  def test_model_data_that_do_not_hold
+    assert_errors(
+      [
+        "5:6: the proof of `same` does not show `pair(1, :a) = pair(2, :a)`",
+        "8:6: the proof of `one` does not show `p.left = 1`, when p.left = 3",
+        "11:29: `pair` has 2 fields: `left`, `right`",
+        "14:50: `:b` is `:b`, and the field `left` of `pair` is `Integer`",
+        "17:29: `middle` of `pair` is not a reader, a field of `data`, or a method with a formula",
+        "20:25: `pair(1, :a)` is `pair`, which is not a condition"
+      ],
+      <<~PARFE
+        model data pair(left :: Integer, right :: Symbol)
+
+        measure twice(p :: pair) → pair ≜ pair(p.left * 2, p.right)
+
+        lemma same: pair(1, :a) = pair(2, :a)
+        end
+
+        lemma one: ∀ p :: pair. p.left = 1
+        end
+
+        lemma few: ∀ x :: Integer. pair(x) = pair(x, :a)
+        end
+
+        lemma other: ∀ x :: Integer. pair(x, :a) = pair(:b, :a)
+        end
+
+        lemma none: ∀ p :: pair. p.middle = 1
+        end
+
+        lemma formula: 1 = 1 ∧ pair(1, :a)
+        end
+      PARFE
+    )
+  end
+
+  # The code has no values of a `model data`: no place of its types names one, and nothing creates one
+  def test_model_data_in_the_code
+    assert_errors(
+      [
+        "6:17: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `Shop::either`",
+        "8:23: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `frozen Array⟨Shop::either⟩`",
+        "15:18: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `Shop::cart | nil`",
+        "17:22: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `Shop::cart`",
+        "20:17: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `frozen Array⟨Shop::cart⟩`",
+        "24:22: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `Shop::cart`",
+        "27:27: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `λ(Shop::either) → void`",
+        "31:21: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `Shop::cart`",
+        "33:20: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `Shop::Box⟨Shop::cart⟩`",
+        "34:24: `Shop::cart` is a `model data`, whose values only the specifications have: the code has no value of `frozen Array⟨Shop::cart⟩`",
+        "15:4: `@state` has no value: `Shop::Cart` has no `initialize` that assigns it",
+        "32:19: `cart` is not a method of `Shop::Cart`",
+        "34:18: the type of an empty array needs an annotation: `[] :: frozen Array⟨T⟩`, or `new Array⟨T⟩()` for one that changes",
+        "35:6: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
+      ],
+      <<~PARFE
+        module Shop
+          model data cart(size :: Integer)
+
+          type either = cart | nil
+
+          LIMIT = nil :: either
+
+          data Holder(value :: frozen Array⟨either⟩)
+          end
+
+          class Box⟨T⟩
+          end
+
+          class Cart
+            var @state :: cart?
+
+            def take(state :: cart) → void
+            end
+
+            def give → frozen Array⟨cart⟩
+              raise "none"
+            end
+
+            def bounded⟨T < cart⟩(value :: T) → void
+            end
+
+            def called(callback :: λ(either) → void) → void
+            end
+
+            def creates → void
+              let made = new cart(1)
+              let called = cart(1)
+              let box = new Box⟨cart⟩()
+              let empty = [] :: frozen Array⟨cart⟩
+              check! cart(1).size = 1
+            end
+          end
+        end
+      PARFE
+    )
+  end
+
+  def test_declarations_of_model_data
+    assert_errors(
+      [
+        "1:11: `seq` is a type of the specifications, and a `model data` has another name",
+        "8:11: `cart` is already declared",
+        "11:11: `item` is already declared",
+        "12:8: `item` is already declared",
+        "3:34: the field `size` is already declared",
+        "5:24: cannot find the type `Missing`",
+        "14:13: `item` is a `model data`, and a class does not inherit from one",
+        "19:4: a `model data` is declared at the top of a file, or in the body of a module or a class"
+      ],
+      <<~PARFE
+        model data seq(size :: Integer)
+
+        model data twice(size :: Integer, size :: Integer)
+
+        model data once(size :: Missing)
+
+        type cart = Integer
+        model data cart(size :: Integer)
+
+        model data item(size :: Integer)
+        model data item(size :: Integer)
+        measure item(size :: Integer) → Integer ≜ size
+
+        class Cart < item
+        end
+
+        class Shop
+          def count → Integer
+            model data local(size :: Integer)
+            1
+          end
+        end
+      PARFE
+    )
+  end
+
   def test_let_in_formulas
     assert_errors(
       [],

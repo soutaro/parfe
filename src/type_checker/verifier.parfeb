@@ -730,7 +730,7 @@ module Parfe
               let family = instance_family(definition.name, attribute)
               return family ? new Accessor(family: family, type: value_type) : nil
             end
-            let family = "#{definition.name.join("::")}.#{attribute}"
+            let family = field_family(definition.name, attribute)
             @values.declare_family(new Family(name: family, type: method.overloads.fetch(0).return_type, mutable: false))
             return new Accessor(family: family, type: value_type)
           end
@@ -738,6 +738,13 @@ module Parfe
         # An object of a module has the fields of the class that the module says by `self :: T`
         let mixer = @subtyping.mixer(receiver_type)
         mixer ? accessor_of(mixer, name, modelled, depth - 1) : nil
+      end
+
+      # The name of the field of the `data` at the path in the queries, as `Ledger::Entry.kind`. That of a `model data` at
+      # the top is `::str.len`, as `str.len` is a function of Z3.
+      private def field_family(path :: view Array⟨Symbol⟩, name :: Symbol) → fresh String
+        let written = "#{path.join("::")}.#{name}"
+        path.size == 1 && @definitions.model_data?(path) ? "::#{written}" : written
       end
 
       # The condition that an `Array` or a `String` has an element at the index, which counts from the first or, when
@@ -965,7 +972,8 @@ module Parfe
             if node.is_a?(AST::Spec::Call) && block_function(node, scope)
               return truthy(bound.term)
             end
-            let hint = node.is_a?(AST::Spec::Sum) || node.is_a?(AST::Spec::Data) ? "" : ": compare it, as `#{node.location.text} ≠ nil`"
+            let written = node.is_a?(AST::Spec::Data) || (node.is_a?(AST::Spec::Call) && !@definitions.written_type(node, scope.type_context.scopes).nil?)
+            let hint = node.is_a?(AST::Spec::Sum) || written ? "" : ": compare it, as `#{node.location.text} ≠ nil`"
             error("`#{node.location.text}` is `#{bound.type}`, which is not a condition#{hint}", node.location)
             return nil
           end
@@ -1328,7 +1336,7 @@ module Parfe
           when AST::Spec::Comprehension
             comprehension(node, scope, labels)
           when AST::Spec::Data
-            data_value(node, scope, labels)
+            data_value(node.type, node.arguments, node.location, scope, labels)
           when AST::Spec::Sum
             let added = summation(node, node.binders, scope, labels)
             unless added
@@ -1369,7 +1377,8 @@ module Parfe
         end
         # A sequence is not shown with the values that break a proof
         let written = node.is_a?(AST::Spec::Sequence) || node.is_a?(AST::Spec::Comprehension) || node.is_a?(AST::Spec::Data) ||
-          node.is_a?(AST::Spec::Map) || node.is_a?(AST::Spec::Set) || node.is_a?(AST::Spec::EmptySet)
+          node.is_a?(AST::Spec::Map) || node.is_a?(AST::Spec::Set) || node.is_a?(AST::Spec::EmptySet) ||
+          (node.is_a?(AST::Spec::Call) && !@definitions.written_type(node, scope.type_context.scopes).nil?)
         if !node.is_a?(AST::Spec::Nil) && !node.is_a?(AST::Spec::Literal) && !written
           # `result` of the formula of a method is not written
           labels[node.is_a?(AST::Spec::Result) ? "result" : node.location.text.freeze] = found.term
@@ -1406,6 +1415,10 @@ module Parfe
           let defined = current ? defined_method(current.type, node.name) : nil
           if current && defined
             return method_value(defined, current, node.arguments, node, scope, labels)
+          end
+          let written = @definitions.written_type(node, scope.type_context.scopes)
+          if written
+            return data_value(written, node.arguments, node.location, scope, labels)
           end
           let measure_definition = @definitions.resolve_measure(node.name, scope.type_context.scopes)
           unless measure_definition
@@ -3198,7 +3211,7 @@ module Parfe
       private def data_field(application :: SMT::Apply) → fresh Array⟨Symbol⟩ | nil
         let family = @values.family(application.function)
         let path, _, _field = application.function.rpartition(".")
-        let owner = path.split("::").map { |part| part.to_sym }
+        let owner = path.delete_prefix("::").split("::").map { |part| part.to_sym }
         unless family && !family.mutable && !path.empty? && data_path?(owner)
           return nil
         end
@@ -3497,18 +3510,19 @@ module Parfe
             let patterned = premised ? rule_pattern(left.elements.fetch(0), first, premised, scopes) : nil
             return patterned ? rule_pattern(right, rule_call(target, :last, [rest], location), patterned, scopes) : nil
           end
-        when AST::Spec::Data
-          let created = @definitions.resolve(node.type, reading.scope.type_context)
+        when AST::Spec::Data, AST::Spec::Call
+          let written = node.is_a?(AST::Spec::Data) ? node.type : @definitions.written_type(node, scopes)
+          let created = written ? @definitions.resolve(written, reading.scope.type_context) : nil
           let created_name = created.is_a?(Types::ClassInstance) ? created.name : nil
           let data_definition = created_name ? @definitions.class_definition(created_name) : nil
-          if created_name && data_definition && data_definition.kind == :data && !rule_closed?(node, reading.bound)
+          if written && created_name && data_definition && data_definition.kind == :data && !rule_closed?(node, reading.bound)
             let fields = data_fields(created_name)
             unless fields.size == node.arguments.size
               let listed = fields.map { |field| "`#{field.name}`" }.join(", ")
-              error("`#{node.type.path.join("::")}` has #{fields.size} #{fields.size == 1 ? "field" : "fields"}: #{listed}", location)
+              error("`#{written.path.join("::")}` has #{fields.size} #{fields.size == 1 ? "field" : "fields"}: #{listed}", location)
               return nil
             end
-            var current = rule_premise(new AST::Spec::Is(subject: target, type: node.type, location: location), reading, scopes)
+            var current = rule_premise(new AST::Spec::Is(subject: target, type: written, location: location), reading, scopes)
             node.arguments.each_with_index do |argument, index|
               let field = fields.fetch(index)
               let before = current
@@ -4291,17 +4305,30 @@ module Parfe
             return node
           end
         when AST::Spec::Data
-          let arguments = new Array⟨AST::Spec::node⟩()
-          node.arguments.each do |argument|
-            let pattern = proof_pattern(argument, scope, names)
-            if pattern
-              arguments << pattern
-            end
+          let arguments = proof_patterns(node.arguments, scope, names)
+          return arguments && node.with(arguments: arguments)
+        when AST::Spec::Call
+          if @definitions.written_type(node, scope.type_context.scopes)
+            let arguments = proof_patterns(node.arguments, scope, names)
+            return arguments && node.with(arguments: arguments)
           end
-          return arguments.size == node.arguments.size ? node.with(arguments: arguments) : nil
         end
         error("a pattern of `when` is a name, `nil`, a literal, `[]`, `rest + [last]`, `[first] + rest`, `n + 1`, or a value of a `data` with its fields, as `Entry(kind, amount)`", node.location)
         nil
+      end
+
+      # The patterns of the fields of a value of a `data`, or nil after an error
+      private def proof_patterns(fields :: frozen Array⟨AST::Spec::node⟩, scope :: SpecScope, names :: Hash⟨Symbol, bool⟩) → frozen Array⟨AST::Spec::node⟩ | nil
+        modifies self, names
+        decreases fields
+        let patterns = new Array⟨AST::Spec::node⟩()
+        fields.each do |field|
+          let pattern = proof_pattern(field, scope, names)
+          if pattern
+            patterns << pattern
+          end
+        end
+        patterns.size == fields.size ? patterns : nil
       end
 
       # `sequence + [element]`, or `[element] + sequence`, of the patterns, or nil where one of them has an error
@@ -4681,15 +4708,15 @@ module Parfe
           return [] :: frozen Array⟨DataField⟩
         end
         definition.fields.map do |field|
-          let family = "#{path.join("::")}.#{field.name}"
+          let family = field_family(path, field.name)
           @values.declare_family(new Family(name: family, type: field.type, mutable: false))
           new DataField(name: field.name, family: family, type: field.type, visibility: field.visibility)
         end
       end
 
-      private def data_value(node :: AST::Spec::Data, scope :: SpecScope, labels :: Shared::Table⟨frozen String, SMT::term⟩) → Bound?
+      # The value of the `data` of the type `written` with the fields `arguments`, at the location
+      private def data_value(written :: AST::Types::Name, arguments :: frozen Array⟨AST::Spec::node⟩, location :: Location, scope :: SpecScope, labels :: Shared::Table⟨frozen String, SMT::term⟩) → Bound?
         modifies self
-        let written = node.type
         let name = written.path.join("::")
         let created = @definitions.resolve(written, scope.type_context)
         if created.is_a?(Types::Invalid)
@@ -4723,15 +4750,15 @@ module Parfe
           return nil
         end
         let fields = data_fields(path)
-        unless fields.size == node.arguments.size
+        unless fields.size == arguments.size
           let listed = fields.map { |field| "`#{field.name}`" }.join(", ")
-          error("`#{name}` has #{fields.size} #{fields.size == 1 ? "field" : "fields"}: #{listed}", node.location)
+          error("`#{name}` has #{fields.size} #{fields.size == 1 ? "field" : "fields"}: #{listed}", location)
           return nil
         end
         @ghost_reads += 1
         let terms = new Array⟨SMT::term⟩()
         fields.each_with_index do |field, index|
-          let argument = node.arguments.fetch(index)
+          let argument = arguments.fetch(index)
           unless field.visibility == :public || inside
             error("the field `#{field.name}` of `#{name}` is #{field.visibility}", argument.location)
             return nil
@@ -4755,6 +4782,10 @@ module Parfe
         unless node.arguments.empty?
           error("`is` takes a class without type arguments", node.location)
           return nil
+        end
+        let model_data = @definitions.model_data_path(node, scope.type_context.scopes)
+        if model_data
+          return model_data.dup
         end
         let path = @definitions.environment.resolve(node.path, node.absolute, scope.type_context.scopes)
         let declaration = path ? @definitions.environment.declaration(path) : nil

@@ -564,8 +564,8 @@ module Parfe
       end
     end
 
-    # Whether the type has a type of the specifications in it, as `seq⟨T⟩`, itself, through its aliases, or in a field
-    # of a `data`, whose values only the contracts write then
+    # Whether the type has a type of the specifications in it, as `seq⟨T⟩` or a `model data`, itself, through its aliases,
+    # or in a field of a `data`, whose values only the contracts write then
     private def specification?(ty)
       specified?(ty, ::Hash.new(), ::Parfe::Signatures::DEPTH)
     end
@@ -588,6 +588,8 @@ module Parfe
         if aliased
           context = ::Parfe::TypeChecker::TypeContext.new(scopes: aliased.scopes, variables: aliased.type_parameters)
           found ||= specified?(@definitions.resolve(aliased.node.type, context), read, depth - 1)
+        elsif definition && definition.model_data
+          found = true
         elsif definition && definition.kind == :data
           definition.fields.each { |field| found ||= specified?(field.type, read, depth - 1) }
         else

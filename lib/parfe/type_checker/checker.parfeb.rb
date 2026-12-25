@@ -706,6 +706,11 @@ module Parfe
             statement.fields.each { |field| check_refinements(field.type, current_context, parameters, true, true) }
             check_field_defaults(statement.name, current_context)
             class_body(statement.name, statement.body, current_context)
+          when ::Parfe::AST::ModelDataNode
+            check_header(statement.name, statement.type_parameters, nil, current_context)
+            check_variance(statement, current_context)
+            parameters = statement.type_parameters.map { |parameter| parameter.name }
+            statement.fields.each { |field| check_refinements(field.type, current_context, parameters, true, true) }
           when ::Parfe::AST::DefNode
             if current_context.class_name
               check_signature(statement, current_context)
@@ -805,7 +810,7 @@ module Parfe
 
       # The type of the syntax in the code
       private def resolve(node, context)
-        resolved = @definitions.resolve(node, type_context(context))
+        resolved = @definitions.code_type(@definitions.resolve(node, type_context(context)), node.location)
         check_type_arguments(resolved, node.location)
         check_new_types(resolved, node.location, true)
         resolved
@@ -2077,6 +2082,9 @@ module Parfe
         when ::Parfe::AST::MeasureNode
           kind = node.rules ? "a least predicate".freeze : "a measure".freeze
           error("#{kind} is declared at the top of a file, or in the body of a module or a class", node.location)
+          ::Parfe::TypeChecker::Typed.new(type: nil_type, locals: locals)
+        when ::Parfe::AST::ModelDataNode
+          error("a `model data` is declared at the top of a file, or in the body of a module or a class".freeze, node.location)
           ::Parfe::TypeChecker::Typed.new(type: nil_type, locals: locals)
         when ::Parfe::AST::LemmaNode
           error("a lemma is declared at the top of a file, or in the body of a module or a class".freeze, node.location)

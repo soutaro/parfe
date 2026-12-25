@@ -88,6 +88,7 @@ module Parfe
       | InterfaceNode
       | DataNode
       | DataFieldNode
+      | ModelDataNode
       | TypeAliasNode
       | TypeParameterNode
       | DefNode
@@ -1265,6 +1266,38 @@ module Parfe
         ?type: Types::node,
         ?visibility: :private | :protected | :public,
         ?value: node?,
+        ?location: Location
+      ) -> self
+    end
+
+    # `model data subst(types :: map⟨Symbol, Integer⟩, size :: Integer)`: a value of the specifications with its fields,
+    # which the contracts write and the code does not. Its fields are public and have no default values.
+    class ModelDataNode < Data
+      attr_reader name: Symbol
+      attr_reader name_location: Location
+      attr_reader type_parameters: Array[TypeParameterNode]
+      attr_reader type_parameters_location: Location?
+      attr_reader fields: Array[DataFieldNode]
+      attr_reader fields_location: Location
+      attr_reader location: Location
+
+      def self.new: (
+        name: Symbol,
+        name_location: Location,
+        type_parameters: Array[TypeParameterNode],
+        ?type_parameters_location: Location?,
+        fields: Array[DataFieldNode],
+        fields_location: Location,
+        location: Location
+      ) -> ModelDataNode
+
+      def with: (
+        ?name: Symbol,
+        ?name_location: Location,
+        ?type_parameters: Array[TypeParameterNode],
+        ?type_parameters_location: Location?,
+        ?fields: Array[DataFieldNode],
+        ?fields_location: Location,
         ?location: Location
       ) -> self
     end

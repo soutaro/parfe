@@ -29,7 +29,7 @@ module Parfe
       | YieldNode | NewNode | AnnotationNode | AndNode | OrNode | ParenthesesNode | IfNode | ElseNode | UnlessNode
       | CaseNode | WhenNode | WhileNode | UntilNode | BreakNode | NextNode | ReturnNode | BeginNode | EnsureNode
       | RescueNode | RescueModifierNode | RactorNode | ClassNode | ModuleNode | InterfaceNode
-      | DataNode | DataFieldNode | TypeAliasNode | TypeParameterNode | DefNode
+      | DataNode | DataFieldNode | ModelDataNode | TypeAliasNode | TypeParameterNode | DefNode
       | ParametersNode | RequiredParameterNode | OptionalParameterNode | RestParameterNode
       | RequiredKeywordParameterNode | OptionalKeywordParameterNode | KeywordRestParameterNode | BlockParameterNode
       | ImportNode | ImportedNameNode | ImplementsNode | MixNode | SelfTypeNode | ExternNode | RequiresNode
@@ -462,6 +462,19 @@ module Parfe
       type :: Types::node,
       visibility :: :private | :protected | :public,
       value = nil :: node?,
+      location :: Location
+    )
+    end
+
+    # `model data subst(types :: map⟨Symbol, Integer⟩, size :: Integer)`: a value of the specifications with its fields,
+    # which the contracts write and the code does not. Its fields are public and have no default values.
+    data ModelDataNode(
+      name :: Symbol,
+      name_location :: Location,
+      type_parameters :: frozen Array⟨TypeParameterNode⟩,
+      type_parameters_location :: Location?,
+      fields :: frozen Array⟨DataFieldNode⟩,
+      fields_location :: Location,
       location :: Location
     )
     end

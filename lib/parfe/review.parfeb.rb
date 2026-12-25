@@ -208,7 +208,7 @@ module Parfe
 
       case node
       when ::Parfe::AST::ClassNode, ::Parfe::AST::ModuleNode, ::Parfe::AST::DataNode, ::Parfe::AST::InterfaceNode, ::Parfe::AST::ImportNode,
-        ::Parfe::AST::TypeAliasNode, ::Parfe::AST::MeasureNode, ::Parfe::AST::LemmaNode, ::Parfe::AST::ExternNode then true
+        ::Parfe::AST::TypeAliasNode, ::Parfe::AST::MeasureNode, ::Parfe::AST::LemmaNode, ::Parfe::AST::ModelDataNode, ::Parfe::AST::ExternNode then true
       else false
       end
     end

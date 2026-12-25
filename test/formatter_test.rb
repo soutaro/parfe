@@ -754,6 +754,49 @@ class FormatterTest < Minitest::Test
     INPUT
   end
 
+  def test_model_data
+    assert_format(<<~PARFE, <<~INPUT)
+      module Shop
+        # The types of the names
+        model data subst(types :: map⟨Symbol, Integer⟩, size :: Integer?) # Not in the Ruby
+
+        model data pair⟨A, B⟩(left :: A, right :: B)
+
+        model data place_of_the_reader(
+          rows :: seq⟨seq⟨text⟩⟩, # The rows before
+          row :: seq⟨text⟩
+        )
+
+        class Table
+          model data unit()
+
+          model types :: map⟨Symbol, Integer⟩
+        end
+
+        measure one → subst ≜ subst({}, pair⟨Integer, Symbol⟩(1, :x).left)
+      end
+    PARFE
+      module Shop
+        # The types of the names
+        model   data subst( types :: map⟨Symbol,Integer⟩,size  ::  Integer? ) # Not in the Ruby
+
+        model data pair⟨A,B⟩(
+          left :: A, right :: B)
+
+        model data place_of_the_reader(rows :: seq⟨seq⟨text⟩⟩, # The rows before
+          row :: seq⟨text⟩)
+
+        class Table
+          model data unit( )
+
+          model types :: map⟨Symbol, Integer⟩
+        end
+
+        measure one → subst ≜ subst({}, pair⟨Integer,Symbol⟩( 1, :x ).left)
+      end
+    INPUT
+  end
+
   def test_data_values
     assert_format(<<~PARFE, <<~INPUT)
       module Ledger

@@ -126,6 +126,38 @@ class SignaturesTest < Minitest::Test
     )
   end
 
+  # A `model data` is not in the RBS, and neither is a type alias that names one
+  def test_model_data
+    assert_rbs(
+      "tally.parfe" => [<<~PARFE, <<~RBS]
+        module Shop
+          model data tally(total :: Integer)
+
+          type counted = tally | nil
+
+          type id = Integer
+
+          class Tally < Object
+            model data step(by :: id)
+
+            model state :: tally
+
+            def total → id
+              ensures result = state.total
+          end
+        end
+      PARFE
+        module Shop
+          type id = Integer
+
+          class Tally < Object
+            def total: () -> id
+          end
+        end
+      RBS
+    )
+  end
+
   # The readers of a `data` with `new` and `with`, which take the fields as keywords, as Parfe does
   def test_data
     assert_rbs(

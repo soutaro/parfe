@@ -1357,6 +1357,11 @@ module Parfe
         declaration_body(header, node.body, node)
       when ::Parfe::AST::DataNode
         data_doc(node)
+      when ::Parfe::AST::ModelDataNode
+        concat(
+          "model data ".freeze, node.name.to_s, type_parameters_doc(node.type_parameters),
+          data_fields_doc(node.fields, node.fields_location.end_pos)
+        )
       when ::Parfe::AST::TypeAliasNode
         header = concat(visibility_doc(node.visibility), "type ".freeze, node.name.to_s, type_parameters_doc(node.type_parameters), " =".freeze)
         aliased = node.type
@@ -2066,10 +2071,11 @@ module Parfe
       expression(value, block ? ::Parfe::Formatter::BITAND : ::Parfe::Formatter::ASSIGNMENT)
     end
 
-    private def data_doc(node)
+    # The fields of a `data` or of a `model data` in parentheses, which end at `end_pos`
+    private def data_fields_doc(fields, end_pos); fields.freeze
 
 
-      fields = node_list("(".freeze, node.fields, ")".freeze, node.fields_location.end_pos) do |field|
+      node_list("(".freeze, fields, ")".freeze, end_pos) do |field|
         unless field.is_a?(::Parfe::AST::DataFieldNode)
           raise "a field of data is a DataFieldNode".freeze
         end
@@ -2077,6 +2083,12 @@ module Parfe
         value = default ? concat(" = ".freeze, default_value_doc(default, false)) : text("".freeze)
         concat(visibility_doc(field.visibility), field.name.to_s, value, " :: ".freeze, declared_type_doc(field.name, field.type))
       end
+    end
+
+    private def data_doc(node)
+
+
+      fields = data_fields_doc(node.fields, node.fields_location.end_pos)
       header = concat(visibility_doc(node.visibility), "data ".freeze, node.name.to_s, type_parameters_doc(node.type_parameters), fields)
       header = concat(header, header_comment(node.fields_location.end_line, first_position(node.body, node.location.end_pos)))
       statements = statements_doc(node.body, node.location.end_pos)
