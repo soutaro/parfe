@@ -6094,6 +6094,41 @@ class TypeCheckerTest < Minitest::Test
     PARFE
   end
 
+  def test_imports_of_what_is_declared_later
+    # The measures, the type aliases, and the lemmas of the modules that are written, or read, after the `import`,
+    # in the measures and the lemmas of its module too, which are declared with the scopes where they are written
+    assert_errors([], <<~PARFE)
+      module Runs
+        import Main::{twice, pair, twice_doubles}
+
+        measure both(p :: pair) → Integer ≜ twice(p.left) + twice(p.right)
+
+        lemma both_doubles: ∀ p :: pair. both(p) = 2 * (p.left + p.right)
+          assert twice(p.left) = 2 * p.left by twice_doubles(p.left)
+          assert twice(p.right) = 2 * p.right by twice_doubles(p.right)
+          show both(p) = 2 * (p.left + p.right)
+        end
+
+        class Runner
+          def run(n :: Integer, p :: pair) → Integer
+            ensures result = twice(n)
+            assert twice(n) = 2 * n by twice_doubles(n)
+            n + n
+          end
+        end
+      end
+
+      module Main
+        data Pair(left :: Integer, right :: Integer)
+        end
+        type pair = Pair
+        measure twice(x :: Integer) → Integer ≜ x + x
+        lemma twice_doubles: ∀ x :: Integer. twice(x) = 2 * x
+        end
+      end
+    PARFE
+  end
+
   def test_measure_rejects
     errors = check(<<~PARFE)
       data Entry(kind :: :deposit | :withdrawal, amount :: Integer)

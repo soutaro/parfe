@@ -596,7 +596,8 @@ module Parfe
         ([::Parfe::Environment::Scope.new(namespace: name.dup, imports: {}.freeze)].freeze + scopes).freeze
       end
 
-      # `import A::B` adds `B` to the innermost scope
+      # `import A::B` adds `B` to the innermost scope. A type alias, a measure, or a lemma can be declared after the
+      # `import` is read, in a later file, so the environment says that there is one of the path
       def with_import(node, scopes); scopes.freeze
         names, absolute = constant_names(node.namespace)
         base = @environment.resolve(names, absolute, scopes)
@@ -606,7 +607,7 @@ module Parfe
         imports = scopes.fetch(0).imports.dup
         node.names.each do |imported|
           path = (base + [imported.name].freeze).freeze
-          if @environment.declaration(path) || @aliases.key?(path) || @measures.key?(path) || @lemmas.key?(path)
+          if @environment.declaration(path) || @environment.erased?(path)
             imports[imported.alias_name || imported.name] = path
           end
         end

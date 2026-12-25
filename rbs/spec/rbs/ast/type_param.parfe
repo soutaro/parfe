@@ -1,5 +1,132 @@
 module RBS
   module AST
+    import Types::substituted_optional
+
+    # Whether `q` is the type parameter `p` with the name, and with the types of a substitution in its bounds and its
+    # default type
+    measure renamed_type_param(p :: TypeParam, q :: TypeParam, name :: Symbol, m :: map⟨Symbol, Types::t⟩, of_instance :: Types::t?, of_class :: Types::t?) → bool ≜
+      q.name = name ∧
+        q.variance = p.variance ∧
+        q.location = p.location ∧
+        q.unchecked = p.unchecked ∧
+        substituted_optional(p.upper_bound_type, q.upper_bound_type, m, of_instance, of_class) ∧
+        substituted_optional(p.lower_bound_type, q.lower_bound_type, m, of_instance, of_class) ∧
+        substituted_optional(p.default_type, q.default_type, m, of_instance, of_class)
+
+    # Whether `q` is the type parameter `p` with the types of a substitution in its bounds and its default type
+    measure substituted_type_param(p :: TypeParam, q :: TypeParam, m :: map⟨Symbol, Types::t⟩, of_instance :: Types::t?, of_class :: Types::t?) → bool ≜
+      renamed_type_param(p, q, p.name, m, of_instance, of_class)
+
+    # The type variables of the new names for the names of the first `n` type parameters
+    measure renaming(ps :: seq⟨TypeParam⟩, new_names :: seq⟨Symbol⟩, n :: Integer) → map⟨Symbol, Types::t⟩ ≜
+      if n ≤ 0 ∨ n > ps.size ∨ n > new_names.size
+        then {}
+        else renaming(ps, new_names, n - 1) + {ps[n - 1].name => Types::Variable(
+          new_names[n - 1],
+          nil
+        )}
+      decreases n
+
+    # The same of the first `n` type parameters of two arrays
+    measure substituted_type_params(ps :: frozen Array⟨TypeParam⟩, qs :: frozen Array⟨TypeParam⟩, n :: Integer, m :: map⟨Symbol, Types::t⟩, of_instance :: Types::t?, of_class :: Types::t?) → bool ≜
+      if n ≤ 0 ∨ n > ps.size ∨ n > qs.size
+        then n ≤ 0
+        else substituted_type_params(ps, qs, n - 1, m, of_instance, of_class) ∧
+          substituted_type_param(ps->elements[n - 1], qs->elements[n - 1], m, of_instance, of_class)
+      decreases n
+
+    # The number of the first `n` type parameters without a default type
+    measure required_count(ps :: seq⟨TypeParam⟩, n :: Integer) → Integer ≜
+      if n ≤ 0 ∨ n > ps.size
+        then 0
+        else required_count(ps, n - 1) + (if ps[n - 1].default_type = nil then 1 else 0)
+      decreases n
+
+    # Where the argument of the type parameter at `i` is: those without a default type take the first arguments, in
+    # their order, and those with one the arguments after them
+    measure argument_index(ps :: seq⟨TypeParam⟩, i :: Integer) → Integer ≜
+      if ps[i].default_type = nil
+        then required_count(ps, i)
+        else required_count(ps, ps.size) + (i - required_count(ps, i))
+
+    # The types of those of the first `n` type parameters that have no default type: their arguments, and `untyped` of
+    # one without an argument
+    measure required_types(ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩, n :: Integer) → map⟨Symbol, Types::t⟩ ≜
+      if n ≤ 0 ∨ n > ps.size
+        then {}
+        else let p = ps[n - 1] in
+          let i = argument_index(ps, n - 1) in
+          if p.default_type ≠ nil
+            then required_types(ps, args, n - 1)
+            else required_types(ps, args, n - 1) + {p.name => (if i < args.size
+              then args[i]
+              else Types::Bases::Any(nil, false))}
+      decreases n
+
+    # The types of `m` with the arguments of those of the first `n` type parameters that have a default type and an
+    # argument
+    measure given_types(ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩, m :: map⟨Symbol, Types::t⟩, n :: Integer) → map⟨Symbol, Types::t⟩ ≜
+      if n ≤ 0 ∨ n > ps.size
+        then m
+        else let p = ps[n - 1] in
+          let i = argument_index(ps, n - 1) in
+          if p.default_type ≠ nil ∧ i < args.size
+            then given_types(ps, args, m, n - 1) + {p.name => args[i]}
+            else given_types(ps, args, m, n - 1)
+      decreases n
+
+    # The types of `m` with `untyped` for those of the first `n` type parameters that have a default type
+    measure untyped_defaults(ps :: seq⟨TypeParam⟩, m :: map⟨Symbol, Types::t⟩, n :: Integer) → map⟨Symbol, Types::t⟩ ≜
+      if n ≤ 0 ∨ n > ps.size
+        then m
+        else if ps[n - 1].default_type ≠ nil
+          then untyped_defaults(ps, m, n - 1) + {ps[n - 1].name => Types::Bases::Any(nil, false)}
+          else untyped_defaults(ps, m, n - 1)
+      decreases n
+
+    # The types that the default type of a type parameter is written with, where an application gives it no argument:
+    # the arguments of the type parameters without a default type, and `untyped` for the others
+    measure default_scope(ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩) → map⟨Symbol, Types::t⟩ ≜
+      untyped_defaults(ps, required_types(ps, args, ps.size), ps.size)
+
+    # Whether `m` is `m0` with the default types of those of the first `n` type parameters that have one and no
+    # argument, with the types of `scope` in them, one after another, so the last of a name is the type of the name.
+    # Nothing is said of the names of `ignored`, which the type parameters after them give
+    measure defaulted(ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩, n :: Integer, m0 :: map⟨Symbol, Types::t⟩, m :: map⟨Symbol, Types::t⟩, scope :: map⟨Symbol, Types::t⟩, ignored :: set⟨Symbol⟩) → bool ≜
+      if n ≤ 0 ∨ n > ps.size
+        then m - ignored = m0 - ignored
+        else let p = ps[n - 1] in
+          if p.default_type ≠ nil ∧ argument_index(ps, n - 1) ≥ args.size
+            then (p.name ∈ ignored ∨
+              substituted_optional(p.default_type, m[p.name], scope, nil, nil)) ∧
+              defaulted(ps, args, n - 1, m0, m, scope, ignored ∪ {p.name})
+            else defaulted(ps, args, n - 1, m0, m, scope, ignored)
+      decreases n
+
+    # Whether `m` is the types of an application of the arguments to the type parameters: the arguments, `untyped` of a
+    # type parameter without an argument and a default type, and the default types of the others
+    measure applied(ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩, m :: map⟨Symbol, Types::t⟩) → bool ≜
+      defaulted(
+        ps,
+        args,
+        ps.size,
+        given_types(ps, args, required_types(ps, args, ps.size), ps.size),
+        m,
+        default_scope(ps, args),
+        ∅
+      )
+
+    # Whether the first `n` of `rs` are the arguments of the type parameters, or `untyped` of a type parameter without
+    # an argument and a default type
+    measure normalized(ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩, rs :: seq⟨Types::t⟩, n :: Integer) → bool ≜
+      if n ≤ 0 ∨ n > ps.size ∨ n > rs.size
+        then n ≤ 0
+        else normalized(ps, args, rs, n - 1) ∧
+          (if n - 1 < args.size
+            then rs[n - 1] = args[n - 1]
+            else ps[n - 1].default_type = nil ⇒ rs[n - 1] = Types::Bases::Any(nil, false))
+      decreases n
+
     # A type parameter of a class, a module, an interface, a type alias, or a method, as `unchecked out T < Bound = Default`
     data TypeParam(
       name :: Symbol,
@@ -77,9 +204,14 @@ module RBS
       ) → fresh Array⟨TypeParam⟩
         ensures result.size = params.size
         ensures ∀ i ∈ 0...params.size.
-          result->elements[i].name = new_names->elements[i] ∧
-            result->elements[i].variance = params->elements[i].variance ∧
-            result->elements[i].unchecked = params->elements[i].unchecked
+          renamed_type_param(
+            params->elements[i],
+            result->elements[i],
+            new_names->elements[i],
+            renaming(params->elements, new_names->elements, params.size),
+            nil,
+            nil
+          )
 
       # The substitution of the arguments for the parameters, with the default types of those without an argument, and
       # `untyped` for a parameter without an argument and a default type, or nil where there are no parameters
@@ -88,6 +220,10 @@ module RBS
         args :: view Array⟨Types::t⟩
       ) → Substitution?
         ensures result = nil ⇔ params.size = 0
+        ensures result ≠ nil ⇒
+          result.instance_type′ = nil ∧
+            result.class_type′ = nil ∧
+            applied(params->elements, args->elements, result->mapping′)
 
       # The arguments with the default types of the parameters without an argument, or the arguments themselves where
       # they are too few or too many
@@ -95,7 +231,13 @@ module RBS
         params :: view Array⟨TypeParam⟩,
         args :: view Array⟨Types::t⟩
       ) → view Array⟨Types::t⟩
-        ensures result.size = args.size ∨ result.size = params.size
+        ensures params.size = 0 ∨
+          ¬(required_count(params->elements, params.size) ≤ args.size ≤ params.size) ⇒
+          result = args
+        ensures params.size > 0 ∧
+          required_count(params->elements, params.size) ≤ args.size ≤ params.size ⇒
+          result.size′ = params.size ∧
+            normalized(params->elements, args->elements, result->elements′, params.size)
 
       # The parameters whose default types have a type variable of a parameter with a default type, or nil where there
       # is none

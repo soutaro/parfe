@@ -2,6 +2,109 @@
 
 module RBS
   module AST
+    import Types::{substituted_optional, same_optional}
+
+    # The first type parameters of an array are those of another with the types of a substitution, where each is
+    lemma substituted_type_params_each: ∀ ps, qs :: frozen Array⟨TypeParam⟩, n :: Integer,
+        m :: map⟨Symbol, Types::t⟩, of_instance, of_class :: Types::t?.
+      0 ≤ n ≤ ps.size ∧
+      n ≤ qs.size ∧
+      (∀ i ∈ 0...n.
+        substituted_type_param(ps->elements[i], qs->elements[i], m, of_instance, of_class)) ⇒
+        substituted_type_params(ps, qs, n, m, of_instance, of_class)
+      decreases n
+      if n > 0
+        assert substituted_type_params(ps, qs, n - 1, m, of_instance, of_class)
+          by substituted_type_params_each(ps, qs, n - 1, m, of_instance, of_class)
+        assert substituted_type_param(
+          ps->elements[n - 1],
+          qs->elements[n - 1],
+          m,
+          of_instance,
+          of_class
+        )
+        show substituted_type_params(ps, qs, n, m, of_instance, of_class)
+      else
+        show substituted_type_params(ps, qs, n, m, of_instance, of_class)
+      end
+    end
+
+    # A substitution of no type gives the type parameters themselves
+    lemma same_type_params: ∀ ps :: frozen Array⟨TypeParam⟩, n :: Integer,
+        m :: map⟨Symbol, Types::t⟩.
+      m = {} ∧ 0 ≤ n ≤ ps.size ⇒ substituted_type_params(ps, ps, n, m, nil, nil)
+      decreases n
+      if n > 0
+        assert substituted_type_params(ps, ps, n - 1, m, nil, nil) by same_type_params(ps, n - 1, m)
+        let p = ps->elements[n - 1]
+        assert substituted_optional(p.upper_bound_type, p.upper_bound_type, m, nil, nil)
+          by same_optional(p.upper_bound_type, m)
+        assert substituted_optional(p.lower_bound_type, p.lower_bound_type, m, nil, nil)
+          by same_optional(p.lower_bound_type, m)
+        assert substituted_optional(p.default_type, p.default_type, m, nil, nil)
+          by same_optional(p.default_type, m)
+        show substituted_type_params(ps, ps, n, m, nil, nil)
+      else
+        show substituted_type_params(ps, ps, n, m, nil, nil)
+      end
+    end
+
+    # The default type of another type parameter keeps what the default types before it gave the other names
+    lemma defaulted_added: ∀ ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩, n :: Integer,
+        m0, m, scope :: map⟨Symbol, Types::t⟩, ignored :: set⟨Symbol⟩, x :: Symbol, r :: Types::t.
+      0 ≤ n ≤ ps.size ∧ defaulted(ps, args, n, m0, m, scope, ignored) ⇒
+        defaulted(ps, args, n, m0, m + {x => r}, scope, ignored ∪ {x})
+      decreases n
+      if n > 0
+        if ps[n - 1].default_type ≠ nil ∧ argument_index(ps, n - 1) ≥ args.size
+          assert defaulted(
+            ps,
+            args,
+            n - 1,
+            m0,
+            m + {x => r},
+            scope,
+            ignored ∪ {ps[n - 1].name} ∪ {x}
+          )
+            by defaulted_added(ps, args, n - 1, m0, m, scope, ignored ∪ {ps[n - 1].name}, x, r)
+          show defaulted(ps, args, n, m0, m + {x => r}, scope, ignored ∪ {x})
+        else
+          assert defaulted(ps, args, n - 1, m0, m + {x => r}, scope, ignored ∪ {x})
+            by defaulted_added(ps, args, n - 1, m0, m, scope, ignored, x, r)
+          show defaulted(ps, args, n, m0, m + {x => r}, scope, ignored ∪ {x})
+        end
+      else
+        show defaulted(ps, args, n, m0, m + {x => r}, scope, ignored ∪ {x})
+      end
+    end
+
+    # Whether `m` is the types of the arguments with the default types of those of the first `n` type parameters
+    # that have one and no argument, as `applied` says of all of them
+    measure defaults_added(ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩, n :: Integer, m :: map⟨Symbol, Types::t⟩, ignored :: set⟨Symbol⟩) → bool ≜
+      defaulted(
+        ps,
+        args,
+        n,
+        given_types(ps, args, required_types(ps, args, ps.size), ps.size),
+        m,
+        default_scope(ps, args),
+        ignored
+      )
+
+    # One more type keeps what is said of those before it
+    lemma normalized_added: ∀ ps :: seq⟨TypeParam⟩, args, rs :: seq⟨Types::t⟩, n :: Integer,
+        r :: Types::t.
+      0 ≤ n ≤ rs.size ∧ normalized(ps, args, rs, n) ⇒ normalized(ps, args, rs + [r], n)
+      decreases n
+      if n > 0 ∧ n ≤ ps.size
+        assert normalized(ps, args, rs + [r], n - 1) by normalized_added(ps, args, rs, n - 1, r)
+        assert (rs + [r])[n - 1] = rs[n - 1]
+        show normalized(ps, args, rs + [r], n)
+      else
+        show normalized(ps, args, rs + [r], n)
+      end
+    end
+
     class TypeParam
       def upper_bound
         let bound = upper_bound_type
@@ -122,33 +225,60 @@ module RBS
 
       def self.rename(params, new_names:)
         raise unless params.size == new_names.size
-        let variables = new Array⟨Types::t⟩
-        new_names.each do |new_name|
-          variables << new Types::Variable(name: new_name, location: nil)
+        let subst = new Substitution
+        var count = 0
+        while count < params.size
+          invariant 0 ≤ count ≤ params.size ∧ subst.instance_type = nil ∧ subst.class_type = nil
+          invariant subst->mapping = renaming(params->elements, new_names->elements, count)
+          decreases params.size - count
+          subst.add(
+            from: params.fetch(count).name,
+            to: new Types::Variable(name: new_names.fetch(count), location: nil)
+          )
+          count += 1
         end
-        let subst = Substitution.build(params.map { |param| param.name }, variables)
         let renamed = new Array⟨TypeParam⟩
         var index = 0
         while index < params.size
           invariant 0 ≤ index ≤ params.size ∧ renamed.size = index
           invariant ∀ i ∈ 0...index.
-            renamed->elements[i].name = new_names->elements[i] ∧
-              renamed->elements[i].variance = params->elements[i].variance ∧
-              renamed->elements[i].unchecked = params->elements[i].unchecked
+            renamed_type_param(
+              params->elements[i],
+              renamed->elements[i],
+              new_names->elements[i],
+              subst->mapping,
+              nil,
+              nil
+            )
           decreases params.size - index
           let param = params.fetch(index)
-          let upper = param.upper_bound_type
-          let lower = param.lower_bound_type
-          let default = param.default_type
-          renamed << new TypeParam(
+          let upper_bound = param.upper_bound_type
+          var upper = nil :: Types::t?
+          upper = upper_bound.sub(subst) if upper_bound
+          let lower_bound = param.lower_bound_type
+          var lower = nil :: Types::t?
+          lower = lower_bound.sub(subst) if lower_bound
+          let default_type = param.default_type
+          var default = nil :: Types::t?
+          default = default_type.sub(subst) if default_type
+          let made = new TypeParam(
             name: new_names.fetch(index),
             variance: param.variance,
-            upper_bound_type: upper ? upper.map_type { |ty| ty.sub(subst) } : nil,
-            lower_bound_type: lower ? lower.map_type { |ty| ty.sub(subst) } : nil,
-            default_type: default ? default.map_type { |ty| ty.sub(subst) } : nil,
+            upper_bound_type: upper,
+            lower_bound_type: lower,
+            default_type: default,
             location: param.location,
             unchecked: param.unchecked
           )
+          assert renamed_type_param(
+            param,
+            made,
+            new_names->elements[index],
+            subst->mapping,
+            nil,
+            nil
+          )
+          renamed << made
           index += 1
         end
         renamed
@@ -156,55 +286,188 @@ module RBS
 
       def self.application(params, args)
         return nil if params.empty?
-        let required_params = params.select { |param| param.default_type.nil? }
-        let optional_params = params.reject { |param| param.default_type.nil? }
         let param_subst = new Substitution
         let app_subst = new Substitution
-        required_params.each_with_index do |param, index|
-          let arg = args[index] || new Types::Bases::Any(location: nil)
-          param_subst.add(from: param.name, to: arg)
-          app_subst.add(from: param.name, to: arg)
-        end
-        optional_params.each do |param|
-          param_subst.add(from: param.name, to: new Types::Bases::Any(location: nil))
-        end
-        optional_params.each_with_index do |param, index|
-          let arg = args[required_params.size + index]
-          if arg
+        # The type parameters without a default type take the first arguments
+        var index = 0
+        var required = 0
+        while index < params.size
+          invariant 0 ≤ index ≤ params.size ∧
+            0 ≤ required ≤ index ∧
+            required = required_count(params->elements, index)
+          invariant param_subst.instance_type = nil ∧ param_subst.class_type = nil
+          invariant app_subst.instance_type = nil ∧ app_subst.class_type = nil
+          invariant param_subst->mapping = required_types(params->elements, args->elements, index)
+          invariant app_subst->mapping = required_types(params->elements, args->elements, index)
+          decreases params.size - index
+          let param = params.fetch(index)
+          if param.default_type.nil?
+            var arg = new Types::Bases::Any(location: nil) :: Types::t
+            arg = args.fetch(required) if required < args.size
+            param_subst.add(from: param.name, to: arg)
             app_subst.add(from: param.name, to: arg)
-          else
-            let default = param.default_type
-            raise unless default
-            app_subst.add(from: param.name, to: default.sub(param_subst))
+            required += 1
           end
+          index += 1
         end
+        # The others are `untyped` in the default types, and take the arguments after those
+        index = 0
+        var optional = 0
+        while index < params.size
+          invariant 0 ≤ index ≤ params.size ∧ 0 ≤ required ∧ 0 ≤ optional ≤ index
+          invariant optional = index - required_count(params->elements, index)
+          invariant required = required_count(params->elements, params.size)
+          invariant param_subst.instance_type = nil ∧ param_subst.class_type = nil
+          invariant app_subst.instance_type = nil ∧ app_subst.class_type = nil
+          invariant param_subst->mapping = untyped_defaults(
+            params->elements,
+            required_types(params->elements, args->elements, params.size),
+            index
+          )
+          invariant app_subst->mapping = given_types(
+            params->elements,
+            args->elements,
+            required_types(params->elements, args->elements, params.size),
+            index
+          )
+          decreases params.size - index
+          let param = params.fetch(index)
+          unless param.default_type.nil?
+            param_subst.add(from: param.name, to: new Types::Bases::Any(location: nil))
+            if required + optional < args.size
+              app_subst.add(from: param.name, to: args.fetch(required + optional))
+            end
+            optional += 1
+          end
+          index += 1
+        end
+        # Those without an argument take their default types, which are after the arguments
+        index = 0
+        optional = 0
+        while index < params.size
+          invariant 0 ≤ index ≤ params.size ∧ 0 ≤ required ∧ 0 ≤ optional ≤ index
+          invariant optional = index - required_count(params->elements, index)
+          invariant required = required_count(params->elements, params.size)
+          invariant app_subst.instance_type = nil ∧ app_subst.class_type = nil
+          invariant param_subst->mapping = default_scope(params->elements, args->elements)
+          invariant defaults_added(params->elements, args->elements, index, app_subst->mapping, ∅)
+          decreases params.size - index
+          let param = params.fetch(index)
+          let default = param.default_type
+          if default
+            if required + optional >= args.size
+              let ty = default.sub(param_subst)
+              assert substituted_optional(
+                param.default_type,
+                ty,
+                default_scope(params->elements, args->elements),
+                nil,
+                nil
+              )
+              assert defaults_added(
+                params->elements,
+                args->elements,
+                index,
+                app_subst->mapping + {param.name => ty},
+                {param.name}
+              )
+                by defaulted_added(
+                  params->elements,
+                  args->elements,
+                  index,
+                  given_types(
+                    params->elements,
+                    args->elements,
+                    required_types(params->elements, args->elements, params.size),
+                    params.size
+                  ),
+                  app_subst->mapping,
+                  default_scope(params->elements, args->elements),
+                  ∅,
+                  param.name,
+                  ty
+                )
+              app_subst.add(from: param.name, to: ty)
+              assert defaults_added(
+                params->elements,
+                args->elements,
+                index,
+                app_subst->mapping,
+                ∅ ∪ {param.name}
+              )
+              assert defaults_added(
+                params->elements,
+                args->elements,
+                index + 1,
+                app_subst->mapping,
+                ∅
+              )
+            else
+              assert argument_index(params->elements, index) < args.size
+              assert defaults_added(
+                params->elements,
+                args->elements,
+                index + 1,
+                app_subst->mapping,
+                ∅
+              )
+            end
+            optional += 1
+          else
+            assert defaults_added(
+              params->elements,
+              args->elements,
+              index + 1,
+              app_subst->mapping,
+              ∅
+            )
+          end
+          index += 1
+        end
+        assert applied(params->elements, args->elements, app_subst->mapping)
         app_subst
+      end
+
+      # The number of the type parameters without a default type
+      private def self.required_size(params :: view Array⟨TypeParam⟩) → Integer
+        ensures result = required_count(params->elements, params.size)
+        var count = 0
+        var index = 0
+        while index < params.size
+          invariant 0 ≤ index ≤ params.size ∧ count = required_count(params->elements, index)
+          decreases params.size - index
+          count += 1 if params.fetch(index).default_type.nil?
+          index += 1
+        end
+        count
       end
 
       def self.normalize_args(params, args)
         let app = application(params, args)
         return args unless app
-        let min_count = params.count { |param| param.default_type.nil? }
+        let min_count = required_size(params)
         return args unless min_count <= args.size && args.size <= params.size
-        let normalized = new Array⟨Types::t⟩
+        let out = new Array⟨Types::t⟩
         var index = 0
         while index < params.size
-          invariant 0 ≤ index ≤ params.size ∧ normalized.size = index
+          invariant 0 ≤ index ≤ params.size ∧ out.size = index
+          invariant normalized(params->elements, args->elements, out->elements, index)
           decreases params.size - index
-          let arg = args[index]
-          if arg
-            normalized << arg
+          let before = out.dup.freeze
+          assert normalized(params->elements, args->elements, before->elements, index)
+          var ty = new Types::Bases::Any(location: nil) :: Types::t
+          if index < args.size
+            ty = args.fetch(index)
           else
             let default = params.fetch(index).default_type
-            normalized << (if default
-              default.sub(app)
-            else
-              new Types::Bases::Any(location: nil)
-            end)
+            ty = default.sub(app) if default
           end
+          out << ty
+          assert normalized(params->elements, args->elements, before->elements + [ty], index)
+            by normalized_added(params->elements, args->elements, before->elements, index, ty)
           index += 1
         end
-        normalized
+        out
       end
 
       def self.validate(type_params)

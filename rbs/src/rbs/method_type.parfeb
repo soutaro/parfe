@@ -1,6 +1,9 @@
 # shareable_constant_value: literal
 
 module RBS
+  import AST::{substituted_type_param, substituted_type_params, substituted_type_params_each, same_type_params}
+  import Types::{substituted_function, substituted_block, substituted_optional, same_function, same_block}
+
   class MethodType
     def ==(other)
       case other
@@ -12,19 +15,98 @@ module RBS
     end
 
     def sub(s)
-      let sub = s.without(*type_param_names)
-      return self if sub.empty?
+      let names = type_param_names
+      let sub = s.except(names)
+      if sub.empty?
+        assert substituted_type_params(
+          type_params,
+          type_params,
+          type_params.size,
+          sub->mapping,
+          nil,
+          nil
+        )
+          by same_type_params(type_params, type_params.size, sub->mapping)
+        assert substituted_function(self.type, self.type, sub->mapping, nil, nil)
+          by same_function(self.type, sub->mapping)
+        assert substituted_block(block, block, sub->mapping, nil, nil)
+          by same_block(block, sub->mapping)
+        return self
+      end
       let block = self.block
       var substituted = nil :: Types::Block?
       substituted = block.sub(sub) if block
       new MethodType(
-        type_params: type_params.map do |param|
-          param.map_type { |bound| bound.map_type { |ty| ty.sub(sub) } }
-        end,
+        type_params: substituted_params(sub),
         type: self.type.sub(sub),
         block: substituted,
         location: location
       )
+    end
+
+    # The type parameters with the types of a substitution in their bounds and their default types
+    private def substituted_params(s :: Substitution) → frozen Array⟨AST::TypeParam⟩
+      ensures result.size = type_params.size
+      ensures substituted_type_params(
+        type_params,
+        result,
+        type_params.size,
+        s->mapping,
+        s.instance_type,
+        s.class_type
+      )
+      let out = new Array⟨AST::TypeParam⟩
+      var index = 0
+      while index < type_params.size
+        invariant 0 ≤ index ≤ type_params.size ∧ out.size = index
+        invariant ∀ i ∈ 0...index.
+          substituted_type_param(
+            type_params->elements[i],
+            out->elements[i],
+            s->mapping,
+            s.instance_type,
+            s.class_type
+          )
+        decreases type_params.size - index
+        let param = type_params.fetch(index)
+        let upper_bound = param.upper_bound_type
+        var upper = nil :: Types::t?
+        upper = upper_bound.sub(s) if upper_bound
+        let lower_bound = param.lower_bound_type
+        var lower = nil :: Types::t?
+        lower = lower_bound.sub(s) if lower_bound
+        let default_type = param.default_type
+        var default = nil :: Types::t?
+        default = default_type.sub(s) if default_type
+        out << new AST::TypeParam(
+          name: param.name,
+          variance: param.variance,
+          upper_bound_type: upper,
+          lower_bound_type: lower,
+          default_type: default,
+          location: param.location,
+          unchecked: param.unchecked
+        )
+        index += 1
+      end
+      let made = (out :: frozen Array⟨AST::TypeParam⟩)
+      assert substituted_type_params(
+        type_params,
+        made,
+        type_params.size,
+        s->mapping,
+        s.instance_type,
+        s.class_type
+      )
+        by substituted_type_params_each(
+          type_params,
+          made,
+          type_params.size,
+          s->mapping,
+          s.instance_type,
+          s.class_type
+        )
+      made
     end
 
     def free_variables(set)
