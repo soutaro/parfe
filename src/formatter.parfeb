@@ -1510,11 +1510,7 @@ module Parfe
         )
         parenthesize(doc, ::Parfe::Formatter::SPEC_QUANTIFIER, min)
       when ::Parfe::AST::Spec::Let
-        let doc = group(
-          "let #{node.name} = ", spec_doc(node.value, ::Parfe::Formatter::SPEC_SUM), " in",
-          nest(line, spec_doc(node.body, ::Parfe::Formatter::SPEC_QUANTIFIER))
-        )
-        parenthesize(doc, ::Parfe::Formatter::SPEC_QUANTIFIER, min)
+        parenthesize(group(nest(let_doc(node, false))), ::Parfe::Formatter::SPEC_QUANTIFIER, min)
       when ::Parfe::AST::Spec::Binary
         spec_binary_doc(node, min)
       when ::Parfe::AST::Spec::Unary
@@ -1843,8 +1839,24 @@ module Parfe
       if node.is_a?(::Parfe::AST::Spec::Binary) && node.operator == :"⇒"
         return group(conjunction_doc(node.left, ::Parfe::Formatter::SPEC_OR), " ⇒", nest(line, conjunction_doc(node.right, ::Parfe::Formatter::SPEC_IMPLIES)))
       end
+      if node.is_a?(::Parfe::AST::Spec::Let)
+        return group(let_doc(node, true))
+      end
       # `∀` after the name of a lemma has its variables, so the one of a formula is in parentheses where it has none
       conjunction_doc(node, closed && node.is_a?(::Parfe::AST::Spec::Quantifier) ? ::Parfe::Formatter::SPEC_IFF : ::Parfe::Formatter::SPEC_QUANTIFIER)
+    end
+
+    # `let x = e in φ`, which breaks its line after `in`, where each `let` of `let x = e in let y = f in φ` has a line
+    # in one column with `φ`. `statement` is whether it is the statement of a lemma.
+    private def let_doc(node :: AST::Spec::Let, statement :: bool) → Doc::doc
+      decreases node, 0
+      modifies self
+      let head = concat("let #{node.name} = ", spec_doc(node.value, ::Parfe::Formatter::SPEC_SUM), " in")
+      let body = node.body
+      if body.is_a?(::Parfe::AST::Spec::Let)
+        return concat(head, line, let_doc(body, statement))
+      end
+      concat(head, line, statement ? lemma_statement_doc(body, false) : conjunction_doc(body, ::Parfe::Formatter::SPEC_QUANTIFIER))
     end
 
     # `φ ∧ ψ`, whose operands are in one column where its lines break
