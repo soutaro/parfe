@@ -1169,6 +1169,27 @@ class FormatterTest < Minitest::Test
 
   # The statement of a lemma is in the line of its name, or breaks its lines after the variables, after `⇒`, and then
   # after `∧`, with what the lemma requires in one column and what it shows in another
+  # Each `let` has a line in one column with the formula after them, where the lines break
+  def test_let
+    assert_formatted(<<~PARFE)
+      lemma smaller: ∀ first_number :: Integer, second_number :: Integer.
+        let total = first_number + second_number in
+        let twice = total * 2 in
+        first_number > 0 ∧ second_number > 0 ⇒ twice > first_number ∧ twice > second_number
+      end
+
+      class Cart
+        def add(item :: Item) → void
+          requires let price = item.price in 0 ≤ price ≤ limit
+          ensures  ∀ x ∈ domain(result). let ty = Variable(x, nil) in result.apply(ty) = apply(ty)
+          ensures  let mapping = outer(type_parameters, substitution->mapping) in
+            substituted_function(self.type, result.type, mapping, substitution.instance_type) ∧
+            substituted_block(block, result.block, mapping, substitution.instance_type)
+        end
+      end
+    PARFE
+  end
+
   def test_statements_of_lemmas
     assert_format(<<~PARFE, <<~INPUT)
       lemma parsed: ∀ s :: seq⟨Integer⟩. decoded(parse(s, 0)) = s
