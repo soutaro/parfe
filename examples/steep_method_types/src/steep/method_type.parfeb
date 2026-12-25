@@ -2,6 +2,7 @@ import Steep::Params::{params_covers, params_united, params_intersected, params_
 import Steep::Params::{params_covers_itself, params_covers_accepts, params_union_covers, params_union_least}
 import Steep::Params::{params_intersection_covered, params_intersection_greatest}
 import Steep::Params::{params_intersection_accepts, params_apart_none, params_apart_calls}
+import Steep::Params::{params_overloaded, params_overload_covers}
 
 module Steep
   class MethodType
@@ -145,6 +146,93 @@ module Steep
       else
         show ¬subtype(l, b)
       end
+    end
+
+    lemma overload_accepts(a, b, r, args, names, block)
+      assert params_covers(r.type.params, a.type.params) ∧
+        params_covers(r.type.params, b.type.params)
+        by params_overload_covers(a.type.params, b.type.params, r.type.params)
+      if accepts(a, args, names, block)
+        assert params_accepts(r.type.params, args, names)
+          by params_covers_accepts(r.type.params, a.type.params, args, names)
+        show accepts(r, args, names, block)
+      else
+        assert params_accepts(r.type.params, args, names)
+          by params_covers_accepts(r.type.params, b.type.params, args, names)
+        show accepts(r, args, names, block)
+      end
+    end
+
+    lemma overload_yields(a, b, r, args, names)
+      if r.block ≠ nil
+        assert params_covers(r.block.type.params, a.block.type.params) ∧
+          params_covers(r.block.type.params, b.block.type.params)
+          by params_overload_covers(a.block.type.params, b.block.type.params, r.block.type.params)
+        if params_accepts(a.block.type.params, args, names)
+          show r.block ≠ nil ∧ params_accepts(r.block.type.params, args, names)
+            by params_covers_accepts(r.block.type.params, a.block.type.params, args, names)
+        else
+          show r.block ≠ nil ∧ params_accepts(r.block.type.params, args, names)
+            by params_covers_accepts(r.block.type.params, b.block.type.params, args, names)
+        end
+      else
+        show false
+      end
+    end
+
+    lemma overload_below(a, b, r)
+      assert params_covers(r.type.params, a.type.params) ∧
+        params_covers(r.type.params, b.type.params)
+        by params_overload_covers(a.type.params, b.type.params, r.type.params)
+      if a.block ≠ nil
+        assert params_covers(a.block.type.params, a.block.type.params)
+          by params_covers_itself(a.block.type.params)
+        show (subtype(r, a) ⇔ below(b.type.return_type, a.type.return_type)) ∧
+          (subtype(r, b) ⇔ below(a.type.return_type, b.type.return_type))
+      elsif b.block ≠ nil
+        assert params_covers(b.block.type.params, b.block.type.params)
+          by params_covers_itself(b.block.type.params)
+        show (subtype(r, a) ⇔ below(b.type.return_type, a.type.return_type)) ∧
+          (subtype(r, b) ⇔ below(a.type.return_type, b.type.return_type))
+      else
+        show (subtype(r, a) ⇔ below(b.type.return_type, a.type.return_type)) ∧
+          (subtype(r, b) ⇔ below(a.type.return_type, b.type.return_type))
+      end
+    end
+
+    lemma overload_of_none(a, b, r)
+      if subtype(r, a)
+        show ¬(subtype(r, a) ∧ subtype(r, b)) by no_intersection_below(a, b, r)
+      else
+        show ¬(subtype(r, a) ∧ subtype(r, b))
+      end
+    end
+
+    def +(other)
+      let mine = block
+      let others = other.block
+      var merged = nil :: Block?
+      if mine && others
+        merged = new Block(
+          type: new Function(
+            params: mine.type.params + others.type.params,
+            return_type: Type.union(mine.type.return_type, others.type.return_type)
+          ),
+          optional: mine.optional || others.optional,
+          self_type: Type.join(mine.self_type, others.self_type)
+        )
+      elsif mine
+        merged = mine.with(optional: true)
+      elsif others
+        merged = others.with(optional: true)
+      end
+      new MethodType(
+        type: new Function(
+          params: self.type.params + other.type.params,
+          return_type: Type.union(self.type.return_type, other.type.return_type)
+        ),
+        block: merged
+      )
     end
 
     def |(other)

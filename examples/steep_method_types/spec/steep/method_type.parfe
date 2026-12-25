@@ -1,7 +1,8 @@
 import Steep::Params::{params_accepts, params_covers, params_united, params_intersected}
-import Steep::Params::params_apart
+import Steep::Params::{params_apart, params_overloaded}
 
-# The types of the methods of Ruby, as Steep has them, with their unions and intersections
+# The types of the methods of Ruby, as Steep has them, with their unions, their intersections, and the types of two
+# overloads that it checks a body with
 module Steep
   # The parameters and the type of the result: `(Integer) -> String`
   data Function(params :: Params, return_type :: ty)
@@ -13,6 +14,17 @@ module Steep
   end
 
   # `(Integer) { (String) -> Symbol } -> Float`
+  #
+  # `|`, `&`, and `+` give a type of two, which says of a method:
+  #
+  #            the calls that it takes   what it returns    what it gives its block   there is one
+  #   a | b    those of both             that of either     that of either            where a call is of both
+  #   a & b    those of either           that of both       that of both              where a block is given as both
+  #   a + b    those of either           that of either     that of either            always
+  #
+  # `a | b` is the least type of which `a` and `b` are subtypes: the type of `x.m` where `x` is an object of one of two
+  # classes. `a & b` is the greatest type that is a subtype of both. `a + b` is neither: Steep checks the body of a
+  # `def` of two overloads with it, as `a & b` would have the body return what both overloads return.
   data MethodType(type :: Function, block :: Block?)
     # A call can have the arguments, the keywords, and a block or none
     measure accepts(m :: MethodType, args :: seq⟨Symbol⟩, names :: map⟨Symbol, Symbol⟩, block :: bool) → bool ≜
@@ -106,6 +118,63 @@ module Steep
     # Where there is no `a & b`, no type is below both
     lemma no_intersection_below: ∀ a, b, l :: MethodType.
       no_intersection(a, b) ∧ subtype(l, a) ⇒ ¬subtype(l, b)
+
+    # `a + b`: the type that Steep checks the body of a `def` with, where the method has the overloads `a` and `b`.
+    # There is always one, as the result says, which is not nil: every part of it is a union.
+    def +(other :: MethodType) → MethodType
+      ensures overloaded(self, other, result)
+
+    # The body takes the calls of `a` and of `b`, with their arguments and with a block or none
+    lemma overload_accepts: ∀ a, b, r :: MethodType, args :: seq⟨Symbol⟩,
+        names :: map⟨Symbol, Symbol⟩, block :: bool.
+      overloaded(a, b, r) ∧ (accepts(a, args, names, block) ∨ accepts(b, args, names, block)) ⇒
+        accepts(r, args, names, block)
+
+    # What the body returns is what `a` or `b` returns, and not what the overload of the call does
+    lemma overload_returns: ∀ a, b, r :: MethodType, x :: Symbol.
+      overloaded(a, b, r) ⇒
+        (has(r.type.return_type, x) ⇔ has(a.type.return_type, x) ∨ has(b.type.return_type, x))
+
+    # Where both have blocks, the body gives its block what `a` or `b` gives, and not what the overload of the call
+    # does: the arguments of either are arguments of the block of `a + b`
+    lemma overload_yields: ∀ a, b, r :: MethodType, args :: seq⟨Symbol⟩,
+        names :: map⟨Symbol, Symbol⟩.
+      overloaded(a, b, r) ∧
+      a.block ≠ nil ∧
+      b.block ≠ nil ∧
+      (params_accepts(a.block.type.params, args, names) ∨
+        params_accepts(b.block.type.params, args, names)) ⇒
+        r.block ≠ nil ∧ params_accepts(r.block.type.params, args, names)
+
+    # So a body of the type `a + b` is not known to be a method of `a` and of `b`. Where one of the two has no block,
+    # `a + b` is a subtype of each only where the other returns nothing more
+    lemma overload_below: ∀ a, b, r :: MethodType.
+      overloaded(a, b, r) ∧ (a.block = nil ∨ b.block = nil) ⇒
+        (subtype(r, a) ⇔ below(b.type.return_type, a.type.return_type)) ∧
+        (subtype(r, b) ⇔ below(a.type.return_type, b.type.return_type))
+
+    # There is an `a + b` also where no type is a subtype of `a` and of `b`, so it is not one
+    lemma overload_of_none: ∀ a, b, r :: MethodType.
+      overloaded(a, b, r) ∧ no_intersection(a, b) ⇒ ¬(subtype(r, a) ∧ subtype(r, b))
+
+    # `r` is `a + b`
+    measure overloaded(a :: MethodType, b :: MethodType, r :: MethodType) → bool ≜
+      params_overloaded(a.type.params, b.type.params, r.type.params) ∧
+        either(a.type.return_type, b.type.return_type, r.type.return_type) ∧
+        overloaded_blocks(a.block, b.block, r.block)
+
+    # The body is given a block where one of the two says so, and can call it as either says: with the arguments and
+    # the `self` of one of them, and with nil for an argument that only one of them needs
+    measure overloaded_blocks(a :: Block?, b :: Block?, r :: Block?) → bool ≜
+      if a = nil
+        then if b = nil then r = nil else optional_of(b, r)
+        else if b = nil
+          then optional_of(a, r)
+          else r ≠ nil ∧
+            (r.optional ⇔ a.optional ∨ b.optional) ∧
+            params_overloaded(a.type.params, b.type.params, r.type.params) ∧
+            either(a.type.return_type, b.type.return_type, r.type.return_type) ∧
+            joined(a.self_type, b.self_type, r.self_type)
 
     # `r` is `a | b`
     measure united(a :: MethodType, b :: MethodType, r :: MethodType) → bool ≜

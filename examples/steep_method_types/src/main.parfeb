@@ -1,7 +1,7 @@
 import Steep::{Block, Function, Keyword, Keywords, MethodType, Optional, Params, Positional, Required}
 import Steep::{Rest, Type, Writer}
 
-# Prints the unions and the intersections of the types of some methods
+# Prints the unions and the intersections of the types of some methods, and the types that their bodies are checked with
 let integer = Type.of(:Integer)
 let string = Type.of(:String)
 let symbol = Type.of(:Symbol)
@@ -57,9 +57,11 @@ let pairs = [
 pairs.each do |a, b|
   let union = a | b
   let intersection = a & b
+  let overload = a + b
   puts "a:     #{Writer.method_type(a)}"
   puts "b:     #{Writer.method_type(b)}"
   puts "a | b: #{union ? Writer.method_type(union) : "none"}"
   puts "a & b: #{intersection ? Writer.method_type(intersection) : "none"}"
+  puts "a + b: #{Writer.method_type(overload)}"
   puts
 end

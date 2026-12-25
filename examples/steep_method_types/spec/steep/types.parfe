@@ -38,6 +38,16 @@ module Steep
   measure met(s :: ty?, t :: ty?, r :: ty?) → bool ≜
     if s = nil ∨ t = nil then r = nil else r ≠ nil ∧ both(s, t, r)
 
+  # `r` is the type of a parameter of a `def` of two overloads whose parameters there are of `s` and of `t`, or nil where
+  # one has none: `s | t` of the types that are there, and with nil where `null`
+  measure widened(s :: ty?, t :: ty?, null :: bool, r :: ty) → bool ≜
+    if s is Top ∨ t is Top
+      then r is Top
+      else r is Classes ∧
+        r.names->elements = classes_of(s) ∪ classes_of(t) ∪ (if null then {:NilClass} else ∅)
+
+  measure classes_of(t :: ty?) → set⟨Symbol⟩ ≜ if t is Classes then t.names->elements else ∅
+
   module Type
     # The type of the objects of the class
     def self.of(name :: Symbol) → Classes
@@ -48,6 +58,9 @@ module Steep
 
     def self.intersection(s :: ty, t :: ty) → ty
       ensures both(s, t, result)
+
+    def self.widen(s :: ty?, t :: ty?, null :: bool) → ty
+      ensures widened(s, t, null, result)
 
     def self.join(s :: ty?, t :: ty?) → ty?
       ensures joined(s, t, result)

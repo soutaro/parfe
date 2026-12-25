@@ -601,7 +601,7 @@ class ExamplesTest < Minitest::Test
   POSITIONAL = "src/steep/positional.parfeb"
 
   # Changes of the bodies of `examples/steep_method_types`, of `src/steep/method_type.parfeb` where no file is named:
-  # those of the README that write what Steep 2.2.0 does, and two others
+  # those of the README that write what Steep 2.2.0 does, two others, and two of `+`
   STEEP_CHANGES = [
     Change.new(
       name: "the union of parameters loses a rest parameter, as Steep's does",
@@ -652,6 +652,18 @@ class ExamplesTest < Minitest::Test
       from: "      return nil if s.nil? && t.is_a?(Classes) || t.nil? && s.is_a?(Classes)\n",
       to: "",
       error: "the postcondition `result = nil ⇔ params_apart(a.type.params, b.type.params) ∨ a.self_type = nil ∧ b.self_type is Classes ∨ b.self_type = nil ∧ a.self_type is Classes` of `intersected_block` does not hold"
+    ),
+    Change.new(
+      name: "+ returns what both return, as & does",
+      from: "return_type: Type.union(self.type.return_type, other.type.return_type)\n        ),\n        block: merged",
+      to: "return_type: Type.intersection(self.type.return_type, other.type.return_type)\n        ),\n        block: merged",
+      error: "the postcondition `overloaded(self, other, result)` of `+` does not hold"
+    ),
+    Change.new(
+      name: "+ takes the calls of both only, as | does",
+      from: "params: self.type.params + other.type.params,",
+      to: "params: (self.type.params & other.type.params) || self.type.params,",
+      error: "the postcondition `overloaded(self, other, result)` of `+` does not hold"
     )
   ].freeze
 
@@ -865,27 +877,31 @@ class ExamplesTest < Minitest::Test
       b:     (*Symbol) -> String
       a | b: (?bot, ?bot) -> (Integer | String)
       a & b: (?(Integer | Symbol), ?(String | Symbol), *Symbol) -> bot
+      a + b: (?(Integer | Symbol), ?(String | Symbol), *Symbol) -> (Integer | String)
 
       a:     (Integer, ?size: Integer) -> Integer
       b:     (?(Integer | Symbol), ?(String | Symbol), *Symbol) -> String
       a | b: (Integer) -> (Integer | String)
       a & b: (?(Integer | Symbol), ?(String | Symbol), *Symbol, ?size: Integer) -> bot
+      a + b: (?(Integer | Symbol | nil), ?(String | Symbol), *Symbol, ?size: Integer) -> (Integer | String)
 
       a:     (Integer, ?size: Integer) -> Integer
       b:     () { (*Symbol) -> String } -> Integer
       a | b: none
       a & b: (?Integer, ?size: Integer) ?{ (*Symbol) -> String } -> Integer
+      a + b: (?(Integer | nil), ?size: Integer) ?{ (*Symbol) -> String } -> Integer
 
       a:     () ?{ (?Integer, ?String) [self: String] -> String } -> Integer
       b:     () { (*Symbol) -> String } -> Integer
       a | b: () { (?(Integer | Symbol), ?(String | Symbol), *Symbol) [self: top] -> String } -> Integer
       a & b: none
+      a + b: () ?{ (?(Integer | Symbol), ?(String | Symbol), *Symbol) [self: String] -> String } -> Integer
 
     OUTPUT
   end
 
   # The specification of the method types rejects the unions and the intersections that Steep 2.2.0 gives where they are
-  # not the least type above both, and the greatest below both
+  # not the least type above both, and the greatest below both, and an `a + b` that is another type
   def test_steep_method_types_rejects_the_changes_of_the_bodies
     errors = errors_of_changed_example("steep_method_types", "src/steep/method_type.parfeb", STEEP_CHANGES)
     assert_equal(STEEP_CHANGES.to_h { |change| [change.name, change.error] }, errors)

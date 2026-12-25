@@ -1,16 +1,16 @@
 # Method types of Steep
 
-The unions and the intersections of the types of methods, `a | b` and `a & b`, as Steep has them in `Steep::Interface::MethodType`: a method that is one of `a` or one of `b` is of the type `a | b`, which Steep gives the methods of an object of a union type. `parfe check` proves that `a | b` is the least type of which `a` and `b` are both subtypes, that `a & b` is the greatest that is a subtype of both, and that each is nil only where no such type is.
+The unions and the intersections of the types of methods, `a | b` and `a & b`, as Steep has them in `Steep::Interface::MethodType`: a method that is one of `a` or one of `b` is of the type `a | b`, which Steep gives the methods of an object of a union type. `parfe check` proves that `a | b` is the least type of which `a` and `b` are both subtypes, that `a & b` is the greatest that is a subtype of both, and that each is nil only where no such type is. It proves what `a + b` is too, the type that Steep checks the body of a `def` of two overloads with: a type that is always there, and that is not a subtype of `a` and of `b`.
 
 | File | Read by | What it has |
 | --- | --- | --- |
-| `spec/steep/method_type.parfe` | a reviewer and the checker | `MethodType` with its block, the subtyping of method types, `\|` and `&`, and the lemmas that say what the two are |
+| `spec/steep/method_type.parfe` | a reviewer and the checker | `MethodType` with its block, the subtyping of method types, `\|`, `&`, and `+`, and the lemmas that say what the three are |
 | `spec/steep/params.parfe` | a reviewer and the checker | the parameters, the positional ones and the keywords |
 | `spec/steep/positional.parfe` | a reviewer and the checker | the positional parameters, a linked list as in Steep |
 | `spec/steep/keyword.parfe` | a reviewer and the checker | the keyword parameters |
-| `spec/steep/types.parfe` | a reviewer and the checker | the types of the values: `top`, or the names of some classes, so that `\|` of them is `∪` and `&` is `∩` |
+| `spec/steep/types.parfe` | a reviewer and the checker | the types of the values: `top`, or the names of some classes, so that `\|` of them is `∪` and `&` is `∩`, with `nil` as the class `NilClass` |
 | `src/steep/*.parfeb` | the checker only | the bodies, the proofs, and `Writer`, which writes the types as text |
-| `src/main.parfeb` | the checker only | the program, which prints `a \| b` and `a & b` of four pairs |
+| `src/main.parfeb` | the checker only | the program, which prints `a \| b`, `a & b`, and `a + b` of four pairs |
 
 What the specification says:
 
@@ -19,6 +19,15 @@ What the specification says:
 - `united(a, b, r)` and `intersected(a, b, r)` say what `a | b` and `a & b` are, part by part, and `|` and `&` return such a type. The lemmas say what that comes to: `union_above` and `union_least`, and `intersection_below` and `intersection_greatest`.
 - `union_accepts`: the calls that `a | b` accepts are those that both `a` and `b` do, and no others.
 - `a | b` is nil where `no_union(a, b)`: one needs an argument or a block that the other does not take. `no_union_above` says that no type is above both then, and `no_union_calls` that no call is one of both. `no_intersection_below` says the same of `a & b`, which is nil where the blocks have no type in common.
+- `overloaded(a, b, r)` says what `a + b` is, and `+` returns such a type, never nil. `overload_accepts`: it takes the calls of `a` and of `b`. `overload_returns` and `overload_yields`: it returns, and gives its block, what one of the two says, which can be the other one than that of the call. `overload_below`: so, where one of the two has no block, it is a subtype of `a` only where `b` returns nothing more. `overload_of_none`: it is there also where no type is a subtype of both.
+
+The comment of `MethodType` in the specification has the three side by side:
+
+| | the calls that it takes | what it returns | what it gives its block | there is one |
+| --- | --- | --- | --- | --- |
+| `a \| b` | those of both | that of either | that of either | where a call is of both |
+| `a & b` | those of either | that of both | that of both | where a block is given as both |
+| `a + b` | those of either | that of either | that of either | always |
 
 What proves it:
 
@@ -43,7 +52,21 @@ The subtyping is that of Steep too, but in three places where a call shows that 
 
 For 20,000 random pairs of method types, Steep and `build` give the same type but for these reasons: `|` in all of the 9,526 pairs that have none of them, and `&` in all of the 10,437.
 
-What the example leaves out: type parameters, `(?) -> T`, the positional parameters after a rest parameter, `+`, which Steep uses for overloads, and the types of values other than unions of classes and `top`, so no class inherits another.
+## The type of two overloads
+
+Steep checks the body of a `def` once, with the type that `+` gives of the overloads of the method (`for_new_method` of `TypeConstruction`). A body that is right for each overload is one of the type `a & b`. `a + b` has the parameters of `a & b`, but the result and the block of `a | b`, and nil in the type of a parameter that one overload needs and the other does not have. So `steep check` of Steep 2.2.0 reports no error of these, each of which was run:
+
+| Overloads | Body | What is wrong |
+| --- | --- | --- |
+| `(Integer) -> Integer` and `(String) -> String` | `x.is_a?(Integer) ? "one" : 1` | it returns a `String` for an `Integer`: `overload_returns` |
+| `() { (Integer) -> void } -> void` and `() { (String) -> void } -> void` | `yield "text"` | a block of the first is given a `String`: `overload_yields` |
+| `() { (Integer) -> void } -> void` and `() { () -> void } -> void` | `yield nil` | a block of the first is given nil |
+
+And it reports an error of a body that is right: `def add(x = 0) = x + 1` of `(Integer) -> Integer` and `() -> Integer`, where `x` is `Integer | nil`.
+
+For the 20,000 pairs, Steep and `build` give the same `a + b` in all of them.
+
+What the example leaves out: type parameters, `(?) -> T`, the positional parameters after a rest parameter, and the types of values other than unions of classes and `top`, so no class inherits another.
 
 ```bash
 bundle exec exe/parfe check examples/steep_method_types/parfe.yml
@@ -82,3 +105,13 @@ Each row is one change of a body, and "Rejected by" is the clause of the first e
 | | `&` returns what either does | the same |
 | | `&` gives the block `top` as `self` where one has the type of it (Steep) ✓ | `ensures result = nil ⇔ params_apart(…) ∨ …` of `intersected_block` |
 | | the block of `&` is optional only where both are | `ensures result ≠ nil ⇒ intersected_blocks(a, b, result)` of `intersected_block` |
+| `positional` | `overload` adds no nil where one needs the parameter | `ensures positional_overloaded(p, q, result)` of `overload` |
+| | `overload` needs what one of the two needs | the same |
+| `keyword` | `+` adds nil to every keyword | `ensures result ≠ nil ⇒ keywords_overloaded_at(self, other, x, result)` of `overload_at` |
+| | `+` needs what one of the two needs | the same |
+| `method_type` | `+` returns what both return, as `&` ✓ | `ensures overloaded(self, other, result)` of `+` |
+| | `+` takes the calls of both only, as `\|` ✓ | the same |
+| | `+` needs the block that one has | the same |
+| | the block of `+` is optional only where both are | the same |
+| | the block of `+` takes the arguments of both only | the same |
+| | the block of `+` has the `self` of both | the same |
