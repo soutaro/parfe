@@ -21,28 +21,17 @@ module RBS
     # The method type with the types of the substitution for the type variables that are not its type parameters
     def sub(s :: Substitution) → MethodType
       ensures result.location = location ∧ result.type_params.size = type_params.size
-      ensures substituted_type_params(
-        type_params,
-        result.type_params,
-        type_params.size,
-        outer(type_params, s),
-        s.instance_type,
-        s.class_type
-      )
-      ensures substituted_function(
-        self.type,
-        result.type,
-        outer(type_params, s),
-        s.instance_type,
-        s.class_type
-      )
-      ensures substituted_block(
-        block,
-        result.block,
-        outer(type_params, s),
-        s.instance_type,
-        s.class_type
-      )
+      ensures let m = outer(type_params, s) in
+        substituted_type_params(
+          type_params,
+          result.type_params,
+          type_params.size,
+          m,
+          s.instance_type,
+          s.class_type
+        ) ∧
+        substituted_function(self.type, result.type, m, s.instance_type, s.class_type) ∧
+        substituted_block(block, result.block, m, s.instance_type, s.class_type)
 
     # Adds the type variables of the method type that are not its type parameters to the set, without those of the
     # set that are

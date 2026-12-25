@@ -54,14 +54,13 @@ module RBS
     measure required_types(ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩, n :: Integer) → map⟨Symbol, Types::t⟩ ≜
       if n ≤ 0 ∨ n > ps.size
         then {}
-        else if ps[n - 1].default_type ≠ nil
-          then required_types(ps, args, n - 1)
-          else required_types(ps, args, n - 1) + {ps[n - 1].name => (if argument_index(
-            ps,
-            n - 1
-          ) < args.size
-            then args[argument_index(ps, n - 1)]
-            else Types::Bases::Any(nil, false))}
+        else let p = ps[n - 1] in
+          let i = argument_index(ps, n - 1) in
+          if p.default_type ≠ nil
+            then required_types(ps, args, n - 1)
+            else required_types(ps, args, n - 1) + {p.name => (if i < args.size
+              then args[i]
+              else Types::Bases::Any(nil, false))}
       decreases n
 
     # The types of `m` with the arguments of those of the first `n` type parameters that have a default type and an
@@ -69,9 +68,11 @@ module RBS
     measure given_types(ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩, m :: map⟨Symbol, Types::t⟩, n :: Integer) → map⟨Symbol, Types::t⟩ ≜
       if n ≤ 0 ∨ n > ps.size
         then m
-        else if ps[n - 1].default_type ≠ nil ∧ argument_index(ps, n - 1) < args.size
-          then given_types(ps, args, m, n - 1) + {ps[n - 1].name => args[argument_index(ps, n - 1)]}
-          else given_types(ps, args, m, n - 1)
+        else let p = ps[n - 1] in
+          let i = argument_index(ps, n - 1) in
+          if p.default_type ≠ nil ∧ i < args.size
+            then given_types(ps, args, m, n - 1) + {p.name => args[i]}
+            else given_types(ps, args, m, n - 1)
       decreases n
 
     # The types of `m` with `untyped` for those of the first `n` type parameters that have a default type
@@ -94,11 +95,12 @@ module RBS
     measure defaulted(ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩, n :: Integer, m0 :: map⟨Symbol, Types::t⟩, m :: map⟨Symbol, Types::t⟩, scope :: map⟨Symbol, Types::t⟩, ignored :: set⟨Symbol⟩) → bool ≜
       if n ≤ 0 ∨ n > ps.size
         then m - ignored = m0 - ignored
-        else if ps[n - 1].default_type ≠ nil ∧ argument_index(ps, n - 1) ≥ args.size
-          then (ps[n - 1].name ∈ ignored ∨
-            substituted_optional(ps[n - 1].default_type, m[ps[n - 1].name], scope, nil, nil)) ∧
-            defaulted(ps, args, n - 1, m0, m, scope, ignored ∪ {ps[n - 1].name})
-          else defaulted(ps, args, n - 1, m0, m, scope, ignored)
+        else let p = ps[n - 1] in
+          if p.default_type ≠ nil ∧ argument_index(ps, n - 1) ≥ args.size
+            then (p.name ∈ ignored ∨
+              substituted_optional(p.default_type, m[p.name], scope, nil, nil)) ∧
+              defaulted(ps, args, n - 1, m0, m, scope, ignored ∪ {p.name})
+            else defaulted(ps, args, n - 1, m0, m, scope, ignored)
       decreases n
 
     # Whether `m` is the types of an application of the arguments to the type parameters: the arguments, `untyped` of a
