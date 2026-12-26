@@ -9,7 +9,7 @@ The unions and the intersections of the types of methods, `a | b` and `a & b`, a
 | `spec/steep/positional.parfe` | a reviewer and the checker | the positional parameters, a linked list as in Steep |
 | `spec/steep/keyword.parfe` | a reviewer and the checker | the keyword parameters |
 | `spec/steep/types.parfe` | a reviewer and the checker | the types of the values: `top`, or the names of some classes, so that `\|` of them is `∪` and `&` is `∩` |
-| `src/steep/*.parfeb` | the checker only | the bodies, the proofs, and `Writer`, which writes the types as text |
+| `src/steep/*.parfeb` | the checker only | the bodies, the proofs, the lemmas that only the proofs use, and `Writer`, which writes the types as text |
 | `src/main.parfeb` | the checker only | the program, which prints `a \| b`, `a & b`, and `a + b` of four pairs |
 
 What the specification says:
@@ -31,7 +31,7 @@ The comment of `MethodType` in the specification has the three side by side:
 
 What proves it:
 
-- The parameters are contravariant, so `|` of method types is `&` of their parameters, and the other way around in the block. Each file proves its part, `positional_union_least` and `keywords_union_least`, and `params.parfeb` and `method_type.parfeb` join them.
+- The parameters are contravariant, so `|` of method types is `&` of their parameters, and the other way around in the block. Each file proves its part, `positional_union_least` and `keywords_union_least`, and `params.parfeb` and `method_type.parfeb` join them. Those lemmas are of the implementations, as only the proofs use them: the specifications have the lemmas of `MethodType`, which say what the three operations are.
 - The lemmas of the positional parameters are by induction on the lists, `decreases p, q`, with a case for each pair of a required, an optional, a rest, and no parameter.
 - The keywords are a hash, which `|` and `&` go through key by key: `keywords_united_at` says what the result has of one keyword, and the loops keep it of the keywords that they have passed.
 

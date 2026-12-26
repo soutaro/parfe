@@ -14,20 +14,21 @@ import Steep::Keywords::{keywords_apart_none, keywords_apart_calls}
 
 module Steep
   class Params
-    lemma params_covers_itself(p)
+    lemma params_covers_itself: ∀ p :: Params. params_covers(p, p)
       assert positional_covers(p.positional, p.positional) by positional_covers_itself(p.positional)
       show params_covers(p, p) by keywords_covers_itself(p.keywords)
     end
-
-    lemma params_covers_accepts(p, q, args, names)
+    lemma params_covers_accepts: ∀ p, q :: Params, args :: seq⟨Symbol⟩,
+        names :: map⟨Symbol, Symbol⟩.
+      params_covers(p, q) ∧ params_accepts(q, args, names) ⇒ params_accepts(p, args, names)
       assert positional_accepts(p.positional, args, 0)
         by positional_covers_accepts(p.positional, q.positional, args, 0)
       assert keywords_accepts(p.keywords, names)
         by keywords_covers_accepts(p.keywords, q.keywords, names)
       show params_accepts(p, args, names)
     end
-
-    lemma params_union_covers(p, q, r)
+    lemma params_union_covers: ∀ p, q, r :: Params.
+      params_united(p, q, r) ⇒ params_covers(r, p) ∧ params_covers(r, q)
       assert positional_covers(r.positional, p.positional) ∧
         positional_covers(r.positional, q.positional)
         by positional_union_covers(p.positional, q.positional, r.positional)
@@ -35,16 +36,16 @@ module Steep
         by keywords_union_covers(p.keywords, q.keywords, r.keywords)
       show params_covers(r, p) ∧ params_covers(r, q)
     end
-
-    lemma params_union_least(p, q, r, u)
+    lemma params_union_least: ∀ p, q, r, u :: Params.
+      params_united(p, q, r) ∧ params_covers(u, p) ∧ params_covers(u, q) ⇒ params_covers(u, r)
       assert positional_covers(u.positional, r.positional)
         by positional_union_least(p.positional, q.positional, r.positional, u.positional)
       assert keywords_covers(u.keywords, r.keywords)
         by keywords_union_least(p.keywords, q.keywords, r.keywords, u.keywords)
       show params_covers(u, r)
     end
-
-    lemma params_intersection_covered(p, q, r)
+    lemma params_intersection_covered: ∀ p, q, r :: Params.
+      ¬params_apart(p, q) ∧ params_intersected(p, q, r) ⇒ params_covers(p, r) ∧ params_covers(q, r)
       assert positional_covers(p.positional, r.positional) ∧
         positional_covers(q.positional, r.positional)
         by positional_intersection_covered(p.positional, q.positional, r.positional)
@@ -52,16 +53,20 @@ module Steep
         by keywords_intersection_covered(p.keywords, q.keywords, r.keywords)
       show params_covers(p, r) ∧ params_covers(q, r)
     end
-
-    lemma params_intersection_greatest(p, q, r, l)
+    lemma params_intersection_greatest: ∀ p, q, r, l :: Params.
+      params_intersected(p, q, r) ∧ params_covers(p, l) ∧ params_covers(q, l) ⇒ params_covers(r, l)
       assert positional_covers(r.positional, l.positional)
         by positional_intersection_greatest(p.positional, q.positional, r.positional, l.positional)
       assert keywords_covers(r.keywords, l.keywords)
         by keywords_intersection_greatest(p.keywords, q.keywords, r.keywords, l.keywords)
       show params_covers(r, l)
     end
-
-    lemma params_intersection_accepts(p, q, r, args, names)
+    # What `p & q` takes is what both take
+    lemma params_intersection_accepts: ∀ p, q, r :: Params, args :: seq⟨Symbol⟩,
+        names :: map⟨Symbol, Symbol⟩.
+      ¬params_apart(p, q) ∧ params_intersected(p, q, r) ⇒
+        (params_accepts(r, args, names) ⇔
+          params_accepts(p, args, names) ∧ params_accepts(q, args, names))
       assert positional_accepts(r.positional, args, 0) ⇔
         positional_accepts(p.positional, args, 0) ∧ positional_accepts(q.positional, args, 0)
         by positional_intersection_accepts(p.positional, q.positional, r.positional, args, 0)
@@ -71,8 +76,8 @@ module Steep
       show params_accepts(r, args, names) ⇔
         params_accepts(p, args, names) ∧ params_accepts(q, args, names)
     end
-
-    lemma params_apart_none(p, q, l)
+    lemma params_apart_none: ∀ p, q, l :: Params.
+      params_apart(p, q) ∧ params_covers(p, l) ⇒ ¬params_covers(q, l)
       if positional_apart(p.positional, q.positional)
         assert ¬positional_covers(q.positional, l.positional)
           by positional_apart_none(p.positional, q.positional, l.positional)
@@ -83,8 +88,8 @@ module Steep
         show ¬params_covers(q, l)
       end
     end
-
-    lemma params_apart_calls(p, q, args, names)
+    lemma params_apart_calls: ∀ p, q :: Params, args :: seq⟨Symbol⟩, names :: map⟨Symbol, Symbol⟩.
+      params_apart(p, q) ∧ params_accepts(p, args, names) ⇒ ¬params_accepts(q, args, names)
       if positional_apart(p.positional, q.positional)
         assert ¬positional_accepts(q.positional, args, 0)
           by positional_apart_calls(p.positional, q.positional, args, 0)

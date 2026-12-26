@@ -31,11 +31,6 @@ module Steep
             below(q.rest, p.rest) ∧
             (∀ x ∈ p.list->entries. x ∉ q.list->entries ⇒ below(q.rest, p.list->entries[x].type)))
 
-    lemma keywords_covers_itself: ∀ p :: Keywords. keywords_covers(p, p)
-
-    lemma keywords_covers_accepts: ∀ p, q :: Keywords, args :: map⟨Symbol, Symbol⟩.
-      keywords_covers(p, q) ∧ keywords_accepts(q, args) ⇒ keywords_accepts(p, args)
-
     # `r` is `p | q`
     measure keywords_united(p :: Keywords, q :: Keywords, r :: Keywords) → bool ≜
       (∀ x ∈ p.list->entries. x ∈ r.list->entries) ∧
@@ -66,31 +61,5 @@ module Steep
     measure keywords_apart(p :: Keywords, q :: Keywords) → bool ≜
       (∃ x ∈ p.list->entries. p.needs?(x) ∧ q.takes(x) = nil) ∨
         (∃ x ∈ q.list->entries. q.needs?(x) ∧ p.takes(x) = nil)
-
-    lemma keywords_union_covers: ∀ p, q, r :: Keywords.
-      keywords_united(p, q, r) ⇒ keywords_covers(r, p) ∧ keywords_covers(r, q)
-
-    lemma keywords_union_least: ∀ p, q, r, u :: Keywords.
-      keywords_united(p, q, r) ∧ keywords_covers(u, p) ∧ keywords_covers(u, q) ⇒
-        keywords_covers(u, r)
-
-    lemma keywords_intersection_covered: ∀ p, q, r :: Keywords.
-      ¬keywords_apart(p, q) ∧ keywords_intersected(p, q, r) ⇒
-        keywords_covers(p, r) ∧ keywords_covers(q, r)
-
-    lemma keywords_intersection_greatest: ∀ p, q, r, l :: Keywords.
-      keywords_intersected(p, q, r) ∧ keywords_covers(p, l) ∧ keywords_covers(q, l) ⇒
-        keywords_covers(r, l)
-
-    # What `p & q` takes is what both take
-    lemma keywords_intersection_accepts: ∀ p, q, r :: Keywords, args :: map⟨Symbol, Symbol⟩.
-      ¬keywords_apart(p, q) ∧ keywords_intersected(p, q, r) ⇒
-        (keywords_accepts(r, args) ⇔ keywords_accepts(p, args) ∧ keywords_accepts(q, args))
-
-    lemma keywords_apart_none: ∀ p, q, l :: Keywords.
-      keywords_apart(p, q) ∧ keywords_covers(p, l) ⇒ ¬keywords_covers(q, l)
-
-    lemma keywords_apart_calls: ∀ p, q :: Keywords, args :: map⟨Symbol, Symbol⟩.
-      keywords_apart(p, q) ∧ keywords_accepts(p, args) ⇒ ¬keywords_accepts(q, args)
   end
 end
