@@ -926,7 +926,6 @@ end")[1][:contract]
     )
     assert_equal [:Optional, { type: [:Name, { path: [:Counter], ownership: :view }] }], statement("def first → view Counter?\nend")[1][:return_type]
     assert_equal [:Name, { path: [:Counter], ownership: :unique }], statement("def take → unique Counter\nend")[1][:return_type]
-    assert_equal({ name: :count, trusted: true }, statement("trusted def count → Integer\n  1\nend")[1].slice(:name, :trusted))
     assert_equal(
       [[:ModifiesNode, { targets: [[:InstanceVariable, { receiver: spec_ivar(:@cart), name: :@state }]] }]],
       statement("def order → void\n  modifies @cart.@state\nend")[1][:contract]
@@ -937,7 +936,25 @@ end")[1][:contract]
     )
     assert_syntax_error "expected an instance variable, a name, or `self`, but found `1`", "def reset → void\n  modifies 1\nend"
     assert_syntax_error "a method is not marked `pure`: one without `modifies` changes nothing, so write `def`", "pure def count → Integer\nend"
-    assert_syntax_error "a method is not marked `pure`: one without `modifies` changes nothing, so write `def`", "private trusted pure def count → Integer\nend"
+    assert_syntax_error "a method is not marked `pure`: one without `modifies` changes nothing, so write `def`", "private final pure def count → Integer\nend"
+  end
+
+  def test_untracked
+    assert_equal(
+      [:InstanceVariableDeclarationNode, { kind: :var, name: :@total, type: [:Optional, { type: named(:Integer) }], untracked: true }],
+      statement("untracked var @total :: Integer?")
+    )
+    assert_equal(
+      [:InstanceVariableDeclarationNode, { kind: :let, name: :@rows, type: [:Name, { path: [:Array], arguments: [named(:Integer)], ownership: :own }], untracked: true }],
+      statement("untracked let @rows :: own Array⟨Integer⟩")
+    )
+    # `untracked` is a name elsewhere
+    assert_equal :LocalVariableWriteNode, statement("untracked = 1")[0]
+    assert_syntax_error "`untracked` is of an instance variable, as `untracked var @cache :: Integer?`", "untracked var total = 1"
+    assert_syntax_error(
+      "a method is not marked `trusted`: write the instance variables that it changes, and that no contract reads, as `untracked`, as `untracked var @cache :: Integer?`",
+      "private trusted def count → Integer\nend"
+    )
   end
 
   def test_loop_contract

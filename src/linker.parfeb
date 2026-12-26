@@ -372,9 +372,7 @@ module Parfe
         modifies @diagnostics
         case clause
         when AST::ModifiesNode
-          unless declaration.trusted
-            check_modifies(clause, declaration, members)
-          end
+          check_modifies(clause, declaration, members)
         when AST::RequiresNode
           error("`requires` of `#{@name}` is written in the specification: an implementation cannot ask for more", clause.location)
         when AST::RaisesNode
@@ -866,9 +864,6 @@ module Parfe
       private def method(node :: AST::DefNode, namespace :: frozen Array⟨Symbol⟩, members :: frozen Array⟨AST::node⟩) → AST::node?
         modifies @found, @links, @diagnostics
         ensures @diagnostics.size′ = 0 ⇒ @diagnostics.size = 0 ∧ result ≠ nil ∧ links(result, node, namespace->elements, @declared->entries)
-        if node.trusted
-          error("`trusted` is written in a specification, a `.parfe` file", node.name_location)
-        end
         let path = Names.path_of(namespace, node)
         let name = Names.method_name(namespace, node).freeze
         let declaration = @declared[path]
@@ -912,7 +907,6 @@ module Parfe
           visibility: declaration.visibility,
           modifier: declaration.modifier,
           final: declaration.final,
-          trusted: declaration.trusted,
           type_parameters: declaration.type_parameters,
           type_parameters_location: declaration.type_parameters_location,
           parameters: declaration.parameters,

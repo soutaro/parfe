@@ -143,7 +143,8 @@ module Parfe
       end
 
       def ask(text, ending)
-        io = start
+        start
+        io = @io
         unless io
           return nil
         end
@@ -162,10 +163,10 @@ module Parfe
           if line && left > 0
             return lines
           end
-          stop(io, lines.join("\n".freeze))
+          stop(lines.join("\n".freeze))
           nil
         rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); ::Kernel.raise; rescue ::IOError, ::SystemCallError => error
-          stop(io, error.message)
+          stop(error.message)
           nil
         end
       end
@@ -177,7 +178,7 @@ module Parfe
             io.write(text)
             io.flush
           rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); ::Kernel.raise; rescue ::IOError, ::SystemCallError => error
-            stop(io, error.message)
+            stop(error.message)
           end
         end
       end
@@ -199,33 +200,23 @@ module Parfe
         end
       end
 
+      # Starts the program, where it does not run and has not stopped
       private def start
-
-        current = @io
-        if current || @failure
-          return current
+        if @io || @failure
+          return
         end
         begin
-          io = ::IO.popen(@command, "r+".freeze)
-          io.write(@prelude)
-          @io = io
-          io
+          @io = ::IO.popen(@command, "r+".freeze)
+          tell(@prelude)
         rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); ::Kernel.raise; rescue ::IOError, ::SystemCallError => error
           @failure = ("cannot run `#{@command.join(" ".freeze)}`: #{error.message}".freeze).freeze
-          nil
         end
       end
 
       # The program does not answer any more, after `output`
-      private def stop(io, output)
-
-        @io = nil
+      private def stop(output)
+        close
         @failure = (output.empty? ? "`#{@command.join(" ".freeze)}` stopped".freeze : "`#{@command.join(" ".freeze)}` stopped: #{output}".freeze).freeze
-        begin
-          io.close
-        rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); ::Kernel.raise; rescue ::IOError, ::SystemCallError
-          nil
-        end
       end
     end
   end

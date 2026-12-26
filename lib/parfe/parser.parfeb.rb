@@ -624,6 +624,14 @@ module Parfe
         node = parse_class(unchecked.location.start_pos, :public)
         return node.with(unchecked: true)
       end
+      if untracked_variable?
+        untracked = advance(:expr_beg)
+        node = parse_declaration
+        unless node.is_a?(::Parfe::AST::InstanceVariableDeclarationNode)
+          raise syntax_error("`untracked` is of an instance variable, as `untracked var @cache :: Integer?`".freeze, untracked)
+        end
+        return node.with(untracked: true, location: location_from(untracked.location.start_pos))
+      end
       if peek.type == :lemma
         return parse_lemma
       end
@@ -2616,7 +2624,6 @@ module Parfe
       visibility = :public
       modifier = nil
       marked_final = false
-      marked_trusted = false
 
       _remaining_before_loop = remaining
       while true
@@ -2643,7 +2650,7 @@ module Parfe
         when :final
           marked_final = true
         when :trusted
-          marked_trusted = true
+          raise syntax_error("a method is not marked `trusted`: write the instance variables that it changes, and that no contract reads, as `untracked`, as `untracked var @cache :: Integer?`".freeze, token)
         else
           break
         end
@@ -2652,10 +2659,10 @@ module Parfe
 
       check_not_pure
       if peek.type == :def
-        return parse_def(start, visibility, modifier, marked_final, marked_trusted)
+        return parse_def(start, visibility, modifier, marked_final)
       end
 
-      if modifier || marked_final || marked_trusted
+      if modifier || marked_final
         raise expected("`def`".freeze)
       end
       if visibility == :public
@@ -2673,7 +2680,7 @@ module Parfe
       end
     end
 
-    private def parse_def(start, visibility, modifier, marked_final, marked_trusted)
+    private def parse_def(start, visibility, modifier, marked_final)
 
 
 
@@ -2774,7 +2781,6 @@ module Parfe
         visibility: visibility,
         modifier: modifier,
         final: marked_final,
-        trusted: marked_trusted,
         type_parameters: type_parameters,
         type_parameters_location: type_parameters_location,
         parameters: parameters,
@@ -4388,6 +4394,20 @@ module Parfe
       end
       after = (@source.content.byteslice(token.location.end_pos, 64) || "".freeze).scrub("".freeze)
       after.match?(/\A[ \t]+class\b/)
+    end
+
+    # Whether the statement is `untracked var` or `untracked let`, an instance variable that no contract reads and that
+    # `modifies` does not say: `untracked` is a name elsewhere
+    private def untracked_variable?
+
+
+
+      token = peek
+      unless token.type == :identifier && token.value == "untracked".freeze
+        return false
+      end
+      after = (@source.content.byteslice(token.location.end_pos, 64) || "".freeze).scrub("".freeze)
+      after.match?(/\A[ \t]+(var|let)\b/)
     end
 
     # `"predicate"` of a statement of `least predicate`, `"function"` of `least function`, or nil: `least` is a name

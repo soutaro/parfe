@@ -5,7 +5,8 @@ module Parfe
     # What the check of the files gives: the errors, and the methods of `extern` that the bodies of the methods call,
     # whose types and contracts the proofs take as they are declared. `loops` are the locations of the loops with
     # `decreases trusted`, which are taken to end, and `functions` those of the calls of the lambdas and of the `escaping`
-    # blocks, which are taken to end too, by their files and their places. `tasks` is the number of the method
+    # blocks, which are taken to end too, by their files and their places. `changes` are where the methods change the
+    # `untracked` instance variables. `tasks` is the number of the method
     # bodies, the lemmas, and the measures, and `known` the number of those that the cache had as proved, which were not
     # checked.
     class Checked < Data
@@ -13,6 +14,7 @@ module Parfe
       attr_reader trusted: Array[Review::Called]
       attr_reader loops: Array[Location]
       attr_reader functions: Array[Location]
+      attr_reader changes: Array[Review::Change]
       attr_reader tasks: Integer
       attr_reader known: Integer
 
@@ -21,6 +23,7 @@ module Parfe
         trusted: Array[Review::Called],
         loops: Array[Location],
         functions: Array[Location],
+        changes: Array[Review::Change],
         tasks: Integer,
         known: Integer
       ) -> Checked
@@ -30,6 +33,7 @@ module Parfe
         ?trusted: Array[Review::Called],
         ?loops: Array[Location],
         ?functions: Array[Location],
+        ?changes: Array[Review::Change],
         ?tasks: Integer,
         ?known: Integer
       ) -> self

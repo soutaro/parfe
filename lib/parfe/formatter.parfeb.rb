@@ -725,7 +725,7 @@ module Parfe
           end
         concat("#{node.kind} ", target, " = ".freeze, expression(node.value, ::Parfe::Formatter::RESCUE))
       when ::Parfe::AST::InstanceVariableDeclarationNode
-        concat("#{node.kind} #{node.name} :: ", declared_type_doc(node.name, node.type))
+        concat("#{node.untracked ? "untracked ".freeze : "".freeze}#{node.kind} #{node.name} :: ", declared_type_doc(node.name, node.type))
       when ::Parfe::AST::ModelNode
         concat("model #{node.name} :: ", type_doc(node.type, false))
       when ::Parfe::AST::ModelValueNode
@@ -1714,9 +1714,6 @@ module Parfe
       end
       if node.final
         header << text("final ".freeze)
-      end
-      if node.trusted
-        header << text("trusted ".freeze)
       end
       header << text(node.singleton ? "def self.".freeze : "def ".freeze)
       header << text(node.name.to_s)

@@ -997,7 +997,7 @@ extern
   end
   class IO
     # `IO.popen(["z3", "-in"], "r+")`
-    def self.popen(command :: view Array⟨view String⟩, mode :: view String) → IO
+    def self.popen(command :: view Array⟨view String⟩, mode :: view String) → fresh IO
       raises SystemCallError
     # `IO.popen(["z3", "--version"], err: File::NULL) { |io| io.read }`, which writes the errors of the command to
     # `err`, gives the block the output of the command, and closes it after the block, with what the block gives
