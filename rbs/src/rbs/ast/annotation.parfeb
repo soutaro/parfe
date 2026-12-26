@@ -1,0 +1,23 @@
+# shareable_constant_value: literal
+
+module RBS
+  module AST
+    class Annotation
+      def ==(other)
+        case other
+        when Annotation then other.string == string
+        else
+          false
+        end
+      end
+
+      def eql?(other)
+        self == other
+      end
+
+      def hash
+        Annotation.hash ^ string.hash
+      end
+    end
+  end
+end

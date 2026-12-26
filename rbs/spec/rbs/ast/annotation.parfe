@@ -1,0 +1,13 @@
+module RBS
+  module AST
+    # An annotation of a declaration or of a member, as `%a{pure}`
+    data Annotation(string :: frozen String, location :: Location?)
+      # Two annotations are equal where their strings are
+      override def ==(other :: unknown) → bool
+
+      override def eql?(other :: unknown) → bool
+
+      override def hash → Integer
+    end
+  end
+end

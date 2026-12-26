@@ -1,0 +1,277 @@
+# shareable_constant_value: literal
+
+module RBS
+  module AST
+    module Declarations
+      module Base
+      end
+
+      module NestedDeclarationHelper
+      end
+
+      module MixinHelper
+      end
+
+      class Class
+        class Super
+          def ==(other)
+            case other
+            when Super then name == other.name && args == other.args
+            else
+              false
+            end
+          end
+
+          def eql?(other)
+            self == other
+          end
+
+          def hash
+            Super.hash ^ name.hash ^ args.hash
+          end
+        end
+
+        def ==(other)
+          decreases self
+          case other
+          when Class
+            name == other.name && type_params == other.type_params && super_class == other.super_class && members == other.members
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          decreases self
+          Class.hash ^ name.hash ^ type_params.hash ^ super_class.hash ^ members.hash
+        end
+
+        def each_member(&blk)
+          members.each { |member| yield member if member.is_a?(Members::Base) }
+        end
+
+        def each_decl(&blk)
+          members.each { |member| yield member if member.is_a?(Base) }
+        end
+
+        def each_mixin(&blk)
+          members.each do |member|
+            case member
+            when Members::Include, Members::Extend, Members::Prepend then yield member
+            end
+          end
+        end
+      end
+
+      class Module
+        class Self
+          def ==(other)
+            case other
+            when Self then name == other.name && args == other.args
+            else
+              false
+            end
+          end
+
+          def eql?(other)
+            self == other
+          end
+
+          def hash
+            Self.hash ^ name.hash ^ args.hash
+          end
+
+          def to_s
+            if args.empty?
+              name.to_s
+            else
+              "#{name}[#{args.join(", ")}]"
+            end
+          end
+        end
+
+        class SingletonSelf
+          def ==(other)
+            case other
+            when SingletonSelf then name == other.name
+            else
+              false
+            end
+          end
+
+          def eql?(other)
+            self == other
+          end
+
+          def hash
+            SingletonSelf.hash ^ name.hash
+          end
+
+          def to_s
+            "singleton(#{name})"
+          end
+        end
+
+        def ==(other)
+          decreases self
+          case other
+          when Module
+            name == other.name && type_params == other.type_params && self_types == other.self_types && members == other.members
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          decreases self
+          Module.hash ^ name.hash ^ type_params.hash ^ self_types.hash ^ members.hash
+        end
+
+        def each_member(&blk)
+          members.each { |member| yield member if member.is_a?(Members::Base) }
+        end
+
+        def each_decl(&blk)
+          members.each { |member| yield member if member.is_a?(Base) }
+        end
+
+        def each_mixin(&blk)
+          members.each do |member|
+            case member
+            when Members::Include, Members::Extend, Members::Prepend then yield member
+            end
+          end
+        end
+      end
+
+      class Interface
+        def ==(other)
+          case other
+          when Interface
+            name == other.name && type_params == other.type_params && members == other.members
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          Interface.hash ^ type_params.hash ^ members.hash
+        end
+
+        def each_mixin(&blk)
+          members.each do |member|
+            case member
+            when Members::Include, Members::Extend, Members::Prepend then yield member
+            end
+          end
+        end
+      end
+
+      class TypeAlias
+        def ==(other)
+          case other
+          when TypeAlias
+            name == other.name && type_params == other.type_params && self.type == other.type
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          TypeAlias.hash ^ name.hash ^ type_params.hash ^ self.type.hash
+        end
+      end
+
+      class Constant
+        def ==(other)
+          case other
+          when Constant then name == other.name && self.type == other.type
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          Constant.hash ^ name.hash ^ self.type.hash
+        end
+      end
+
+      class Global
+        def ==(other)
+          case other
+          when Global then name == other.name && self.type == other.type
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          Global.hash ^ name.hash ^ self.type.hash
+        end
+      end
+
+      module AliasDecl
+      end
+
+      class ClassAlias
+        def ==(other)
+          case other
+          when ClassAlias then new_name == other.new_name && old_name == other.old_name
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          ClassAlias.hash ^ new_name.hash ^ old_name.hash
+        end
+      end
+
+      class ModuleAlias
+        def ==(other)
+          case other
+          when ModuleAlias then new_name == other.new_name && old_name == other.old_name
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          ModuleAlias.hash ^ new_name.hash ^ old_name.hash
+        end
+      end
+    end
+  end
+end

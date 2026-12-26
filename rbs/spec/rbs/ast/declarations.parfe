@@ -1,0 +1,264 @@
+module RBS
+  module AST
+    # What a file of signatures declares, and what a class or a module declares in it
+    module Declarations
+      type t = Class | Module | Interface | Constant | Global | TypeAlias | ClassAlias | ModuleAlias
+
+      # Each declaration is one
+      module Base
+      end
+
+      # A class or a module, whose members are members and declarations: `each_member` gives its block each of the
+      # members that is not a declaration, and `each_decl` each of those that is one
+      module NestedDeclarationHelper
+        self :: Class | Module
+      end
+
+      # A class, a module, or an interface, which mixes modules in: `each_mixin` gives its block each `include`,
+      # `extend`, and `prepend` of the members
+      module MixinHelper
+        self :: Class | Module | Interface
+
+        type mixin_member = Members::Include | Members::Extend | Members::Prepend
+      end
+
+      # `class Foo[T] < Bar[T] ... end`
+      data Class(
+        name :: TypeName,
+        type_params :: frozen Array⟨TypeParam⟩,
+        super_class :: Class::Super?,
+        members :: frozen Array⟨Class::member⟩,
+        annotations :: frozen Array⟨Annotation⟩,
+        location :: Location?,
+        comment :: Comment?
+      )
+        mix Base
+        mix NestedDeclarationHelper
+        mix MixinHelper
+
+        type member = Members::t | t
+
+        # The class that a class inherits, with its type arguments
+        data Super(name :: TypeName, args :: frozen Array⟨Types::t⟩, location :: Location?)
+          # Two of them are equal where their names and their type arguments are
+          override def ==(other :: unknown) → bool
+
+          override def eql?(other :: unknown) → bool
+
+          override def hash → Integer
+        end
+
+        # Two classes are equal where their names, type parameters, superclasses, and members are: wherever they are
+        # written, and whatever their comments and annotations
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+
+        # Gives the block each of the members that is not a declaration, in their order
+        def each_member(&blk :: λ(Members::t) → void) → void
+          blk takes members->elements
+
+        # Gives the block each of the members that is a declaration, in their order
+        def each_decl(&blk :: λ(t) → void) → void
+          blk takes members->elements
+
+        # Gives the block each `include`, `extend`, and `prepend` of the members, in their order
+        def each_mixin(&blk :: λ(MixinHelper::mixin_member) → void) → void
+          blk takes members->elements
+      end
+
+      # `module Foo[T] : Bar[T], singleton(Baz) ... end`
+      data Module(
+        name :: TypeName,
+        type_params :: frozen Array⟨TypeParam⟩,
+        members :: frozen Array⟨Module::member⟩,
+        self_types :: frozen Array⟨Module::self_type⟩,
+        annotations :: frozen Array⟨Annotation⟩,
+        location :: Location?,
+        comment :: Comment?
+      )
+        mix Base
+        mix NestedDeclarationHelper
+        mix MixinHelper
+
+        type self_type = Self | SingletonSelf
+
+        type member = Members::t | t
+
+        # A class, a module, or an interface that the objects that mix the module in are of, with its type arguments
+        data Self(name :: TypeName, args :: frozen Array⟨Types::t⟩, location :: Location?)
+          # Two of them are equal where their names and their type arguments are
+          override def ==(other :: unknown) → bool
+
+          override def eql?(other :: unknown) → bool
+
+          override def hash → Integer
+
+          # As it is written, `Bar[T]`
+          override def to_s → view String
+        end
+
+        # A class or a module that itself is what mixes the module in, as `singleton(Baz)`
+        data SingletonSelf(name :: TypeName, location :: Location?)
+          # Two of them are equal where their names are
+          override def ==(other :: unknown) → bool
+
+          override def eql?(other :: unknown) → bool
+
+          override def hash → Integer
+
+          # As it is written, `singleton(Baz)`
+          override def to_s → view String
+        end
+
+        # Two modules are equal where their names, type parameters, self types, and members are
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+
+        # Gives the block each of the members that is not a declaration, in their order
+        def each_member(&blk :: λ(Members::t) → void) → void
+          blk takes members->elements
+
+        # Gives the block each of the members that is a declaration, in their order
+        def each_decl(&blk :: λ(t) → void) → void
+          blk takes members->elements
+
+        # Gives the block each `include`, `extend`, and `prepend` of the members, in their order
+        def each_mixin(&blk :: λ(MixinHelper::mixin_member) → void) → void
+          blk takes members->elements
+      end
+
+      # `interface _Foo[T] ... end`
+      data Interface(
+        name :: TypeName,
+        type_params :: frozen Array⟨TypeParam⟩,
+        members :: frozen Array⟨Interface::member⟩,
+        annotations :: frozen Array⟨Annotation⟩,
+        location :: Location?,
+        comment :: Comment?
+      )
+        mix Base
+        mix MixinHelper
+
+        type member = Members::t
+
+        # Two interfaces are equal where their names, type parameters, and members are
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+
+        # Gives the block each `include`, `extend`, and `prepend` of the members, in their order
+        def each_mixin(&blk :: λ(MixinHelper::mixin_member) → void) → void
+          blk takes members->elements
+      end
+
+      # `type foo[T] = Array[T]`
+      data TypeAlias(
+        name :: TypeName,
+        type_params :: frozen Array⟨TypeParam⟩,
+        type :: Types::t,
+        annotations :: frozen Array⟨Annotation⟩,
+        location :: Location?,
+        comment :: Comment?
+      )
+        mix Base
+
+        # Two type aliases are equal where their names, type parameters, and types are
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+      end
+
+      # `FOO: String`
+      data Constant(
+        name :: TypeName,
+        type :: Types::t,
+        location :: Location?,
+        comment :: Comment?,
+        annotations = [] :: frozen Array⟨Annotation⟩
+      )
+        mix Base
+
+        # Two constants are equal where their names and their types are
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+      end
+
+      # `$foo: String`
+      data Global(
+        name :: Symbol,
+        type :: Types::t,
+        location :: Location?,
+        comment :: Comment?,
+        annotations = [] :: frozen Array⟨Annotation⟩
+      )
+        mix Base
+
+        # Two global variables are equal where their names and their types are
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+      end
+
+      # Another name of a class or of a module: `old_name` is the name as it is resolved, and `unresolved_old_name`
+      # as it is written
+      module AliasDecl
+        self :: ClassAlias | ModuleAlias
+      end
+
+      # `class Foo = Bar`
+      data ClassAlias(
+        new_name :: TypeName,
+        old_name :: TypeName,
+        location :: Location?,
+        comment :: Comment?,
+        annotations = [] :: frozen Array⟨Annotation⟩,
+        unresolved_old_name :: TypeName
+      )
+        mix Base
+        mix AliasDecl
+
+        # Two of them are equal where their new names and their old names are
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+      end
+
+      # `module Foo = Bar`
+      data ModuleAlias(
+        new_name :: TypeName,
+        old_name :: TypeName,
+        location :: Location?,
+        comment :: Comment?,
+        annotations = [] :: frozen Array⟨Annotation⟩,
+        unresolved_old_name :: TypeName
+      )
+        mix Base
+        mix AliasDecl
+
+        # Two of them are equal where their new names and their old names are
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+      end
+    end
+  end
+end
