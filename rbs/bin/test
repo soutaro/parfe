@@ -53,10 +53,11 @@ where = <<~RUBY
   puts RBS::AST::Annotation.instance_method(:==).source_location.first
   puts RBS::AST::Members::MethodDefinition.instance_method(:instance?).source_location.first
   puts RBS::AST::Declarations::Class.instance_method(:each_member).super_method&.source_location&.first
+  puts RBS::Writer.instance_method(:write_decl).source_location.first
 RUBY
 loaded, = Open3.capture2e(RbConfig.ruby, "-I#{PORT}", "-Ilib", "-e", where)
 build = File.expand_path("../build", __dir__)
-abort "the port is not loaded: #{loaded}" unless loaded.lines.size == 13 && loaded.lines.all? { |line| line.start_with?(build) }
+abort "the port is not loaded: #{loaded}" unless loaded.lines.size == 14 && loaded.lines.all? { |line| line.start_with?(build) }
 
 gem = run.call([])
 port = run.call(["-I#{PORT}"])

@@ -1,0 +1,537 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Writer
+    # The operators, which are written as they are
+    OPERATORS = [
+      "|",
+      "^",
+      "&",
+      "<=>",
+      "==",
+      "===",
+      "=~",
+      ">",
+      ">=",
+      "<",
+      "<=",
+      "<<",
+      ">>",
+      "+",
+      "-",
+      "*",
+      "/",
+      "%",
+      "**",
+      "~",
+      "+@",
+      "-@",
+      "[]",
+      "[]=",
+      "`",
+      "!",
+      "!=",
+      "!~"
+    ] :: frozen Array⟨frozen String⟩
+
+    # The other names that are written as they are
+    PLAIN_NAME = /\A(_?)[A-Za-z_]\w*(\?|!|=)?\Z/ :: Regexp
+
+    let @lines :: own Array⟨String⟩
+    var @indentation :: frozen Array⟨frozen String⟩
+    var @preserve :: bool
+
+    model lines = @lines
+    model margins = @indentation
+    model preserving = @preserve
+
+    attr_reader :indentation
+
+    def initialize
+      @lines = new Array⟨String⟩
+      @indentation = [] :: frozen Array⟨frozen String⟩
+      @preserve = false
+    end
+
+    def preserve?
+      @preserve
+    end
+
+    def preserve!(preserve: true)
+      @preserve = preserve
+      self
+    end
+
+    def indent(size = 2, &blk)
+      let saved = @indentation
+      @indentation = saved + [(" " * size).freeze]
+      begin
+        yield
+      ensure
+        @indentation = saved
+      end
+    end
+
+    def prefix
+      let text = "".dup
+      var index = 0
+      while index < @indentation.size
+        invariant 0 ≤ index ≤ @indentation.size
+        invariant text->text = margin(@indentation->elements, index)
+        decreases @indentation.size - index
+        text << @indentation.fetch(index)
+        index += 1
+      end
+      text
+    end
+
+    def put(string = "")
+      if string.size > 0
+        @lines << "#{prefix}#{string}"
+      else
+        @lines << "".dup
+      end
+    end
+
+    def take
+      @lines.shift
+    end
+
+    def format_annotation(annotation)
+      let string = annotation.string
+      if !string.include?("}")
+        "%a{#{string}}"
+      elsif !string.include?(")")
+        "%a(#{string})"
+      elsif !string.include?("]")
+        "%a[#{string}]"
+      elsif !string.include?(">")
+        "%a<#{string}>"
+      elsif !string.include?("|")
+        "%a|#{string}|"
+      else
+        raise
+      end
+    end
+
+    def write_annotation(annotations)
+      annotations.map { |annotation| format_annotation(annotation) }.each { |line| put(line) }
+    end
+
+    def write_comment(comment)
+      if comment
+        comment.string.lines.each do |text|
+          let line = text.chomp
+          if line.empty?
+            put("#")
+          else
+            put("# #{line}")
+          end
+        end
+      end
+    end
+
+    def write(contents)
+      let first = first_resolve(contents)
+      if first
+        put("# resolve-type-names: #{first.value}")
+        put
+      end
+
+      # A copy, which the writer does not change as it writes
+      let items = contents.dup.freeze
+
+      var uses = 0
+      items.each do |content|
+        case content
+        when AST::Directives::Use
+          write_use_directive(content)
+          uses += 1
+        else
+          nil
+        end
+      end
+      put if uses > 0
+
+      let saved = @indentation
+      var prev = nil :: AST::Declarations::t?
+      var index = 0
+      while index < items.size
+        invariant 0 ≤ index
+        invariant @indentation->elements = saved->elements
+        decreases items.size - index
+        let content = items.fetch(index)
+        case content
+        when AST::Directives::Use, AST::Directives::ResolveTypeNames then nil
+        else
+          preserve_empty_line(prev, content)
+          write_decl(content)
+          prev = content
+        end
+        index += 1
+      end
+    end
+
+    def write_use_directive(dir)
+      let clauses = dir.clauses.map do |clause|
+        case clause
+        when AST::Directives::Use::SingleClause
+          let new_name = clause.new_name
+          if new_name
+            "#{clause.type_name} as #{new_name}"
+          else
+            "#{clause.type_name}"
+          end
+        when AST::Directives::Use::WildcardClause then "#{clause.namespace}*"
+        end
+      end
+
+      put("use #{clauses.join(", ")}")
+    end
+
+    def write_decl(decl)
+      decreases decl, 0
+      case decl
+      when AST::Declarations::Class
+        let parent = decl.super_class
+        let super_class = parent ? " < #{name_and_args(parent.name, parent.args)}" : ""
+        write_comment(decl.comment)
+        write_annotation(decl.annotations)
+        put("class #{name_and_params(decl.name, decl.type_params)}#{super_class}")
+
+        let saved = @indentation
+        @indentation = saved + ["  "]
+        let inner = @indentation
+        var prev = nil :: member?
+        var index = 0
+        while index < decl.members.size
+          invariant 0 ≤ index
+          invariant @indentation->elements = inner->elements
+          decreases decl.members.size - index
+          let member = decl.members.fetch(index)
+          preserve_empty_line(prev, member)
+          write_member(member)
+          prev = member
+          index += 1
+        end
+        @indentation = saved
+
+        put("end")
+      when AST::Declarations::Module
+        let self_type = decl.self_types.empty? ? "" : " : #{decl.self_types.join(", ")}"
+
+        write_comment(decl.comment)
+        write_annotation(decl.annotations)
+
+        put("module #{name_and_params(decl.name, decl.type_params)}#{self_type}")
+
+        let saved = @indentation
+        @indentation = saved + ["  "]
+        let inner = @indentation
+        var index = 0
+        while index < decl.members.size
+          invariant 0 ≤ index
+          invariant @indentation->elements = inner->elements
+          decreases decl.members.size - index
+          put if index > 0
+          write_member(decl.members.fetch(index))
+          index += 1
+        end
+        @indentation = saved
+
+        put("end")
+      when AST::Declarations::Constant
+        write_comment(decl.comment)
+        write_annotation(decl.annotations)
+        put("#{decl.name}: #{decl.type}")
+      when AST::Declarations::Global
+        write_comment(decl.comment)
+        write_annotation(decl.annotations)
+        put("#{decl.name}: #{decl.type}")
+      when AST::Declarations::TypeAlias
+        write_comment(decl.comment)
+        write_annotation(decl.annotations)
+        let loc = preserved(decl.location)
+        if loc
+          put_lines(loc.source, leading_spaces: loc.start_column)
+        else
+          put("type #{name_and_params(decl.name, decl.type_params)} = #{decl.type}")
+        end
+      when AST::Declarations::ClassAlias
+        write_comment(decl.comment)
+        write_annotation(decl.annotations)
+        let loc = preserved(decl.location)
+        if loc
+          put_lines(loc.source, leading_spaces: loc.start_column)
+        else
+          put("class #{decl.new_name} = #{decl.old_name}")
+        end
+      when AST::Declarations::ModuleAlias
+        write_comment(decl.comment)
+        write_annotation(decl.annotations)
+        let loc = preserved(decl.location)
+        if loc
+          put_lines(loc.source, leading_spaces: loc.start_column)
+        else
+          put("module #{decl.new_name} = #{decl.old_name}")
+        end
+      when AST::Declarations::Interface
+        write_comment(decl.comment)
+        write_annotation(decl.annotations)
+
+        put("interface #{name_and_params(decl.name, decl.type_params)}")
+
+        let saved = @indentation
+        @indentation = saved + ["  "]
+        let inner = @indentation
+        var index = 0
+        while index < decl.members.size
+          invariant 0 ≤ index
+          invariant @indentation->elements = inner->elements
+          decreases decl.members.size - index
+          put if index > 0
+          write_member(decl.members.fetch(index))
+          index += 1
+        end
+        @indentation = saved
+
+        put("end")
+      end
+    end
+
+    def name_and_params(name, params)
+      if params.empty?
+        "#{name}"
+      else
+        let ps = params.map { |param| param.to_s }
+
+        "#{name}[#{ps.join(", ")}]"
+      end
+    end
+
+    def name_and_args(name, args)
+      if args.empty?
+        "#{name}"
+      else
+        "#{name}[#{args.join(", ")}]"
+      end
+    end
+
+    def put_lines(source, leading_spaces:)
+      let pattern = new Regexp("\\A( {,#{leading_spaces}})")
+      source.lines.each_with_index do |text, index|
+        let line = text.chomp.rstrip
+        if index > 0
+          put(line.sub(pattern, ""))
+        else
+          put(line)
+        end
+      end
+    end
+
+    def write_member(member)
+      decreases member, 1
+      case member
+      when AST::Members::Include
+        write_comment(member.comment)
+        write_annotation(member.annotations)
+        put("include #{name_and_args(member.name, member.args)}")
+      when AST::Members::Extend
+        write_comment(member.comment)
+        write_annotation(member.annotations)
+        put("extend #{name_and_args(member.name, member.args)}")
+      when AST::Members::Prepend
+        write_comment(member.comment)
+        write_annotation(member.annotations)
+        put("prepend #{name_and_args(member.name, member.args)}")
+      when AST::Members::AttrAccessor
+        write_comment(member.comment)
+        write_annotation(member.annotations)
+        put(attribute(:accessor, member))
+      when AST::Members::AttrReader
+        write_comment(member.comment)
+        write_annotation(member.annotations)
+        put(attribute(:reader, member))
+      when AST::Members::AttrWriter
+        write_comment(member.comment)
+        write_annotation(member.annotations)
+        put(attribute(:writer, member))
+      when AST::Members::Public then put("public")
+      when AST::Members::Private then put("private")
+      when AST::Members::Alias
+        write_comment(member.comment)
+        write_annotation(member.annotations)
+        let new_name = if member.singleton?
+          "self.#{method_name(member.new_name)}"
+        else
+          method_name(member.new_name)
+        end
+        let old_name = if member.singleton?
+          "self.#{method_name(member.old_name)}"
+        else
+          method_name(member.old_name)
+        end
+        put("alias #{new_name} #{old_name}")
+      when AST::Members::InstanceVariable
+        write_comment(member.comment)
+        put("#{member.name}: #{member.type}")
+      when AST::Members::ClassInstanceVariable
+        write_comment(member.comment)
+        put("self.#{member.name}: #{member.type}")
+      when AST::Members::ClassVariable
+        write_comment(member.comment)
+        put("#{member.name}: #{member.type}")
+      when AST::Members::MethodDefinition
+        write_comment(member.comment)
+        write_annotation(member.annotations)
+        let loc = preserved(member.location)
+        if loc
+          put_lines(loc.source, leading_spaces: loc.start_column)
+        else
+          write_def(member)
+        end
+      else
+        write_decl(member)
+      end
+    end
+
+    def method_name(name)
+      let s = name.to_s
+
+      if PLAIN_NAME.match?(s) || OPERATORS.include?(s)
+        s
+      else
+        "`#{s}`"
+      end
+    end
+
+    def write_loc_source(located, &blk)
+      let loc = preserved(located.location)
+      if loc
+        put_lines(loc.source, leading_spaces: loc.start_column)
+      else
+        yield
+      end
+    end
+
+    def write_def(member)
+      let visibility = visibility_prefix(member.visibility)
+
+      let name = case member.kind
+      when :instance then "#{method_name(member.name)}"
+      when :singleton_instance then "self?.#{method_name(member.name)}"
+      when :singleton then "self.#{method_name(member.name)}"
+      end
+
+      let string = "".dup
+
+      let prefix = "#{visibility}def #{name}:"
+      let padding = " " * (prefix.size - 1)
+
+      string << prefix
+
+      member.overloads.each_with_index do |overload, index|
+        if index > 0
+          string << padding
+          string << "|"
+        end
+
+        overload.annotations.each { |annotation| string << " #{format_annotation(annotation)}" }
+        string << " #{overload.method_type}\n"
+      end
+
+      if member.overloading?
+        if member.overloads.size > 0
+          string << padding
+          string << "|"
+        end
+        string << " ...\n"
+      end
+
+      string.lines.each { |line| put(line.chomp) }
+    end
+
+    def attribute(kind, member)
+      let visibility = visibility_prefix(member.visibility)
+
+      let ivar_name = member.ivar_name
+      let ivar = case ivar_name
+      when nil then ""
+      when false then "()"
+      else
+        "(#{ivar_name})"
+      end
+
+      let receiver = case member.kind
+      when :singleton then "self."
+      when :instance then ""
+      end
+
+      "#{visibility}attr_#{kind} #{receiver}#{method_name(member.name)}#{ivar}: #{member.type}"
+    end
+
+    def preserve_empty_line(prev, decl)
+      return unless prev
+
+      let prev_loc = prev.location
+      let decl_loc = first_location(decl)
+
+      if prev_loc && decl_loc
+        put if decl_loc.start_line - prev_loc.end_line > 1
+      else
+        # When the signature is not constructed by the parser,
+        # it always inserts an empty line.
+        put
+      end
+    end
+
+    # The first `resolve-type-names` of the contents
+    private def first_resolve(contents :: view Array⟨content⟩) → AST::Directives::ResolveTypeNames?
+      var index = 0
+      while index < contents.size
+        invariant 0 ≤ index
+        decreases contents.size - index
+        let content = contents.fetch(index)
+        case content
+        when AST::Directives::ResolveTypeNames then return content
+        else
+          nil
+        end
+        index += 1
+      end
+      nil
+    end
+
+    # The location, where the writer writes its text
+    private def preserved(location :: Location?) → Location?
+      if @preserve
+        location
+      else
+        nil
+      end
+    end
+
+    # Where what is written of the member begins: at its comment, where it has one
+    private def first_location(decl :: member) → Location?
+      case decl
+      when AST::Members::Public, AST::Members::Private then decl.location
+      else
+        let comment = decl.comment
+        if comment
+          comment.location
+        else
+          decl.location
+        end
+      end
+    end
+
+    private def visibility_prefix(visibility :: AST::Members::visibility?) → frozen String
+      case visibility
+      when :public then "public "
+      when :private then "private "
+      else
+        ""
+      end
+    end
+  end
+end
