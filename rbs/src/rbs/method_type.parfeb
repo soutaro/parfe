@@ -22,14 +22,12 @@ module RBS
           type_params,
           type_params,
           type_params.size,
-          sub->mapping,
-          nil,
-          nil
+          Types::subst(sub->mapping, nil, nil)
         )
           by same_type_params(type_params, type_params.size, sub->mapping)
-        assert substituted_function(self.type, self.type, sub->mapping, nil, nil)
+        assert substituted_function(self.type, self.type, Types::subst(sub->mapping, nil, nil))
           by same_function(self.type, sub->mapping)
-        assert substituted_block(block, block, sub->mapping, nil, nil)
+        assert substituted_block(block, block, Types::subst(sub->mapping, nil, nil))
           by same_block(block, sub->mapping)
         return self
       end
@@ -51,9 +49,7 @@ module RBS
         type_params,
         result,
         type_params.size,
-        s->mapping,
-        s.instance_type,
-        s.class_type
+        Types::subst(s->mapping, s.instance_type, s.class_type)
       )
       let out = new Array⟨AST::TypeParam⟩
       var index = 0
@@ -63,9 +59,7 @@ module RBS
           substituted_type_param(
             type_params->elements[i],
             out->elements[i],
-            s->mapping,
-            s.instance_type,
-            s.class_type
+            Types::subst(s->mapping, s.instance_type, s.class_type)
           )
         decreases type_params.size - index
         let param = type_params.fetch(index)
@@ -94,17 +88,13 @@ module RBS
         type_params,
         made,
         type_params.size,
-        s->mapping,
-        s.instance_type,
-        s.class_type
+        Types::subst(s->mapping, s.instance_type, s.class_type)
       )
         by substituted_type_params_each(
           type_params,
           made,
           type_params.size,
-          s->mapping,
-          s.instance_type,
-          s.class_type
+          Types::subst(s->mapping, s.instance_type, s.class_type)
         )
       made
     end

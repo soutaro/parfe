@@ -1,12 +1,13 @@
 module RBS
   import AST::substituted_type_params
   import Types::{substituted_function, substituted_block}
-  import Substitution::set_of
+  import Types::removed
+  import Substitution::{set_of, value}
 
-  # The types of the type variables that are not the type parameters of a method type: those that `sub` of the method
-  # type puts in their places
-  measure outer(type_params :: frozen Array⟨AST::TypeParam⟩, s :: Substitution) → map⟨Symbol, Types::t⟩ ≜
-    s->mapping - set_of([param.name | param ∈ type_params->elements])
+  # The substitution without the types of the type parameters of a method type: what `sub` of the method type puts in
+  # the places of the type variables, `instance`, and `class`
+  measure outer(type_params :: frozen Array⟨AST::TypeParam⟩, s :: Substitution) → Types::subst ≜
+    removed(value(s), set_of([param.name | param ∈ type_params->elements]))
 
   # The type of a method, as `[T] (T) { (T) -> void } -> Array[T]`
   data MethodType(
@@ -21,17 +22,10 @@ module RBS
     # The method type with the types of the substitution for the type variables that are not its type parameters
     def sub(s :: Substitution) → MethodType
       ensures result.location = location ∧ result.type_params.size = type_params.size
-      ensures let m = outer(type_params, s) in
-        substituted_type_params(
-          type_params,
-          result.type_params,
-          type_params.size,
-          m,
-          s.instance_type,
-          s.class_type
-        ) ∧
-        substituted_function(self.type, result.type, m, s.instance_type, s.class_type) ∧
-        substituted_block(block, result.block, m, s.instance_type, s.class_type)
+      ensures let by = outer(type_params, s) in
+        substituted_type_params(type_params, result.type_params, type_params.size, by) ∧
+        substituted_function(self.type, result.type, by) ∧
+        substituted_block(block, result.block, by)
 
     # Adds the type variables of the method type that are not its type parameters to the set, without those of the
     # set that are

@@ -1,21 +1,22 @@
 module RBS
   module AST
     import Types::substituted_optional
+    import Substitution::value
 
     # Whether `q` is the type parameter `p` with the name, and with the types of a substitution in its bounds and its
     # default type
-    measure renamed_type_param(p :: TypeParam, q :: TypeParam, name :: Symbol, m :: map⟨Symbol, Types::t⟩, of_instance :: Types::t?, of_class :: Types::t?) → bool ≜
+    measure renamed_type_param(p :: TypeParam, q :: TypeParam, name :: Symbol, by :: Types::subst) → bool ≜
       q.name = name ∧
         q.variance = p.variance ∧
         q.location = p.location ∧
         q.unchecked = p.unchecked ∧
-        substituted_optional(p.upper_bound_type, q.upper_bound_type, m, of_instance, of_class) ∧
-        substituted_optional(p.lower_bound_type, q.lower_bound_type, m, of_instance, of_class) ∧
-        substituted_optional(p.default_type, q.default_type, m, of_instance, of_class)
+        substituted_optional(p.upper_bound_type, q.upper_bound_type, by) ∧
+        substituted_optional(p.lower_bound_type, q.lower_bound_type, by) ∧
+        substituted_optional(p.default_type, q.default_type, by)
 
     # Whether `q` is the type parameter `p` with the types of a substitution in its bounds and its default type
-    measure substituted_type_param(p :: TypeParam, q :: TypeParam, m :: map⟨Symbol, Types::t⟩, of_instance :: Types::t?, of_class :: Types::t?) → bool ≜
-      renamed_type_param(p, q, p.name, m, of_instance, of_class)
+    measure substituted_type_param(p :: TypeParam, q :: TypeParam, by :: Types::subst) → bool ≜
+      renamed_type_param(p, q, p.name, by)
 
     # The type variables of the new names for the names of the first `n` type parameters
     measure renaming(ps :: seq⟨TypeParam⟩, new_names :: seq⟨Symbol⟩, n :: Integer) → map⟨Symbol, Types::t⟩ ≜
@@ -28,11 +29,11 @@ module RBS
       decreases n
 
     # The same of the first `n` type parameters of two arrays
-    measure substituted_type_params(ps :: frozen Array⟨TypeParam⟩, qs :: frozen Array⟨TypeParam⟩, n :: Integer, m :: map⟨Symbol, Types::t⟩, of_instance :: Types::t?, of_class :: Types::t?) → bool ≜
+    measure substituted_type_params(ps :: frozen Array⟨TypeParam⟩, qs :: frozen Array⟨TypeParam⟩, n :: Integer, by :: Types::subst) → bool ≜
       if n ≤ 0 ∨ n > ps.size ∨ n > qs.size
         then n ≤ 0
-        else substituted_type_params(ps, qs, n - 1, m, of_instance, of_class) ∧
-          substituted_type_param(ps->elements[n - 1], qs->elements[n - 1], m, of_instance, of_class)
+        else substituted_type_params(ps, qs, n - 1, by) ∧
+          substituted_type_param(ps->elements[n - 1], qs->elements[n - 1], by)
       decreases n
 
     # The number of the first `n` type parameters without a default type
@@ -98,23 +99,26 @@ module RBS
         else let p = ps[n - 1] in
           if p.default_type ≠ nil ∧ argument_index(ps, n - 1) ≥ args.size
             then (p.name ∈ ignored ∨
-              substituted_optional(p.default_type, m[p.name], scope, nil, nil)) ∧
+              substituted_optional(p.default_type, m[p.name], Types::subst(scope, nil, nil))) ∧
               defaulted(ps, args, n - 1, m0, m, scope, ignored ∪ {p.name})
             else defaulted(ps, args, n - 1, m0, m, scope, ignored)
       decreases n
 
-    # Whether `m` is the types of an application of the arguments to the type parameters: the arguments, `untyped` of a
-    # type parameter without an argument and a default type, and the default types of the others
-    measure applied(ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩, m :: map⟨Symbol, Types::t⟩) → bool ≜
-      defaulted(
-        ps,
-        args,
-        ps.size,
-        given_types(ps, args, required_types(ps, args, ps.size), ps.size),
-        m,
-        default_scope(ps, args),
-        ∅
-      )
+    # Whether a substitution is that of an application of the arguments to the type parameters: it gives them the
+    # arguments, `untyped` of a type parameter without an argument and a default type, and the default types of the
+    # others, and keeps `instance` and `class`
+    measure applied(ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩, by :: Types::subst) → bool ≜
+      by.of_instance = nil ∧
+        by.of_class = nil ∧
+        defaulted(
+          ps,
+          args,
+          ps.size,
+          given_types(ps, args, required_types(ps, args, ps.size), ps.size),
+          by.types,
+          default_scope(ps, args),
+          ∅
+        )
 
     # Whether the first `n` of `rs` are the arguments of the type parameters, or `untyped` of a type parameter without
     # an argument and a default type
@@ -208,9 +212,7 @@ module RBS
             params->elements[i],
             result->elements[i],
             new_names->elements[i],
-            renaming(params->elements, new_names->elements, params.size),
-            nil,
-            nil
+            Types::subst(renaming(params->elements, new_names->elements, params.size), nil, nil)
           )
 
       # The substitution of the arguments for the parameters, with the default types of those without an argument, and
@@ -220,10 +222,7 @@ module RBS
         args :: view Array⟨Types::t⟩
       ) → Substitution?
         ensures result = nil ⇔ params.size = 0
-        ensures result ≠ nil ⇒
-          result.instance_type′ = nil ∧
-            result.class_type′ = nil ∧
-            applied(params->elements, args->elements, result->mapping′)
+        ensures result ≠ nil ⇒ applied(params->elements, args->elements, value(result)′)
 
       # The arguments with the default types of the parameters without an argument, or the arguments themselves where
       # they are too few or too many

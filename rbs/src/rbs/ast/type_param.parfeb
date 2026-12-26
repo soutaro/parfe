@@ -6,46 +6,48 @@ module RBS
 
     # The first type parameters of an array are those of another with the types of a substitution, where each is
     lemma substituted_type_params_each: ∀ ps, qs :: frozen Array⟨TypeParam⟩, n :: Integer,
-        m :: map⟨Symbol, Types::t⟩, of_instance, of_class :: Types::t?.
+        by :: Types::subst.
       0 ≤ n ≤ ps.size ∧
       n ≤ qs.size ∧
-      (∀ i ∈ 0...n.
-        substituted_type_param(ps->elements[i], qs->elements[i], m, of_instance, of_class)) ⇒
-        substituted_type_params(ps, qs, n, m, of_instance, of_class)
+      (∀ i ∈ 0...n. substituted_type_param(ps->elements[i], qs->elements[i], by)) ⇒
+        substituted_type_params(ps, qs, n, by)
       decreases n
       if n > 0
-        assert substituted_type_params(ps, qs, n - 1, m, of_instance, of_class)
-          by substituted_type_params_each(ps, qs, n - 1, m, of_instance, of_class)
-        assert substituted_type_param(
-          ps->elements[n - 1],
-          qs->elements[n - 1],
-          m,
-          of_instance,
-          of_class
-        )
-        show substituted_type_params(ps, qs, n, m, of_instance, of_class)
+        assert substituted_type_params(ps, qs, n - 1, by)
+          by substituted_type_params_each(ps, qs, n - 1, by)
+        assert substituted_type_param(ps->elements[n - 1], qs->elements[n - 1], by)
+        show substituted_type_params(ps, qs, n, by)
       else
-        show substituted_type_params(ps, qs, n, m, of_instance, of_class)
+        show substituted_type_params(ps, qs, n, by)
       end
     end
 
     # A substitution of no type gives the type parameters themselves
     lemma same_type_params: ∀ ps :: frozen Array⟨TypeParam⟩, n :: Integer,
         m :: map⟨Symbol, Types::t⟩.
-      m = {} ∧ 0 ≤ n ≤ ps.size ⇒ substituted_type_params(ps, ps, n, m, nil, nil)
+      m = {} ∧ 0 ≤ n ≤ ps.size ⇒ substituted_type_params(ps, ps, n, Types::subst(m, nil, nil))
       decreases n
       if n > 0
-        assert substituted_type_params(ps, ps, n - 1, m, nil, nil) by same_type_params(ps, n - 1, m)
+        assert substituted_type_params(ps, ps, n - 1, Types::subst(m, nil, nil))
+          by same_type_params(ps, n - 1, m)
         let p = ps->elements[n - 1]
-        assert substituted_optional(p.upper_bound_type, p.upper_bound_type, m, nil, nil)
+        assert substituted_optional(
+          p.upper_bound_type,
+          p.upper_bound_type,
+          Types::subst(m, nil, nil)
+        )
           by same_optional(p.upper_bound_type, m)
-        assert substituted_optional(p.lower_bound_type, p.lower_bound_type, m, nil, nil)
+        assert substituted_optional(
+          p.lower_bound_type,
+          p.lower_bound_type,
+          Types::subst(m, nil, nil)
+        )
           by same_optional(p.lower_bound_type, m)
-        assert substituted_optional(p.default_type, p.default_type, m, nil, nil)
+        assert substituted_optional(p.default_type, p.default_type, Types::subst(m, nil, nil))
           by same_optional(p.default_type, m)
-        show substituted_type_params(ps, ps, n, m, nil, nil)
+        show substituted_type_params(ps, ps, n, Types::subst(m, nil, nil))
       else
-        show substituted_type_params(ps, ps, n, m, nil, nil)
+        show substituted_type_params(ps, ps, n, Types::subst(m, nil, nil))
       end
     end
 
@@ -246,9 +248,7 @@ module RBS
               params->elements[i],
               renamed->elements[i],
               new_names->elements[i],
-              subst->mapping,
-              nil,
-              nil
+              Types::subst(subst->mapping, nil, nil)
             )
           decreases params.size - index
           let param = params.fetch(index)
@@ -274,9 +274,7 @@ module RBS
             param,
             made,
             new_names->elements[index],
-            subst->mapping,
-            nil,
-            nil
+            Types::subst(subst->mapping, nil, nil)
           )
           renamed << made
           index += 1
@@ -360,9 +358,7 @@ module RBS
               assert substituted_optional(
                 param.default_type,
                 ty,
-                default_scope(params->elements, args->elements),
-                nil,
-                nil
+                Types::subst(default_scope(params->elements, args->elements), nil, nil)
               )
               assert defaults_added(
                 params->elements,
@@ -424,7 +420,11 @@ module RBS
           end
           index += 1
         end
-        assert applied(params->elements, args->elements, app_subst->mapping)
+        assert applied(
+          params->elements,
+          args->elements,
+          Types::subst(app_subst->mapping, app_subst.instance_type, app_subst.class_type)
+        )
         app_subst
       end
 
