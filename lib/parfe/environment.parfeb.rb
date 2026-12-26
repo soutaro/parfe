@@ -20,7 +20,7 @@ module Parfe
     def self.nested?(node)
       case node
       when ::Parfe::AST::ClassNode, ::Parfe::AST::ModuleNode, ::Parfe::AST::DataNode, ::Parfe::AST::InterfaceNode,
-        ::Parfe::AST::TypeAliasNode, ::Parfe::AST::ConstantWriteNode,
+        ::Parfe::AST::TypeAliasNode, ::Parfe::AST::ModelDataNode, ::Parfe::AST::ConstantWriteNode,
         ::Parfe::AST::ImportNode, ::Parfe::AST::ExternNode then true
       else false
       end
@@ -37,7 +37,7 @@ module Parfe
       @implementations = ::Hash.new()
       # The classes and the constants that only the implementations declare
       @internal = ::Hash.new()
-      # The type aliases, the measures, and the lemmas, which an `import` names and the Ruby does not have
+      # The type aliases, the `model data`, the measures, and the lemmas, which an `import` names and the Ruby does not have
       @erased = ::Hash.new()
       @implementation = false
       # The names of the files of the implementations
@@ -330,7 +330,7 @@ module Parfe
           declare((namespace + [statement.name].freeze).freeze, :constant, external, feature, true, statement.location)
         when ::Parfe::AST::ExternNode
           collect(statement.statements, namespace, true, statement.feature)
-        when ::Parfe::AST::TypeAliasNode, ::Parfe::AST::MeasureNode, ::Parfe::AST::LemmaNode
+        when ::Parfe::AST::TypeAliasNode, ::Parfe::AST::ModelDataNode, ::Parfe::AST::MeasureNode, ::Parfe::AST::LemmaNode
           @erased[(namespace + [statement.name].freeze).freeze] = true
         end
       end

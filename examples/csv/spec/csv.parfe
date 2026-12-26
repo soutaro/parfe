@@ -48,46 +48,45 @@ module Csv
   type place = :start | :plain | :quoted | :closed | :returned
 
   # What a reader has read: the rows, the fields of the row that it is in, and the characters of the field
-  data Reader(rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩, field :: text, place :: place)
-  end
+  model data reader(rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩, field :: text, place :: place)
 
   # The row that ends at the reader: a line without characters is a row without fields
-  measure ended(r :: Reader) → seq⟨text⟩ ≜
+  measure ended(r :: reader) → seq⟨text⟩ ≜
     if r.place = :start ∧ r.row.size = 0 then [] else r.row + [r.field]
 
   # The reader after one more character `c`, or nil where it cannot be there
-  measure step(r :: Reader?, c :: text) → Reader? ≜
+  measure step(r :: reader?, c :: text) → reader? ≜
     if r = nil
       then nil
       else if r.place = :quoted
         then if c = "\""
-          then Reader(r.rows, r.row, r.field, :closed)
-          else Reader(r.rows, r.row, r.field + c, :quoted)
+          then reader(r.rows, r.row, r.field, :closed)
+          else reader(r.rows, r.row, r.field + c, :quoted)
         else if r.place = :returned
-          then if c = "\n" then Reader(r.rows + [r.row], [], "", :start) else nil
+          then if c = "\n" then reader(r.rows + [r.row], [], "", :start) else nil
           else if c = "\n"
-            then Reader(r.rows + [ended(r)], [], "", :start)
+            then reader(r.rows + [ended(r)], [], "", :start)
             else if c = "\r"
-              then Reader(r.rows, ended(r), "", :returned)
+              then reader(r.rows, ended(r), "", :returned)
               else if c = ","
-                then Reader(r.rows, r.row + [r.field], "", :start)
+                then reader(r.rows, r.row + [r.field], "", :start)
                 else if c = "\""
                   then if r.place = :start
-                    then Reader(r.rows, r.row, "", :quoted)
+                    then reader(r.rows, r.row, "", :quoted)
                     else if r.place = :closed
-                      then Reader(r.rows, r.row, r.field + "\"", :quoted)
+                      then reader(r.rows, r.row, r.field + "\"", :quoted)
                       else nil
-                  else if r.place = :closed then nil else Reader(r.rows, r.row, r.field + c, :plain)
+                  else if r.place = :closed then nil else reader(r.rows, r.row, r.field + c, :plain)
 
   # The reader after the text, or nil where the text cannot be of a table, whatever is after it
-  measure after(t :: text) → Reader? ≜
+  measure after(t :: text) → reader? ≜
     if t.size = 0
-      then Reader([], [], "", :start)
+      then reader([], [], "", :start)
       else step(after(t.first(t.size - 1)), t[t.size - 1])
     decreases t.size
 
   # The table of a reader at the end of the text, or nil where it cannot end: the last line can have no newline
-  measure whole(r :: Reader?) → seq⟨seq⟨text⟩⟩? ≜
+  measure whole(r :: reader?) → seq⟨seq⟨text⟩⟩? ≜
     if r = nil
       then nil
       else if r.place = :quoted ∨ r.place = :returned

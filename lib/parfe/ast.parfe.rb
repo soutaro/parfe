@@ -466,6 +466,19 @@ module Parfe
 
     end
 
+    # `model data subst(types :: map⟨Symbol, Integer⟩, size :: Integer)`: a value of the specifications with its fields,
+    # which the contracts write and the code does not. Its fields are public and have no default values.
+    ::Parfe::AST::ModelDataNode = ::Data.define(:name, :name_location, :type_parameters, :type_parameters_location, :fields, :fields_location, :location); class ::Parfe::AST::ModelDataNode; def initialize(name:, name_location:, type_parameters:, type_parameters_location: nil, fields:, fields_location:, location:) = super(name: name, name_location: name_location, type_parameters: type_parameters.freeze, type_parameters_location: type_parameters_location, fields: fields.freeze, fields_location: fields_location, location: location)
+
+
+
+
+
+
+
+
+    end
+
     # `type cents = Integer`, `type pair⟨A, B⟩ = [A, B]`
     ::Parfe::AST::TypeAliasNode = ::Data.define(:name, :name_location, :type_parameters, :type_parameters_location, :type, :visibility, :location); class ::Parfe::AST::TypeAliasNode; def initialize(name:, name_location:, type_parameters:, type_parameters_location: nil, type:, visibility:, location:) = super(name: name, name_location: name_location, type_parameters: type_parameters.freeze, type_parameters_location: type_parameters_location, type: type, visibility: visibility, location: location)
 

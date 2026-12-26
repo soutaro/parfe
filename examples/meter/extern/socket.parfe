@@ -1,14 +1,12 @@
 # What the proofs trust of Ruby's sockets
 extern "socket"
-  # A line that a program writes to a socket, or that it reads from one. Ruby has no such class: only the contracts
-  # write its values.
-  data Event(direction :: :received | :sent, line :: text)
-  end
+  # A line that a program writes to a socket, or that it reads from one, which only the contracts write
+  model data event(direction :: :received | :sent, line :: text)
 
   class TCPSocket < IO
     # The lines that the program has written to the socket and read from it, in their order. Ruby does not keep them:
     # only the contracts read them.
-    model history :: seq⟨Event⟩
+    model history :: seq⟨event⟩
 
     def initialize(host :: view String, port :: Integer) → void
       raises  SystemCallError
@@ -18,14 +16,14 @@ extern "socket"
     def write(line :: view String) → Integer
       modifies history
       raises   IOError, SystemCallError ensures history ⊑ history′
-      ensures  history′ = history + [Event(:sent, line->text)]
+      ensures  history′ = history + [event(:sent, line->text)]
 
     # The next line, or nil where the other side has closed the connection
     def gets → fresh String?
       modifies history
       raises   IOError, SystemCallError ensures history′ = history
       ensures  result = nil ⇒ history′ = history
-      ensures  result ≠ nil ⇒ history′ = history + [Event(:received, result->text)]
+      ensures  result ≠ nil ⇒ history′ = history + [event(:received, result->text)]
 
     def close → nil
       modifies history

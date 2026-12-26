@@ -253,7 +253,7 @@ module Parfe
         ::Parfe::AST::InterfaceNode, ::Parfe::AST::TypeAliasNode, ::Parfe::AST::ImplementsNode,
         ::Parfe::AST::SelfTypeNode, ::Parfe::AST::ExternNode, ::Parfe::AST::ImportNode, ::Parfe::AST::InvariantNode,
         ::Parfe::AST::ConstraintNode, ::Parfe::AST::ModelNode, ::Parfe::AST::ModelValueNode,
-        ::Parfe::AST::MeasureNode, ::Parfe::AST::LemmaNode
+        ::Parfe::AST::MeasureNode, ::Parfe::AST::LemmaNode, ::Parfe::AST::ModelDataNode
         erase_lines(node.location.start_pos, node.location.end_pos)
       when ::Data
         node.to_h.each_value { |value| visit(value, context) }
@@ -925,7 +925,7 @@ module Parfe
         if @environment.declaration(path)
           imports[imported.alias_name || imported.name] = path
         elsif !@environment.erased?(path)
-          # A type alias, a measure, or a lemma is not in the Ruby
+          # A type alias, a `model data`, a measure, or a lemma is not in the Ruby
           error("cannot find `#{path.join("::".freeze)}`", imported.location)
         end
       end

@@ -339,7 +339,7 @@ class ExamplesTest < Minitest::Test
 
   PUT = "@socket.write(\"PUT \#{value}\\n\")"
   SUBMITTED = "the postcondition `socket->history′ = socket->history + accepted(put(value))` of `submit` does not hold"
-  SENT = "the postcondition `socket->history + [Event(:sent, put(value))] ⊑ socket->history′` of `submit` does not hold when it raises " \
+  SENT = "the postcondition `socket->history + [event(:sent, put(value))] ⊑ socket->history′` of `submit` does not hold when it raises " \
     "`Meter::Refused`"
   LOGGED_IN = "the precondition `accepted(login(token)) ⊑ connection->history` of `initialize` does not hold"
   SUBMITTED_FROM = "the postcondition `socket->history′ = socket->history + submitted(values->elements, i)` of `submit_from` does not hold"

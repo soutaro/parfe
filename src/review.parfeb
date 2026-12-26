@@ -208,7 +208,7 @@ module Parfe
       ensures result ⇔ declaration(node)
       case node
       when AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode, AST::ImportNode,
-        AST::TypeAliasNode, AST::MeasureNode, AST::LemmaNode, AST::ExternNode then true
+        AST::TypeAliasNode, AST::MeasureNode, AST::LemmaNode, AST::ModelDataNode, AST::ExternNode then true
       else false
       end
     end

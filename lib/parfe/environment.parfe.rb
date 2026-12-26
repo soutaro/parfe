@@ -2,8 +2,8 @@
 
 module Parfe
   # The constants that a program declares: the classes, the modules, the `data`, the interfaces, and the constants of
-  # its files and of the `extern` declarations, and the type aliases, the measures, and the lemmas, which the Ruby does
-  # not have.
+  # its files and of the `extern` declarations, and the type aliases, the `model data`, the measures, and the lemmas,
+  # which the Ruby does not have.
   #
   # A class or a module can be opened in many places, but only one of them is its definition, which has the members:
   # the superclass, the methods, the instance variables, `mix`, and so on. The others only nest declarations in it,
@@ -48,7 +48,7 @@ module Parfe
     # The paths of the classes and the constants that only the implementations declare
 
 
-    # The paths of the type aliases, the measures, and the lemmas
+    # The paths of the type aliases, the `model data`, the measures, and the lemmas
 
 
     # The paths of the classes marked `unchecked`
@@ -165,7 +165,7 @@ module Parfe
     # Whether the class at the path inherits `StandardError`, or is it
 
 
-    # Whether a type alias, a measure, or a lemma is at the absolute path, which the Ruby does not have
+    # Whether a type alias, a `model data`, a measure, or a lemma is at the absolute path, which the Ruby does not have
 
 
 

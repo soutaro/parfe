@@ -519,6 +519,44 @@ class ParserTest < Minitest::Test
     )
   end
 
+  def test_model_data
+    fields = [
+      [:DataFieldNode, { name: :types, type: named(:map, arguments: [named(:Symbol), named(:Integer)]) }],
+      [:DataFieldNode, { name: :type, type: [:Optional, { type: named(:Integer) }] }]
+    ]
+    assert_equal(
+      [:ModelDataNode, { name: :subst, fields: fields }],
+      statement("model data subst(types :: map⟨Symbol, Integer⟩, type :: Integer?)")
+    )
+    # It has no body and no `end`, and the fields can be on lines of their own
+    assert_equal(
+      [
+        [:ModelDataNode, {
+          name: :pair,
+          type_parameters: [[:TypeParameterNode, { name: :A }], [:TypeParameterNode, { name: :B }]],
+          fields: [[:DataFieldNode, { name: :left, type: named(:A) }], [:DataFieldNode, { name: :right, type: named(:B) }]]
+        }],
+        [:TypeAliasNode, { name: :id, type: named(:Integer) }]
+      ],
+      statement("module Shop\n  model data pair⟨A, B⟩(\n    left :: A,\n    right :: B\n  )\n  type id = Integer\nend")[1][:body][1][:body]
+    )
+    # In a class, `model` declares a part of the state too
+    assert_equal(
+      [[:ModelDataNode, { name: :unit }], [:ModelNode, { name: :state, type: named(:unit) }]],
+      statement("class Shop\n  model data unit()\n  model state :: unit\nend")[1][:body][1][:body]
+    )
+    assert_syntax_error(
+      "the name of a `model data` must start with a lowercase letter, as those of the other types of the specifications: `model data subst(…)`",
+      "model data Subst(x :: Integer)"
+    )
+    assert_syntax_error "the fields of a `model data` are public: only the specifications read them", "model data subst(private x :: Integer)"
+    assert_syntax_error(
+      "a field of a `model data` has no default value: a formula writes the value with all its fields", "model data subst(x = 1 :: Integer)"
+    )
+    assert_syntax_error "expected `(` and the fields, but found end of file", "model data subst"
+    assert_syntax_error "unexpected `end`", "model data subst(x :: Integer)\nend"
+  end
+
   def test_default_values_of_data_fields
     assert_equal(
       [
@@ -1240,6 +1278,25 @@ end"
     assert_syntax_error "expected a formula, but found newline", "def withdraw(amount :: Integer) → void
   raises Overdraft when
 end"
+  end
+
+  # A value of a `model data` is written as a call of a measure is, and with its type arguments as that of a `data` is
+  def test_model_data_value
+    assert_equal(
+      [:LemmaNode, { name: :l, statement: compare(
+        [:Call, { name: :unit, arguments: [spec_int(1)] }],
+        :"=",
+        [:Call, { receiver: [:Data, { type: named(:pair, arguments: [named(:Integer), named(:Symbol)]), arguments: [spec_int(1), [:Literal, { value: :x }]] }], name: :left }]
+      ) }],
+      statement("lemma l: unit(1) = pair⟨Integer, Symbol⟩(1, :x).left\nend")
+    )
+    assert_equal(
+      [:LemmaNode, { name: :l, statement: compare(
+        [:Data, { type: named(:Shop, :unit), arguments: [spec_int(1)] }], :"=", [:Data, { type: named(:Shop, :unit), arguments: [spec_int(1)] }]
+      ) }],
+      statement("lemma l: Shop::unit(1) = Shop::unit(1)\nend")
+    )
+    assert_syntax_error "a type in a formula is a `model data` with its fields, as `pair⟨Integer⟩(…)`", "lemma l: pair⟨Integer⟩ = 1"
   end
 
   def test_data_value

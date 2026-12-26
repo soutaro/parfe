@@ -179,6 +179,7 @@ module Parfe
     # with `private new` has `private_new`, and is created only in its own methods. `fields` are those of a data, in
     # the order of its declaration. `mixer` is the type of the objects that mix a module in, `self :: T` of its body, as
     # `Definitions#check_self_types` leaves it: it has no alias, no `nil`, and no module whose `mixer` has the module.
+    # A `model data` is a data whose `model_data` is its declaration, which has fields only, and no `new`.
     data ClassDefinition(
       name :: frozen Array⟨Symbol⟩,
       kind :: :class | :data | :interface | :module,
@@ -195,7 +196,8 @@ module Parfe
       constraints = [] :: frozen Array⟨Constraint⟩,
       models = {} :: frozen Hash⟨Symbol, Model⟩,
       fields = [] :: frozen Array⟨FieldDefinition⟩,
-      mixer = nil :: Types::ty?
+      mixer = nil :: Types::ty?,
+      model_data = nil :: AST::ModelDataNode?
     )
       # With a method of `def`, which is an overload of the method before it in `extern`
       def with_method(method :: MethodDefinition, node :: AST::DefNode) → ClassDefinition
@@ -425,17 +427,45 @@ module Parfe
 
       # The measure of the name, which is looked up like a type alias: in each namespace and then in its imports
       def resolve_measure(name :: Symbol, scopes :: view Array⟨Environment::Scope⟩) → MeasureDefinition?
+        let path = called_path(name, scopes)
+        path ? @measures[path] : nil
+      end
+
+      # The type that a call in a formula writes a value of, as `subst` of `subst(types, 1)`, where its name is that of a
+      # `model data`, which is looked up as a measure is
+      def written_type(node :: AST::Spec::Call, scopes :: view Array⟨Environment::Scope⟩) → AST::Types::Name?
+        if node.receiver
+          return nil
+        end
+        let path = called_path(node.name, scopes)
+        path && model_data?(path) ? new AST::Types::Name(path: [node.name], absolute: false, arguments: [], ownership: nil, location: node.name_location) : nil
+      end
+
+      # The path of the `model data` that the type names, or nil of another type
+      def model_data_path(node :: AST::Types::Name, scopes :: view Array⟨Environment::Scope⟩) → frozen Array⟨Symbol⟩?
+        let path = resolve_erased(node.path, node.absolute, scopes)
+        path && model_data?(path) ? path : nil
+      end
+
+      # The path of the measure or of the `model data` of the name, whichever is nearer
+      private def called_path(name :: Symbol, scopes :: view Array⟨Environment::Scope⟩) → frozen Array⟨Symbol⟩?
         scopes.each do |scope|
-          let path = scope.namespace + [name]
-          if @measures.key?(path)
-            return @measures[path]
+          let path = (scope.namespace + [name]).freeze
+          if @measures.key?(path) || model_data?(path)
+            return path
           end
           let imported = scope.imports[name]
-          if imported && @measures.key?(imported)
-            return @measures[imported]
+          if imported && (@measures.key?(imported) || model_data?(imported))
+            return imported
           end
         end
         nil
+      end
+
+      # Whether the path is of a `model data`, whose values only the specifications have
+      def model_data?(path :: view Array⟨Symbol⟩) → bool
+        let definition = @classes[path]
+        definition ? !definition.model_data.nil? : false
       end
 
       def lemma_definitions → fresh Array⟨LemmaDefinition⟩
@@ -540,7 +570,7 @@ module Parfe
             if Parser::SPEC_TYPES.include?(statement.name.to_s)
               error("`#{statement.name}` is a type of the specifications, and a type alias has another name", statement.location)
             end
-            if @aliases.key?(name) || @measures.key?(name) || @lemmas.key?(name)
+            if erased?(name)
               error("`#{name.join("::")}` is already declared", statement.location)
               next
             end
@@ -550,9 +580,22 @@ module Parfe
             @aliases[name] = new AliasDefinition(
               name: name, type_parameters: statement.type_parameters.map { |parameter| parameter.name }, node: statement, scopes: current
             )
+          when AST::ModelDataNode
+            let name = (namespace + [statement.name]).freeze
+            if Parser::SPEC_TYPES.include?(statement.name.to_s)
+              error("`#{statement.name}` is a type of the specifications, and a `model data` has another name", statement.name_location)
+            end
+            if erased?(name)
+              error("`#{name.join("::")}` is already declared", statement.name_location)
+            else
+              @classes[name] = new ClassDefinition(
+                name: name, kind: :data, model_data: statement,
+                type_parameters: statement.type_parameters.map { |parameter| new TypeParameter(name: parameter.name, variance: parameter.variance, upper_bound: nil) }
+              )
+            end
           when AST::MeasureNode
             let name = (namespace + [statement.name]).freeze
-            if @measures.key?(name) || @aliases.key?(name) || @lemmas.key?(name)
+            if erased?(name)
               error("`#{name.join("::")}` is already declared", statement.name_location)
             else
               @measures[name] = new MeasureDefinition(name: name, node: statement, scopes: current)
@@ -562,7 +605,7 @@ module Parfe
             let name = (namespace + [statement.name]).freeze
             let link = @linkage.links[name]
             unless link && link.linked.equal?(statement)
-              if @measures.key?(name) || @lemmas.key?(name)
+              if erased?(name)
                 error("`#{name.join("::")}` is already declared", statement.name_location)
               else
                 let implementation = link ? link.linked : nil
@@ -574,6 +617,12 @@ module Parfe
             declare(statement.statements, namespace, current)
           end
         end
+      end
+
+      # Whether a type alias, a `model data`, a measure, or a lemma is declared at the path: the names that the Ruby does
+      # not have
+      private def erased?(name :: view Array⟨Symbol⟩) → bool
+        @aliases.key?(name) || @measures.key?(name) || @lemmas.key?(name) || model_data?(name)
       end
 
       private def declare_class(name :: frozen Array⟨Symbol⟩, kind :: :class | :data | :interface | :module, visibility :: :private | :protected | :public, parameters :: view Array⟨AST::TypeParameterNode⟩, body :: AST::StatementsNode, scopes :: frozen Array⟨Environment::Scope⟩) → void
@@ -596,8 +645,8 @@ module Parfe
         [new Environment::Scope(namespace: name.dup, imports: {})] + scopes
       end
 
-      # `import A::B` adds `B` to the innermost scope. A type alias, a measure, or a lemma can be declared after the
-      # `import` is read, in a later file, so the environment says that there is one of the path
+      # `import A::B` adds `B` to the innermost scope. A type alias, a `model data`, a measure, or a lemma can be
+      # declared after the `import` is read, in a later file, so the environment says that there is one of the path
       def with_import(node :: AST::ImportNode, scopes :: frozen Array⟨Environment::Scope⟩) → frozen Array⟨Environment::Scope⟩
         let names, absolute = constant_names(node.namespace)
         let base = @environment.resolve(names, absolute, scopes)
@@ -647,6 +696,8 @@ module Parfe
             define_module(statement, current)
           when AST::DataNode
             define_data(statement, current)
+          when AST::ModelDataNode
+            define_model_data(statement, current)
           when AST::InterfaceNode
             define_namespace(statement.name, statement.type_parameters, statement.body, current, nil)
           when AST::ExternNode
@@ -654,7 +705,7 @@ module Parfe
           when AST::ConstantWriteNode
             @constants[(current.fetch(0).namespace + [statement.name]).freeze] = constant_type(statement, current)
           when AST::ConstantDeclarationNode
-            @constants[(current.fetch(0).namespace + [statement.name]).freeze] = resolve(statement.type, new TypeContext(scopes: current, variables: []))
+            @constants[(current.fetch(0).namespace + [statement.name]).freeze] = resolve_code(statement.type, new TypeContext(scopes: current, variables: []))
           end
         end
       end
@@ -673,7 +724,7 @@ module Parfe
           let inherited = resolved.is_a?(Types::ClassInstance) ? @classes[resolved.name] : nil
           if inherited && inherited.kind == :data
             # Two values of a `data` with the same fields are the same value, which they are not with what a class adds
-            error("`#{resolved}` is a `data`, and a class does not inherit from one", superclass.location)
+            error("`#{resolved}` is a `#{inherited.model_data ? "model data" : "data"}`, and a class does not inherit from one", superclass.location)
           elsif resolved.is_a?(Types::ClassInstance)
             @classes[name] = definition.with(superclass: resolved)
           else
@@ -749,7 +800,7 @@ module Parfe
         nodes.each do |node|
           let bound = node.upper_bound
           if bound
-            bounds[node.name] = resolve(bound, context)
+            bounds[node.name] = resolve_code(bound, context)
           end
         end
         # A name is reached once after it is seen, and the parameter itself twice, and only the names of the parameters
@@ -811,7 +862,15 @@ module Parfe
         let optional_keywords = new Hash⟨Symbol, Types::ty⟩()
         let fields = new Array⟨FieldDefinition⟩()
         node.fields.each do |field|
-          let field_type = resolve(field.type, context)
+          let field_type = resolve_code(field.type, context)
+          let specified = specified_type(field_type, true)
+          if specified
+            error(
+              "the values of `#{specified.join("::")}` are of the specifications, and the field `#{field.name}` of a `data` is a value of the code: " \
+              "a `model data`, as `model data #{node.name.to_s.downcase}(…)`, has such a field",
+              field.type.location
+            )
+          end
           if field.visibility == :public
             check_public_signature(name, "field `#{field.name}`", [field_type], field.location)
           end
@@ -837,6 +896,29 @@ module Parfe
         let definition = @classes.fetch(name).with_defined(method_with_type(:initialize, name, false, :public, constructor))
         @classes[name] = definition.with(fields: definition.fields + fields).with_defined(method_with_type(:with, name, false, :public, with_type))
         define_members(name, node.body, inner, nil)
+      end
+
+      # A `model data` has its fields, which the formulas read, and no methods: the code does not have its values
+      private def define_model_data(node :: AST::ModelDataNode, scopes :: frozen Array⟨Environment::Scope⟩) → void
+        let name = (scopes.fetch(0).namespace + [node.name]).freeze
+        let declared = @classes[name]
+        # Another declaration of the name is an error
+        unless declared && node.equal?(declared.model_data)
+          return
+        end
+        define_bounds(name, node.type_parameters, scopes)
+        let context = new TypeContext(scopes: scopes, variables: node.type_parameters.map { |parameter| parameter.name })
+        node.fields.each do |field|
+          let definition = @classes.fetch(name)
+          if definition.methods.key?(field.name)
+            error("the field `#{field.name}` is already declared", field.location)
+            next
+          end
+          let field_type = resolve(field.type, context)
+          let reader = method_with_type(field.name, name, false, :public, simple_method([], field_type)).with(attribute: field.name)
+          let added = new FieldDefinition(name: field.name, type: field_type, visibility: :public)
+          @classes[name] = definition.with(fields: definition.fields + [added]).with_defined(reader)
+        end
       end
 
       # The methods, the instance variables, and the other members in the body of a class or a module
@@ -881,7 +963,7 @@ module Parfe
               @classes[name] = @classes.fetch(name).with_method(method, statement)
             end
           when AST::InstanceVariableDeclarationNode
-            let variable = new InstanceVariable(name: statement.name, kind: statement.kind, type: resolve(statement.type, context))
+            let variable = new InstanceVariable(name: statement.name, kind: statement.kind, type: resolve_code(statement.type, context))
             @classes[name] = @classes.fetch(name).with_instance_variable(variable)
           when AST::InvariantNode
             let definition = @classes.fetch(name)
@@ -941,7 +1023,7 @@ module Parfe
             if definition.kind == :module && definition.mixer
               error("`self ::` is already written of `#{name.join("::")}`", statement.location)
             elsif definition.kind == :module
-              @classes[name] = definition.with(mixer: resolve(statement.type, context))
+              @classes[name] = definition.with(mixer: resolve_code(statement.type, context))
               @self_types << [name, statement.type.location]
             end
           when AST::ImplementsNode
@@ -955,7 +1037,7 @@ module Parfe
           when AST::ConstantWriteNode
             @constants[(name + [statement.name]).freeze] = constant_type(statement, current)
           when AST::ConstantDeclarationNode
-            @constants[(name + [statement.name]).freeze] = resolve(statement.type, context)
+            @constants[(name + [statement.name]).freeze] = resolve_code(statement.type, context)
           when AST::CallNode
             if statement.receiver.nil? && [:attr_reader, :attr_writer, :attr_accessor].include?(statement.name)
               attributes << statement
@@ -968,6 +1050,8 @@ module Parfe
             define_namespace(statement.name, statement.type_parameters, statement.body, current, nil)
           when AST::DataNode
             define_data(statement, current)
+          when AST::ModelDataNode
+            define_model_data(statement, current)
           end
         end
         # The attributes are typed by the instance variables, which can be declared after them
@@ -1456,7 +1540,7 @@ module Parfe
           type_parameters: type_parameters,
           parameters: parameters_type(node.parameters, inner),
           block: block_type(node, inner),
-          return_type: return_type ? resolve(return_type, inner) : new Types::Invalid(),
+          return_type: return_type ? resolve_code(return_type, inner) : new Types::Invalid(),
           raises: raised_types(node).map { |exception| resolve(exception, inner) }
         )
         if node.visibility == :public
@@ -1648,7 +1732,7 @@ module Parfe
           error("the parameter needs its type: `#{location.text} :: T`", location)
           return new Types::Invalid()
         end
-        resolve(node, context)
+        resolve_code(node, context)
       end
 
       # `T` of `*rest :: Array⟨T⟩`
@@ -1675,7 +1759,7 @@ module Parfe
         let value = node.value
         case value
         when AST::AnnotationNode
-          resolve(value.type, new TypeContext(scopes: scopes, variables: []))
+          resolve_code(value.type, new TypeContext(scopes: scopes, variables: []))
         when AST::IntegerNode
           new Types::ClassInstance(name: [:Integer], arguments: [])
         when AST::FloatNode
@@ -1765,6 +1849,53 @@ module Parfe
         end
       end
 
+      # The type of the syntax in a declaration that the Ruby has, as that of a parameter of a method, whose values the code
+      # has
+      private def resolve_code(node :: AST::Types::node, context :: TypeContext) → Types::ty
+        code_type(resolve(node, context), node.location)
+      end
+
+      # The type of a value of the code, or that of an error where it has a type of the specifications in it, none of whose
+      # values the code has
+      def code_type(subject :: Types::ty, location :: Location) → Types::ty
+        let found = specified_type(subject, false)
+        unless found
+          return subject
+        end
+        error("`#{found.join("::")}` is a `model data`, whose values only the specifications have: the code has no value of `#{subject}`", location)
+        new Types::Invalid()
+      end
+
+      # The path of a `model data` in the type, itself or through its aliases, or nil, and where `all` of a type of the
+      # specifications too, as `seq`
+      def specified_type(subject :: Types::ty, all :: bool) → frozen Array⟨Symbol⟩?
+        find_specified(subject, all, new Hash⟨frozen Array⟨Symbol⟩, bool⟩(), DEPTH)
+      end
+
+      # The same, without the types whose names are `read`, which it adds those that it reads to
+      private def find_specified(subject :: Types::ty, all :: bool, read :: Hash⟨frozen Array⟨Symbol⟩, bool⟩, depth :: Integer) → frozen Array⟨Symbol⟩?
+        modifies read
+        decreases depth
+        if depth <= 0
+          return nil
+        end
+        Types.names(subject).freeze.each do |name|
+          if read.key?(name)
+            next
+          end
+          read[name] = true
+          if model_data?(name) || (all && name.size == 1 && Parser::SPEC_TYPES.include?(name.fetch(0).to_s))
+            return name
+          end
+          let aliased = @alias_types[name]
+          let found = aliased ? find_specified(aliased, all, read, depth - 1) : nil
+          if found
+            return found
+          end
+        end
+        nil
+      end
+
       private def resolve_name(node :: AST::Types::Name, context :: TypeContext) → Types::ty
         decreases node, 1
         let resolved = resolve_plain_name(node, context)
@@ -1804,18 +1935,21 @@ module Parfe
           end
         end
         if last.match?(/\A[a-z_]/)
-          let name = resolve_alias(path, node.absolute, context.scopes)
+          let name = resolve_erased(path, node.absolute, context.scopes)
           unless name
             error("cannot find the type `#{path.join("::")}`", node.location)
             return new Types::Invalid()
           end
           check_visible(name, node.location, context.scopes)
           let alias_definition = @aliases[name]
-          if alias_definition && @environment.implementation_source?(alias_definition.node.location.source) &&
+          let class_definition = @classes[name]
+          let model_data = class_definition ? class_definition.model_data : nil
+          let declaration = alias_definition ? alias_definition.node.location : (model_data ? model_data.location : nil)
+          if declaration && @environment.implementation_source?(declaration.source) &&
               !@environment.implementation_source?(node.location.source)
             error("`#{name.join("::")}` is internal to the implementation, and a specification cannot name it", node.location)
           end
-          return new Types::Alias(name: name, arguments: arguments)
+          return model_data ? new Types::ClassInstance(name: name, arguments: arguments) : new Types::Alias(name: name, arguments: arguments)
         end
         let name = @environment.resolve(path, node.absolute, context.scopes)
         let declaration = name ? @environment.declaration(name) : nil
@@ -1865,27 +1999,31 @@ module Parfe
         types + (rest ? [rest] : []) + (keyword_rest ? [keyword_rest] : []) + (block ? [block.function] : []) + [method_type.return_type] + method_type.raises
       end
 
-      # A type alias is looked up like a constant: in each namespace and then in its imports
-      private def resolve_alias(path :: view Array⟨Symbol⟩, absolute :: bool, scopes :: view Array⟨Environment::Scope⟩) → frozen Array⟨Symbol⟩?
+      # A type alias or a `model data` is looked up like a constant: in each namespace and then in its imports
+      private def resolve_erased(path :: view Array⟨Symbol⟩, absolute :: bool, scopes :: view Array⟨Environment::Scope⟩) → frozen Array⟨Symbol⟩?
         if path.size > 1
           let namespace = @environment.resolve(path.take(path.size - 1), absolute, scopes)
           let name = namespace ? namespace + [path.fetch(-1)] : nil
-          return name && @aliases.key?(name) ? name : nil
+          return name && lowercase_type?(name) ? name : nil
         end
         if absolute
-          return @aliases.key?(path) ? path.dup : nil
+          return lowercase_type?(path) ? path.dup : nil
         end
         scopes.each do |scope|
           let name = scope.namespace + path
-          if @aliases.key?(name)
+          if lowercase_type?(name)
             return name
           end
           let imported = scope.imports[path.fetch(0)]
-          if imported && @aliases.key?(imported)
+          if imported && lowercase_type?(imported)
             return imported
           end
         end
         nil
+      end
+
+      private def lowercase_type?(path :: view Array⟨Symbol⟩) → bool
+        @aliases.key?(path) || model_data?(path)
       end
 
       # The type of what an instance variable of the type takes. One of `own T` takes a new object only, as a parameter

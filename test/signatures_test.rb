@@ -85,13 +85,11 @@ class SignaturesTest < Minitest::Test
           type items = seq⟨Integer⟩
 
           # What a reader has read, which only the contracts write
-          data Reader(items :: items, last :: Reader?)
-          end
+          model data reader(items :: items, last :: reader?)
 
-          type reader = Reader | nil
+          type last_reader = reader | nil
 
-          data Readers(all :: frozen Array⟨reader⟩)
-          end
+          model data readers(all :: seq⟨last_reader⟩)
 
           unchecked class Full < StandardError
           end
@@ -120,6 +118,38 @@ class SignaturesTest < Minitest::Test
           end
 
           class Full < StandardError
+          end
+        end
+      RBS
+    )
+  end
+
+  # A `model data` is not in the RBS, and neither is a type alias that names one
+  def test_model_data
+    assert_rbs(
+      "tally.parfe" => [<<~PARFE, <<~RBS]
+        module Shop
+          model data tally(total :: Integer)
+
+          type counted = tally | nil
+
+          type id = Integer
+
+          class Tally < Object
+            model data step(by :: id)
+
+            model state :: tally
+
+            def total → id
+              ensures result = state.total
+          end
+        end
+      PARFE
+        module Shop
+          type id = Integer
+
+          class Tally < Object
+            def total: () -> id
           end
         end
       RBS

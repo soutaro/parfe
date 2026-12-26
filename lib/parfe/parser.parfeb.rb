@@ -147,7 +147,7 @@ module Parfe
         ::Parfe::AST::TypeAliasNode, ::Parfe::AST::ImportNode, ::Parfe::AST::ExternNode, ::Parfe::AST::DefNode,
         ::Parfe::AST::MixNode, ::Parfe::AST::ImplementsNode, ::Parfe::AST::SelfTypeNode, ::Parfe::AST::InvariantNode,
         ::Parfe::AST::ConstraintNode, ::Parfe::AST::ModelNode, ::Parfe::AST::MeasureNode, ::Parfe::AST::LemmaNode,
-        ::Parfe::AST::ConstantWriteNode, ::Parfe::AST::ConstantDeclarationNode then true
+        ::Parfe::AST::ModelDataNode, ::Parfe::AST::ConstantWriteNode, ::Parfe::AST::ConstantDeclarationNode then true
       else false
       end
     end
@@ -604,6 +604,9 @@ module Parfe
         return parse_constraint
       end
       if peek.type == :model
+        if peek_second(:expr_end).type == :data
+          return parse_model_data
+        end
         unless @declaration_body
           raise syntax_error("`model` must be in a class body".freeze, peek)
         end
@@ -3131,55 +3134,8 @@ module Parfe
       type_parameters, type_parameters_location = parse_declaration_type_parameters
       switch_mode(:expr_end)
 
-      fields = ::Array.new()
-      unless peek.type == :"(" && !peek.space_before
-        raise expected("`(` and the fields".freeze)
-      end
       fields_start = peek.location.start_pos
-      advance
-      skip_newlines
-      _remaining_before_loop = remaining
-      until peek.type == :")"
-
-
-        field_start = peek.location.start_pos
-        field_visibility = :public
-        if (peek.type == :private || peek.type == :protected) && peek_second(:expr_end).type != :annotation
-          field_visibility = advance.type == :private ? :private : :protected
-        end
-        # A field name may be a keyword, because it is the name of a keyword argument and a method
-        field_name = peek
-        unless field_name.type == :identifier || (::Parfe::Lexer::KEYWORDS.include?(field_name.value) && field_name.value.match?(/\A[a-z_]/))
-          raise expected("a field name".freeze)
-        end
-        advance(:expr_end)
-        value = nil
-        if accept(:"=")
-          skip_newlines
-          refusal = refuse_heredocs(::Parfe::Parser::FIELD_DEFAULT)
-          value = parse_arg
-          @heredoc_refusal = (refusal).freeze
-          check_field_default(value)
-        end
-        unless peek.type == :annotation
-          raise expected("`::` and the type of the field".freeze)
-        end
-        advance(:type)
-        ty = parse_type
-        switch_mode(:expr_end)
-        if peek.type == :where
-          ty = parse_where(field_name.value.to_sym, ty)
-        end
-        fields << ::Parfe::AST::DataFieldNode.new(
-          name: field_name.value.to_sym, type: ty, visibility: field_visibility, value: value, location: location_from(field_start)
-        )
-        skip_newlines
-        unless accept(:",")
-          break
-        end
-        skip_newlines
-      end
-      expect(:")")
+      fields = parse_data_fields(false)
       fields_location = location_from(fields_start)
 
       new_visibility = :public
@@ -3230,6 +3186,98 @@ module Parfe
         new_visibility: new_visibility,
         new_visibility_location: new_visibility_location,
         body: body,
+        location: location_from(start)
+      )
+    end
+
+    # `(x :: Integer, note = nil :: String?)`, the fields of a `data`, or of a `model data` where `modelled`
+    private def parse_data_fields(modelled)
+
+
+
+
+      fields = ::Array.new()
+      unless peek.type == :"(" && !peek.space_before
+        raise expected("`(` and the fields".freeze)
+      end
+      advance
+      skip_newlines
+      _remaining_before_loop = remaining
+      until peek.type == :")"
+
+
+        field_start = peek.location.start_pos
+        field_visibility = :public
+        if (peek.type == :private || peek.type == :protected) && peek_second(:expr_end).type != :annotation
+          if modelled
+            raise syntax_error("the fields of a `model data` are public: only the specifications read them".freeze, peek)
+          end
+          field_visibility = advance.type == :private ? :private : :protected
+        end
+        # A field name may be a keyword, because it is the name of a keyword argument and a method
+        field_name = peek
+        unless field_name.type == :identifier || (::Parfe::Lexer::KEYWORDS.include?(field_name.value) && field_name.value.match?(/\A[a-z_]/))
+          raise expected("a field name".freeze)
+        end
+        advance(:expr_end)
+        value = nil
+        if peek.type == :"="
+          if modelled
+            raise syntax_error("a field of a `model data` has no default value: a formula writes the value with all its fields".freeze, peek)
+          end
+          advance
+          skip_newlines
+          refusal = refuse_heredocs(::Parfe::Parser::FIELD_DEFAULT)
+          value = parse_arg
+          @heredoc_refusal = (refusal).freeze
+          check_field_default(value)
+        end
+        unless peek.type == :annotation
+          raise expected("`::` and the type of the field".freeze)
+        end
+        advance(:type)
+        ty = parse_type
+        switch_mode(:expr_end)
+        if peek.type == :where
+          ty = parse_where(field_name.value.to_sym, ty)
+        end
+        fields << ::Parfe::AST::DataFieldNode.new(
+          name: field_name.value.to_sym, type: ty, visibility: field_visibility, value: value, location: location_from(field_start)
+        )
+        skip_newlines
+        unless accept(:",")
+          break
+        end
+        skip_newlines
+      end
+      expect(:")")
+      fields
+    end
+
+    # `model data subst(types :: map⟨Symbol, Integer⟩, size :: Integer)`
+    private def parse_model_data
+
+
+
+
+      start = peek.location.start_pos
+      advance(:expr_end)
+      expect(:data, :expr_end)
+      if peek.type == :constant
+        raise syntax_error("the name of a `model data` must start with a lowercase letter, as those of the other types of the specifications: `model data #{peek.value.downcase}(…)`", peek)
+      end
+      name_token = expect(:identifier)
+      type_parameters, type_parameters_location = parse_declaration_type_parameters
+      switch_mode(:expr_end)
+      fields_start = peek.location.start_pos
+      fields = parse_data_fields(true)
+      ::Parfe::AST::ModelDataNode.new(
+        name: name_token.value.to_sym,
+        name_location: name_token.location,
+        type_parameters: type_parameters,
+        type_parameters_location: type_parameters_location,
+        fields: fields,
+        fields_location: location_from(fields_start),
         location: location_from(start)
       )
     end
@@ -5176,6 +5224,20 @@ module Parfe
           return ::Parfe::AST::Spec::Call.new(
             receiver: nil, name: token.value.to_sym, name_location: token.location, arguments: arguments, location: location_from(start)
           )
+        end
+        if looking_at?(/⟨/)
+          # `pair⟨Integer, Symbol⟩(1, :x)`, a value of a `model data` with its type arguments
+          switch_mode(:type)
+          type_arguments = parse_type_arguments
+          ty = ::Parfe::AST::Types::Name.new(
+            path: [token.value.to_sym].freeze, absolute: false, arguments: type_arguments, ownership: nil, location: location_from(start)
+          )
+          switch_mode(:spec)
+          unless peek.type == :"(" && !peek.space_before
+            raise syntax_error("a type in a formula is a `model data` with its fields, as `#{ty.location.text}(…)`", token)
+          end
+          arguments = parse_spec_arguments
+          return ::Parfe::AST::Spec::Data.new(type: ty, arguments: arguments, location: location_from(start))
         end
         ::Parfe::AST::Spec::Variable.new(name: token.value.to_sym, location: token.location)
       when :ivar
