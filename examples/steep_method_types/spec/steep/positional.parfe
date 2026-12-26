@@ -18,12 +18,19 @@ module Steep
     class Apart < StandardError
     end
 
+    # The least parameters that cover both: they take the arguments that `p` does and those that `q` does
     def self.union(p :: positional, q :: positional) → positional
-      ensures positional_united(p, q, result)
+      ensures positional_covers(result, p) ∧ positional_covers(result, q)
+      ensures ∀ u :: positional.
+        positional_covers(u, p) ∧ positional_covers(u, q) ⇒ positional_covers(u, result)
 
+    # The greatest parameters that both cover: they take the arguments that both take. There are none where one needs
+    # an argument that the other does not take.
     def self.intersection(p :: positional, q :: positional) → positional
       raises  Apart when positional_apart(p, q)
-      ensures positional_intersected(p, q, result)
+      ensures positional_covers(p, result) ∧ positional_covers(q, result)
+      ensures ∀ l :: positional.
+        positional_covers(p, l) ∧ positional_covers(q, l) ⇒ positional_covers(result, l)
 
     # The parameters after the first argument: a rest parameter takes the next one too
     measure after(p :: positional) → positional ≜
@@ -45,35 +52,6 @@ module Steep
           else (p is Required ⇒ q is Required) ∧
             below(q.type, p.type) ∧
             (if p is Rest ∧ q is Rest then true else positional_covers(after(p), after(q)))
-      decreases p, q
-
-    # `r` is `p | q`: it takes what `p` or `q` takes at each place
-    measure positional_united(p :: positional, q :: positional, r :: positional) → bool ≜
-      if p is Required ∨ p is Optional ∨ q is Required ∨ q is Optional
-        then (if p is Required ∧ q is Required then r is Required else r is Optional) ∧
-          (r is Required ∨ r is Optional) ∧
-          (if p = nil
-            then same(q, r)
-            else if q = nil then same(p, r) else either(p.type, q.type, r.type)) ∧
-          positional_united(after(p), after(q), after(r))
-        else if p = nil
-          then r = q
-          else if q = nil then r = p else r is Rest ∧ either(p.type, q.type, r.type)
-      decreases p, q
-
-    measure same(p :: positional, r :: positional) → bool ≜ p ≠ nil ∧ r ≠ nil ∧ p.type = r.type
-
-    # `r` is `p & q`: it takes what `p` and `q` take at each place
-    measure positional_intersected(p :: positional, q :: positional, r :: positional) → bool ≜
-      if p = nil ∨ q = nil
-        then r = nil
-        else r ≠ nil ∧
-          both(p.type, q.type, r.type) ∧
-          (r is Required ⇔ p is Required ∨ q is Required) ∧
-          (r is Rest ⇔ p is Rest ∧ q is Rest) ∧
-          (if p is Rest ∧ q is Rest
-            then true
-            else positional_intersected(after(p), after(q), after(r)))
       decreases p, q
 
     # One needs an argument that the other does not take

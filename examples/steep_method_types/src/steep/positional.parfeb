@@ -1,5 +1,34 @@
 module Steep
   module Positional
+    # `r` is `p | q`: it takes what `p` or `q` takes at each place
+    measure positional_united(p :: positional, q :: positional, r :: positional) → bool ≜
+      if p is Required ∨ p is Optional ∨ q is Required ∨ q is Optional
+        then (if p is Required ∧ q is Required then r is Required else r is Optional) ∧
+          (r is Required ∨ r is Optional) ∧
+          (if p = nil
+            then same(q, r)
+            else if q = nil then same(p, r) else either(p.type, q.type, r.type)) ∧
+          positional_united(after(p), after(q), after(r))
+        else if p = nil
+          then r = q
+          else if q = nil then r = p else r is Rest ∧ either(p.type, q.type, r.type)
+      decreases p, q
+
+    measure same(p :: positional, r :: positional) → bool ≜ p ≠ nil ∧ r ≠ nil ∧ p.type = r.type
+
+    # `r` is `p & q`: it takes what `p` and `q` take at each place
+    measure positional_intersected(p :: positional, q :: positional, r :: positional) → bool ≜
+      if p = nil ∨ q = nil
+        then r = nil
+        else r ≠ nil ∧
+          both(p.type, q.type, r.type) ∧
+          (r is Required ⇔ p is Required ∨ q is Required) ∧
+          (r is Rest ⇔ p is Rest ∧ q is Rest) ∧
+          (if p is Rest ∧ q is Rest
+            then true
+            else positional_intersected(after(p), after(q), after(r)))
+      decreases p, q
+
     lemma positional_covers_itself: ∀ p :: positional. positional_covers(p, p)
       decreases p
       if p is Required ∨ p is Optional
@@ -121,20 +150,62 @@ module Steep
       end
     end
 
+    # What the contracts of `union` and `intersection` say, of results that are made as the measures say
+    lemma positional_union_bounds: ∀ p, q, r, u :: positional.
+      positional_united(p, q, r) ⇒
+        positional_covers(r, p) ∧
+        positional_covers(r, q) ∧
+        (positional_covers(u, p) ∧ positional_covers(u, q) ⇒ positional_covers(u, r))
+      assert positional_covers(r, p) ∧ positional_covers(r, q) by positional_union_covers(p, q, r)
+      if positional_covers(u, p) ∧ positional_covers(u, q)
+        assert positional_covers(u, r) by positional_union_least(p, q, r, u)
+      end
+      show positional_covers(r, p) ∧
+        positional_covers(r, q) ∧
+        (positional_covers(u, p) ∧ positional_covers(u, q) ⇒ positional_covers(u, r))
+    end
+
+    lemma positional_intersection_bounds: ∀ p, q, r, l :: positional.
+      ¬positional_apart(p, q) ∧ positional_intersected(p, q, r) ⇒
+        positional_covers(p, r) ∧
+        positional_covers(q, r) ∧
+        (positional_covers(p, l) ∧ positional_covers(q, l) ⇒ positional_covers(r, l))
+      assert positional_covers(p, r) ∧ positional_covers(q, r)
+        by positional_intersection_covered(p, q, r)
+      if positional_covers(p, l) ∧ positional_covers(q, l)
+        assert positional_covers(r, l) by positional_intersection_greatest(p, q, r, l)
+      end
+      show positional_covers(p, r) ∧
+        positional_covers(q, r) ∧
+        (positional_covers(p, l) ∧ positional_covers(q, l) ⇒ positional_covers(r, l))
+    end
+
     def self.union(p, q)
+      ensures positional_united(p, q, result)
+      let r = unite(p, q)
+      assert positional_covers(r, p) ∧
+        positional_covers(r, q) ∧
+        (positional_covers(u, p) ∧ positional_covers(u, q) ⇒ positional_covers(u, r))
+        by positional_union_bounds(p, q, r, u)
+      r
+    end
+
+    # `p | q`, one parameter after another
+    private def self.unite(p :: positional, q :: positional) → positional
+      ensures   positional_united(p, q, result)
       decreases p, q
       if p.nil?
         return nil if q.nil?
         return q if q.is_a?(Rest)
-        return new Optional(type: q.type, tail: union(nil, q.tail))
+        return new Optional(type: q.type, tail: unite(nil, q.tail))
       end
       if q.nil?
         return p if p.is_a?(Rest)
-        return new Optional(type: p.type, tail: union(p.tail, nil))
+        return new Optional(type: p.type, tail: unite(p.tail, nil))
       end
       let ty = Type.union(p.type, q.type)
       return new Rest(type: ty) if p.is_a?(Rest) && q.is_a?(Rest)
-      let tail = union(rest(p), rest(q))
+      let tail = unite(rest(p), rest(q))
       if p.is_a?(Required) && q.is_a?(Required)
         new Required(type: ty, tail: tail)
       else
@@ -143,6 +214,19 @@ module Steep
     end
 
     def self.intersection(p, q)
+      ensures positional_intersected(p, q, result)
+      let r = intersect(p, q)
+      assert positional_covers(p, r) ∧
+        positional_covers(q, r) ∧
+        (positional_covers(p, l) ∧ positional_covers(q, l) ⇒ positional_covers(r, l))
+        by positional_intersection_bounds(p, q, r, l)
+      r
+    end
+
+    # `p & q`, one parameter after another
+    private def self.intersect(p :: positional, q :: positional) → positional
+      raises    Apart when positional_apart(p, q)
+      ensures   positional_intersected(p, q, result)
       decreases p, q
       if p.nil?
         raise new Apart("too few parameters") if q.is_a?(Required)
@@ -154,7 +238,7 @@ module Steep
       end
       let ty = Type.intersection(p.type, q.type)
       return new Rest(type: ty) if p.is_a?(Rest) && q.is_a?(Rest)
-      let tail = intersection(rest(p), rest(q))
+      let tail = intersect(rest(p), rest(q))
       if p.is_a?(Required) || q.is_a?(Required)
         new Required(type: ty, tail: tail)
       else

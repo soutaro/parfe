@@ -5,6 +5,86 @@ import Steep::Params::{params_intersection_accepts, params_apart_none, params_ap
 
 module Steep
   class MethodType
+    # How the results are made.
+    #
+    # `r` is `a | b`: the parameters are contravariant, so those of `a | b` are the intersection of the parameters
+    measure united(a :: MethodType, b :: MethodType, r :: MethodType) → bool ≜
+      params_intersected(a.type.params, b.type.params, r.type.params) ∧
+        either(a.type.return_type, b.type.return_type, r.type.return_type) ∧
+        united_blocks(a.block, b.block, r.block)
+
+    # A call of both has no block where one does not take it, and has one where one needs it
+    measure united_blocks(a :: Block?, b :: Block?, r :: Block?) → bool ≜
+      if a = nil ∨ b = nil
+        then r = nil
+        else r ≠ nil ∧
+          (r.optional ⇔ a.optional ∧ b.optional) ∧
+          params_united(a.type.params, b.type.params, r.type.params) ∧
+          both(a.type.return_type, b.type.return_type, r.type.return_type) ∧
+          (if a.self_type = nil ∧ b.self_type = nil
+            then r.self_type = nil
+            else if a.self_type = nil ∨ b.self_type = nil
+              then r.self_type is Top
+              else r.self_type ≠ nil ∧ either(a.self_type, b.self_type, r.self_type))
+
+    # One needs an argument or a block that the other does not take
+    measure no_union(a :: MethodType, b :: MethodType) → bool ≜
+      params_apart(a.type.params, b.type.params) ∨
+        a.block = nil ∧ b.block ≠ nil ∧ ¬b.block.optional ∨
+        b.block = nil ∧ a.block ≠ nil ∧ ¬a.block.optional
+
+    # `r` is `a & b`
+    measure intersected(a :: MethodType, b :: MethodType, r :: MethodType) → bool ≜
+      params_united(a.type.params, b.type.params, r.type.params) ∧
+        both(a.type.return_type, b.type.return_type, r.type.return_type) ∧
+        intersected_blocks(a.block, b.block, r.block)
+
+    # A call has a block or none where one of the two says so
+    measure intersected_blocks(a :: Block?, b :: Block?, r :: Block?) → bool ≜
+      if a = nil
+        then if b = nil then r = nil else optional_of(b, r)
+        else if b = nil
+          then optional_of(a, r)
+          else r ≠ nil ∧
+            (r.optional ⇔ a.optional ∨ b.optional) ∧
+            params_intersected(a.type.params, b.type.params, r.type.params) ∧
+            either(a.type.return_type, b.type.return_type, r.type.return_type) ∧
+            (if a.self_type = nil ∨ b.self_type = nil
+              then r.self_type = nil
+              else r.self_type ≠ nil ∧ both(a.self_type, b.self_type, r.self_type))
+
+    # `r` is `b`, and can be left out
+    measure optional_of(b :: Block, r :: Block?) → bool ≜
+      r ≠ nil ∧ r.optional ∧ r.type = b.type ∧ r.self_type = b.self_type
+
+    # No block is called as the blocks of both are: one is given an argument that the other is not, or one is given an
+    # object as `self` and the other is not
+    measure no_intersection(a :: MethodType, b :: MethodType) → bool ≜
+      a.block ≠ nil ∧
+        b.block ≠ nil ∧
+        (params_apart(a.block.type.params, b.block.type.params) ∨
+          a.block.self_type = nil ∧ b.block.self_type is Classes ∨
+          b.block.self_type = nil ∧ a.block.self_type is Classes)
+
+    # `r` is `a + b`: the parameters of `a & b`, and the result of `a | b`
+    measure overloaded(a :: MethodType, b :: MethodType, r :: MethodType) → bool ≜
+      params_united(a.type.params, b.type.params, r.type.params) ∧
+        either(a.type.return_type, b.type.return_type, r.type.return_type) ∧
+        overloaded_blocks(a.block, b.block, r.block)
+
+    # The body is given a block where one of the two says so, and can call it as either says: with the arguments and
+    # the `self` of one of them
+    measure overloaded_blocks(a :: Block?, b :: Block?, r :: Block?) → bool ≜
+      if a = nil
+        then if b = nil then r = nil else optional_of(b, r)
+        else if b = nil
+          then optional_of(a, r)
+          else r ≠ nil ∧
+            (r.optional ⇔ a.optional ∨ b.optional) ∧
+            params_united(a.type.params, b.type.params, r.type.params) ∧
+            either(a.type.return_type, b.type.return_type, r.type.return_type) ∧
+            joined(a.self_type, b.self_type, r.self_type)
+
     lemma subtype_accepts(a, b, c)
       assert params_accepts(a.type.params, c.args, c.names)
         by params_covers_accepts(a.type.params, b.type.params, c.args, c.names)
@@ -31,14 +111,16 @@ module Steep
       end
     end
 
-    lemma union_above(a, b, r)
+    lemma union_above: ∀ a, b, r :: MethodType.
+      ¬no_union(a, b) ∧ united(a, b, r) ⇒ subtype(a, r) ∧ subtype(b, r)
       assert block_below(a.block, r.block) ∧ block_below(b.block, r.block)
         by union_blocks_above(a.block, b.block, r.block)
       show subtype(a, r) ∧ subtype(b, r)
         by params_intersection_covered(a.type.params, b.type.params, r.type.params)
     end
 
-    lemma union_accepts(a, b, r, c)
+    lemma union_accepts: ∀ a, b, r :: MethodType, c :: call.
+      ¬no_union(a, b) ∧ united(a, b, r) ⇒ (accepts(r, c) ⇔ accepts(a, c) ∧ accepts(b, c))
       assert params_accepts(r.type.params, c.args, c.names) ⇔
         params_accepts(a.type.params, c.args, c.names) ∧
           params_accepts(b.type.params, c.args, c.names)
@@ -57,13 +139,14 @@ module Steep
       end
     end
 
-    lemma union_least(a, b, r, u)
+    lemma union_least: ∀ a, b, r, u :: MethodType.
+      united(a, b, r) ∧ subtype(a, u) ∧ subtype(b, u) ⇒ subtype(r, u)
       assert block_below(r.block, u.block) by union_blocks_least(a.block, b.block, r.block, u.block)
       show subtype(r, u)
         by params_intersection_greatest(a.type.params, b.type.params, r.type.params, u.type.params)
     end
 
-    lemma no_union_above(a, b, u)
+    lemma no_union_above: ∀ a, b, u :: MethodType. no_union(a, b) ∧ subtype(a, u) ⇒ ¬subtype(b, u)
       if params_apart(a.type.params, b.type.params)
         assert ¬params_covers(b.type.params, u.type.params)
           by params_apart_none(a.type.params, b.type.params, u.type.params)
@@ -73,7 +156,8 @@ module Steep
       end
     end
 
-    lemma no_union_calls(a, b, c)
+    lemma no_union_calls: ∀ a, b :: MethodType, c :: call.
+      no_union(a, b) ∧ accepts(a, c) ⇒ ¬accepts(b, c)
       if params_apart(a.type.params, b.type.params)
         assert ¬params_accepts(b.type.params, c.args, c.names)
           by params_apart_calls(a.type.params, b.type.params, c.args, c.names)
@@ -104,7 +188,8 @@ module Steep
       end
     end
 
-    lemma intersection_below(a, b, r)
+    lemma intersection_below: ∀ a, b, r :: MethodType.
+      ¬no_intersection(a, b) ∧ intersected(a, b, r) ⇒ subtype(r, a) ∧ subtype(r, b)
       assert block_below(r.block, a.block) ∧ block_below(r.block, b.block)
         by intersection_blocks_below(a.block, b.block, r.block)
       show subtype(r, a) ∧ subtype(r, b)
@@ -127,14 +212,16 @@ module Steep
       end
     end
 
-    lemma intersection_greatest(a, b, r, l)
+    lemma intersection_greatest: ∀ a, b, r, l :: MethodType.
+      intersected(a, b, r) ∧ subtype(l, a) ∧ subtype(l, b) ⇒ subtype(l, r)
       assert block_below(l.block, r.block)
         by intersection_blocks_greatest(a.block, b.block, r.block, l.block)
       show subtype(l, r)
         by params_union_least(a.type.params, b.type.params, r.type.params, l.type.params)
     end
 
-    lemma no_intersection_below(a, b, l)
+    lemma no_intersection_below: ∀ a, b, l :: MethodType.
+      no_intersection(a, b) ∧ subtype(l, a) ⇒ ¬subtype(l, b)
       if l.block ≠ nil ∧
         a.block ≠ nil ∧
         b.block ≠ nil ∧
@@ -147,7 +234,8 @@ module Steep
       end
     end
 
-    lemma overload_accepts(a, b, r, c)
+    lemma overload_accepts: ∀ a, b, r :: MethodType, c :: call.
+      overloaded(a, b, r) ∧ (accepts(a, c) ∨ accepts(b, c)) ⇒ accepts(r, c)
       assert params_covers(r.type.params, a.type.params) ∧
         params_covers(r.type.params, b.type.params)
         by params_union_covers(a.type.params, b.type.params, r.type.params)
@@ -162,7 +250,14 @@ module Steep
       end
     end
 
-    lemma overload_yields(a, b, r, args, names)
+    lemma overload_yields: ∀ a, b, r :: MethodType, args :: seq⟨Symbol⟩,
+        names :: map⟨Symbol, Symbol⟩.
+      overloaded(a, b, r) ∧
+      a.block ≠ nil ∧
+      b.block ≠ nil ∧
+      (params_accepts(a.block.type.params, args, names) ∨
+        params_accepts(b.block.type.params, args, names)) ⇒
+        r.block ≠ nil ∧ params_accepts(r.block.type.params, args, names)
       if r.block ≠ nil
         assert params_covers(r.block.type.params, a.block.type.params) ∧
           params_covers(r.block.type.params, b.block.type.params)
@@ -189,7 +284,8 @@ module Steep
               by params_union_covers(a.type.params, b.type.params, r.type.params)
             show block_wider(a, r) ∧ block_wider(b, r)
           else
-            assert params_covers(a.type.params, a.type.params) by params_covers_itself(a.type.params)
+            assert params_covers(a.type.params, a.type.params)
+              by params_covers_itself(a.type.params)
             show block_wider(a, r) ∧ block_wider(b, r)
           end
         elsif b ≠ nil
@@ -203,7 +299,7 @@ module Steep
       end
     end
 
-    lemma overload_wider(a, b, r)
+    lemma overload_wider: ∀ a, b, r :: MethodType. overloaded(a, b, r) ⇒ wider(a, r) ∧ wider(b, r)
       assert params_covers(r.type.params, a.type.params) ∧
         params_covers(r.type.params, b.type.params)
         by params_union_covers(a.type.params, b.type.params, r.type.params)
@@ -231,7 +327,8 @@ module Steep
       end
     end
 
-    lemma overload_least(a, b, r, u)
+    lemma overload_least: ∀ a, b, r, u :: MethodType.
+      overloaded(a, b, r) ∧ wider(a, u) ∧ wider(b, u) ⇒ wider(r, u)
       assert params_covers(u.type.params, r.type.params)
         by params_union_least(a.type.params, b.type.params, r.type.params, u.type.params)
       assert block_wider(r.block, u.block)
@@ -239,7 +336,10 @@ module Steep
       show wider(r, u)
     end
 
-    lemma overload_below(a, b, r)
+    lemma overload_below: ∀ a, b, r :: MethodType.
+      overloaded(a, b, r) ∧ (a.block = nil ∨ b.block = nil) ⇒
+        (subtype(r, a) ⇔ below(b.type.return_type, a.type.return_type)) ∧
+        (subtype(r, b) ⇔ below(a.type.return_type, b.type.return_type))
       assert params_covers(r.type.params, a.type.params) ∧
         params_covers(r.type.params, b.type.params)
         by params_union_covers(a.type.params, b.type.params, r.type.params)
@@ -259,12 +359,66 @@ module Steep
       end
     end
 
-    lemma overload_of_none(a, b, r)
+    lemma overload_of_none: ∀ a, b, r :: MethodType.
+      overloaded(a, b, r) ∧ no_intersection(a, b) ⇒ ¬(subtype(r, a) ∧ subtype(r, b))
       if subtype(r, a)
         show ¬(subtype(r, a) ∧ subtype(r, b)) by no_intersection_below(a, b, r)
       else
         show ¬(subtype(r, a) ∧ subtype(r, b))
       end
+    end
+
+    lemma overload_returns: ∀ a, b, r :: MethodType, x :: Symbol.
+      overloaded(a, b, r) ⇒
+        (has(r.type.return_type, x) ⇔ has(a.type.return_type, x) ∨ has(b.type.return_type, x))
+    end
+
+    lemma wider_accepts(a, r, c)
+      assert params_accepts(r.type.params, c.args, c.names)
+        by params_covers_accepts(r.type.params, a.type.params, c.args, c.names)
+      show accepts(r, c)
+    end
+
+    # What the contracts of `|`, `&`, and `+` say, of results that are made as the measures say
+    lemma union_bounds: ∀ a, b :: MethodType, r :: MethodType?, u :: MethodType.
+      (r = nil ⇔ no_union(a, b)) ∧ (r ≠ nil ⇒ united(a, b, r)) ⇒
+        (r ≠ nil ⇒ subtype(a, r) ∧ subtype(b, r)) ∧
+        (subtype(a, u) ∧ subtype(b, u) ⇒ r ≠ nil ∧ subtype(r, u))
+      if r ≠ nil
+        assert subtype(a, r) ∧ subtype(b, r) by union_above(a, b, r)
+        if subtype(a, u) ∧ subtype(b, u)
+          assert subtype(r, u) by union_least(a, b, r, u)
+        end
+      elsif subtype(a, u)
+        assert ¬subtype(b, u) by no_union_above(a, b, u)
+      end
+      show (r ≠ nil ⇒ subtype(a, r) ∧ subtype(b, r)) ∧
+        (subtype(a, u) ∧ subtype(b, u) ⇒ r ≠ nil ∧ subtype(r, u))
+    end
+
+    lemma intersection_bounds: ∀ a, b :: MethodType, r :: MethodType?, l :: MethodType.
+      (r = nil ⇔ no_intersection(a, b)) ∧ (r ≠ nil ⇒ intersected(a, b, r)) ⇒
+        (r ≠ nil ⇒ subtype(r, a) ∧ subtype(r, b)) ∧
+        (subtype(l, a) ∧ subtype(l, b) ⇒ r ≠ nil ∧ subtype(l, r))
+      if r ≠ nil
+        assert subtype(r, a) ∧ subtype(r, b) by intersection_below(a, b, r)
+        if subtype(l, a) ∧ subtype(l, b)
+          assert subtype(l, r) by intersection_greatest(a, b, r, l)
+        end
+      elsif subtype(l, a)
+        assert ¬subtype(l, b) by no_intersection_below(a, b, l)
+      end
+      show (r ≠ nil ⇒ subtype(r, a) ∧ subtype(r, b)) ∧
+        (subtype(l, a) ∧ subtype(l, b) ⇒ r ≠ nil ∧ subtype(l, r))
+    end
+
+    lemma overload_bounds: ∀ a, b, r, u :: MethodType.
+      overloaded(a, b, r) ⇒ wider(a, r) ∧ wider(b, r) ∧ (wider(a, u) ∧ wider(b, u) ⇒ wider(r, u))
+      assert wider(a, r) ∧ wider(b, r) by overload_wider(a, b, r)
+      if wider(a, u) ∧ wider(b, u)
+        assert wider(r, u) by overload_least(a, b, r, u)
+      end
+      show wider(a, r) ∧ wider(b, r) ∧ (wider(a, u) ∧ wider(b, u) ⇒ wider(r, u))
     end
 
     def +(other)
@@ -285,16 +439,30 @@ module Steep
       elsif others
         merged = others.with(optional: true)
       end
-      new MethodType(
+      let r = new MethodType(
         type: new Function(
           params: self.type.params | other.type.params,
           return_type: Type.union(self.type.return_type, other.type.return_type)
         ),
         block: merged
       )
+      assert wider(self, r) ∧ wider(other, r) ∧ (wider(self, u) ∧ wider(other, u) ⇒ wider(r, u))
+        by overload_bounds(self, other, r, u)
+      r
     end
 
     def |(other)
+      let r = union(other)
+      assert (r ≠ nil ⇒ subtype(self, r) ∧ subtype(other, r)) ∧
+        (subtype(self, u) ∧ subtype(other, u) ⇒ r ≠ nil ∧ subtype(r, u))
+        by union_bounds(self, other, r, u)
+      r
+    end
+
+    # `a | b`, made of the parts of the two types
+    private def union(other :: MethodType) → MethodType?
+      ensures result = nil ⇔ no_union(self, other)
+      ensures result ≠ nil ⇒ united(self, other, result)
       let params = self.type.params & other.type.params
       return nil if params.nil?
       let mine = block
@@ -336,6 +504,17 @@ module Steep
     end
 
     def &(other)
+      let r = intersection(other)
+      assert (r ≠ nil ⇒ subtype(r, self) ∧ subtype(r, other)) ∧
+        (subtype(l, self) ∧ subtype(l, other) ⇒ r ≠ nil ∧ subtype(l, r))
+        by intersection_bounds(self, other, r, l)
+      r
+    end
+
+    # `a & b`, made of the parts of the two types
+    private def intersection(other :: MethodType) → MethodType?
+      ensures result = nil ⇔ no_intersection(self, other)
+      ensures result ≠ nil ⇒ intersected(self, other, result)
       let mine = block
       let others = other.block
       var either = nil :: Block?

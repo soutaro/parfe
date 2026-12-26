@@ -14,6 +14,20 @@ import Steep::Keywords::{keywords_apart_none, keywords_apart_calls}
 
 module Steep
   class Params
+    # `r` is `p | q`
+    measure params_united(p :: Params, q :: Params, r :: Params) → bool ≜
+      positional_united(p.positional, q.positional, r.positional) ∧
+        keywords_united(p.keywords, q.keywords, r.keywords)
+
+    # `r` is `p & q`
+    measure params_intersected(p :: Params, q :: Params, r :: Params) → bool ≜
+      positional_intersected(p.positional, q.positional, r.positional) ∧
+        keywords_intersected(p.keywords, q.keywords, r.keywords)
+
+    # One needs an argument that the other does not take
+    measure params_apart(p :: Params, q :: Params) → bool ≜
+      positional_apart(p.positional, q.positional) ∨ keywords_apart(p.keywords, q.keywords)
+
     lemma params_covers_itself: ∀ p :: Params. params_covers(p, p)
       assert positional_covers(p.positional, p.positional) by positional_covers_itself(p.positional)
       show params_covers(p, p) by keywords_covers_itself(p.keywords)
@@ -101,14 +115,64 @@ module Steep
       end
     end
 
+    # What the contracts of `|` and `&` say, of results that are made as the measures say
+    lemma params_union_bounds: ∀ p, q, r, u :: Params.
+      params_united(p, q, r) ⇒
+        params_covers(r, p) ∧
+        params_covers(r, q) ∧
+        (params_covers(u, p) ∧ params_covers(u, q) ⇒ params_covers(u, r))
+      assert params_covers(r, p) ∧ params_covers(r, q) by params_union_covers(p, q, r)
+      if params_covers(u, p) ∧ params_covers(u, q)
+        assert params_covers(u, r) by params_union_least(p, q, r, u)
+      end
+      show params_covers(r, p) ∧
+        params_covers(r, q) ∧
+        (params_covers(u, p) ∧ params_covers(u, q) ⇒ params_covers(u, r))
+    end
+
+    lemma params_intersection_bounds: ∀ p, q :: Params, r :: Params?, l :: Params.
+      (r = nil ⇔ params_apart(p, q)) ∧ (r ≠ nil ⇒ params_intersected(p, q, r)) ⇒
+        (r ≠ nil ⇒ params_covers(p, r) ∧ params_covers(q, r)) ∧
+        (params_covers(p, l) ∧ params_covers(q, l) ⇒ r ≠ nil ∧ params_covers(r, l))
+      if r ≠ nil
+        assert params_covers(p, r) ∧ params_covers(q, r) by params_intersection_covered(p, q, r)
+        if params_covers(p, l) ∧ params_covers(q, l)
+          assert params_covers(r, l) by params_intersection_greatest(p, q, r, l)
+        end
+      elsif params_covers(p, l)
+        assert ¬params_covers(q, l) by params_apart_none(p, q, l)
+      end
+      show (r ≠ nil ⇒ params_covers(p, r) ∧ params_covers(q, r)) ∧
+        (params_covers(p, l) ∧ params_covers(q, l) ⇒ r ≠ nil ∧ params_covers(r, l))
+    end
+
     def |(other)
-      new Params(
+      ensures params_united(self, other, result)
+      let r = new Params(
         positional: Positional.union(positional, other.positional),
         keywords: keywords | other.keywords
       )
+      assert params_covers(r, self) ∧
+        params_covers(r, other) ∧
+        (params_covers(u, self) ∧ params_covers(u, other) ⇒ params_covers(u, r))
+        by params_union_bounds(self, other, r, u)
+      r
     end
 
     def &(other)
+      ensures result = nil ⇔ params_apart(self, other)
+      ensures result ≠ nil ⇒ params_intersected(self, other, result)
+      let r = intersection(other)
+      assert (r ≠ nil ⇒ params_covers(self, r) ∧ params_covers(other, r)) ∧
+        (params_covers(self, l) ∧ params_covers(other, l) ⇒ r ≠ nil ∧ params_covers(r, l))
+        by params_intersection_bounds(self, other, r, l)
+      r
+    end
+
+    # `p & q`, made of the parts of the two
+    private def intersection(other :: Params) → Params?
+      ensures result = nil ⇔ params_apart(self, other)
+      ensures result ≠ nil ⇒ params_intersected(self, other, result)
       let both = keywords & other.keywords
       return nil if both.nil?
       new Params(positional: Positional.intersection(positional, other.positional), keywords: both)

@@ -606,22 +606,22 @@ class ExamplesTest < Minitest::Test
     Change.new(
       name: "the union of parameters loses a rest parameter, as Steep's does",
       file: POSITIONAL,
-      from: "let tail = union(rest(p), rest(q))",
-      to: "let tail = p.is_a?(Optional) && q.is_a?(Rest) ? union(p.tail, nil) : union(rest(p), rest(q))",
-      error: "the postcondition `positional_united(p, q, result)` of `union` does not hold"
+      from: "let tail = unite(rest(p), rest(q))",
+      to: "let tail = p.is_a?(Optional) && q.is_a?(Rest) ? unite(p.tail, nil) : unite(rest(p), rest(q))",
+      error: "the postcondition `positional_united(p, q, result)` of `unite` does not hold"
     ),
     Change.new(
       name: "the intersection of parameters takes an argument that one does not",
       file: POSITIONAL,
       from: "        raise new Apart(\"too few parameters\") if p.is_a?(Required)\n",
       to: "",
-      error: "`intersection` returns when `positional_apart(p, q)`, and it raises `Apart` then"
+      error: "`intersect` returns when `positional_apart(p, q)`, and it raises `Apart` then"
     ),
     Change.new(
       name: "| keeps an optional block that the other does not take, as Steep's does",
       from: "        return nil if others && !others.optional\n",
       to: "        return nil if others && !others.optional\n        both = mine || others\n",
-      error: "the postcondition `result ≠ nil ⇒ united(self, other, result)` of `|` does not hold"
+      error: "the postcondition `result ≠ nil ⇒ united(self, other, result)` of `union` does not hold"
     ),
     Change.new(
       name: "| gives the block bot as self where one has the type of it, as Steep's does",
@@ -633,19 +633,19 @@ class ExamplesTest < Minitest::Test
       name: "| is nil where the blocks have different numbers of parameters, as Steep's is",
       from: "        both = united_block(mine, others)\n",
       to: "        return nil if (mine.type.params & others.type.params).nil?\n        both = united_block(mine, others)\n",
-      error: "the postcondition `result = nil ⇔ no_union(self, other)` of `|` does not hold"
+      error: "the postcondition `result = nil ⇔ no_union(self, other)` of `union` does not hold"
     ),
     Change.new(
       name: "| has no block where one needs it",
       from: "        return nil if mine && !mine.optional\n",
       to: "",
-      error: "the postcondition `result = nil ⇔ no_union(self, other)` of `|` does not hold"
+      error: "the postcondition `result = nil ⇔ no_union(self, other)` of `union` does not hold"
     ),
     Change.new(
       name: "& needs the block that the other does not take, as Steep's does",
       from: "either = mine.with(optional: true)",
       to: "either = mine",
-      error: "the postcondition `result ≠ nil ⇒ intersected(self, other, result)` of `&` does not hold"
+      error: "the postcondition `result ≠ nil ⇒ intersected(self, other, result)` of `intersection` does not hold"
     ),
     Change.new(
       name: "& gives the block top as self where one has the type of it, as Steep's does",
@@ -657,13 +657,13 @@ class ExamplesTest < Minitest::Test
       name: "+ returns what both return, as & does",
       from: "return_type: Type.union(self.type.return_type, other.type.return_type)\n        ),\n        block: merged",
       to: "return_type: Type.intersection(self.type.return_type, other.type.return_type)\n        ),\n        block: merged",
-      error: "the postcondition `overloaded(self, other, result)` of `+` does not hold"
+      error: "the precondition `overloaded(a, b, r)` of `overload_bounds` does not hold"
     ),
     Change.new(
       name: "+ takes the calls of both only, as | does",
       from: "params: self.type.params | other.type.params,\n          return_type: Type.union(self.type.return_type, other.type.return_type)\n        ),\n        block: merged",
       to: "params: (self.type.params & other.type.params) || self.type.params,\n          return_type: Type.union(self.type.return_type, other.type.return_type)\n        ),\n        block: merged",
-      error: "the postcondition `overloaded(self, other, result)` of `+` does not hold"
+      error: "the precondition `overloaded(a, b, r)` of `overload_bounds` does not hold"
     )
   ].freeze
 
