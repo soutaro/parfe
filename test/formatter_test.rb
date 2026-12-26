@@ -619,7 +619,7 @@ class FormatterTest < Minitest::Test
           ensures  count′ = 0
         end
 
-        trusted def count → Integer
+        def count → Integer
           1
         end
 

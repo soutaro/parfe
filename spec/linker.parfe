@@ -68,8 +68,7 @@ module Parfe
     measure fulfills(method :: AST::DefNode, written :: AST::DefNode, declaration :: AST::DefNode) → bool ≜
       method.name = written.name ∧ method.singleton = written.singleton ∧ method.body = written.body ∧ method.location = written.location ∧
         method.visibility = declaration.visibility ∧ method.modifier = declaration.modifier ∧ method.final = declaration.final ∧
-        method.trusted = declaration.trusted ∧ method.type_parameters = declaration.type_parameters ∧
-        method.parameters = declaration.parameters ∧ method.return_type = declaration.return_type ∧ method.formula = declaration.formula ∧
+        method.type_parameters = declaration.type_parameters ∧ method.parameters = declaration.parameters ∧ method.return_type = declaration.return_type ∧ method.formula = declaration.formula ∧
         declaration.contract->elements ⊑ method.contract->elements ∧
         ∀ clause ∈ method.contract->elements.last(method.contract.size - declaration.contract.size). method_clause(clause)
 
@@ -92,13 +91,13 @@ module Parfe
         linked(statements + [node], written + [source], namespace, declared)
 
     # `node` is `source`, a statement of an implementation, linked to the declarations of the specifications. A method
-    # that they declare implements its declaration. One that they do not is as it is written: it is not `trusted`, and it
-    # is not public where they declare its class. The superclass and the other members of such a class that its users
-    # read are not written in the implementation, and neither is `extern`.
+    # that they declare implements its declaration. One that they do not is as it is written, and it is not
+    # public where they declare its class. The superclass and the other members of such a class that its users read are
+    # not written in the implementation, and neither is `extern`.
     least predicate links(node :: AST::node, source :: AST::node, namespace :: seq⟨Symbol⟩, declared :: map⟨seq⟨Symbol⟩, AST::node⟩)
       | source is AST::DefNode ∧ method_path(namespace, source) ∈ declared ∧ implemented(node, source, declared[method_path(namespace, source)]) ⟹
         links(node, source, namespace, declared)
-      | source is AST::DefNode ∧ method_path(namespace, source) ∉ declared ∧ ¬source.trusted ∧ (namespace ∈ declared ⇒ source.visibility ≠ :public) ⟹
+      | source is AST::DefNode ∧ method_path(namespace, source) ∉ declared ∧ (namespace ∈ declared ⇒ source.visibility ≠ :public) ⟹
         links(source, source, namespace, declared)
       | source is AST::LemmaNode ∧ namespace + [source.name] ∈ declared ∧ proved(node, source, declared[namespace + [source.name]]) ⟹
         links(node, source, namespace, declared)

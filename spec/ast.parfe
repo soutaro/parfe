@@ -168,8 +168,15 @@ module Parfe
     data InstanceVariableTargetNode(name :: Symbol, location :: Location)
     end
 
-    # `let @id :: Integer`, `var @note :: String?` in a class body. `kind` is `:let` or `:var`.
-    data InstanceVariableDeclarationNode(kind :: :let | :var, name :: Symbol, type :: Types::node, location :: Location)
+    # `let @id :: Integer`, `var @note :: String?` in a class body. `kind` is `:let` or `:var`, and `untracked` is true
+    # for `untracked var @cache :: Integer?`, which no contract reads and `modifies` does not say.
+    data InstanceVariableDeclarationNode(
+      kind :: :let | :var,
+      name :: Symbol,
+      type :: Types::node,
+      untracked = false :: bool,
+      location :: Location
+    )
     end
 
     # `Foo`
@@ -505,8 +512,7 @@ module Parfe
     # - `singleton` is true for `def self.foo`.
     # - `visibility` is `:public`, `:private`, or `:protected`.
     # - `modifier` is nil, `:overridable`, `:abstract`, `:override`, or `:redefine`.
-    # - `trusted` is a method that the checker does not check to change only what its `modifies` says. `final` is for
-    #   `extern`.
+    # - `final` is for `extern`.
     # - `type_parameters_location` is of `⟨ ⟩`.
     # - `contract` are the clauses in the lines after the signature: `RequiresNode`s, `EnsuresNode`s, `ModifiesNode`s,
     #   `RaisesNode`s, `DecreasesNode`s, `DivergesNode`s, `KeepsNode`s, `TakesNode`s, `LeavesNode`s, and `CallsNode`s, and
@@ -521,7 +527,6 @@ module Parfe
       visibility :: :private | :protected | :public,
       modifier :: :abstract | :overridable | :override | :redefine | nil,
       final :: bool,
-      trusted :: bool,
       type_parameters :: frozen Array⟨TypeParameterNode⟩,
       type_parameters_location :: Location?,
       parameters :: ParametersNode?,

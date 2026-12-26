@@ -296,8 +296,9 @@ module Parfe
     # the error of the first proof that Z3 did not run for, the calls of the methods of the program in the bodies that
     # it has checked, a `MethodCalls::Calls`, with the errors that are reported of the methods that call each other,
     # the locations of the loops with `decreases trusted`, and those of the calls of the lambdas and the escaping blocks,
-    # `functions`, whose ends are not proved
-    ::Parfe::TypeChecker::Outcome = ::Data.define(:declared, :reported, :trusted, :unavailable, :calls, :loops, :functions); class ::Parfe::TypeChecker::Outcome; def initialize(declared:, reported:, trusted:, unavailable: nil, calls:, loops: [].freeze, functions: [].freeze) = super(declared: declared.freeze, reported: reported.freeze, trusted: trusted.freeze, unavailable: unavailable, calls: calls, loops: loops.freeze, functions: functions.freeze)
+    # `functions`, whose ends are not proved, and the changes of the `untracked` instance variables
+    ::Parfe::TypeChecker::Outcome = ::Data.define(:declared, :reported, :trusted, :unavailable, :calls, :loops, :functions, :changes); class ::Parfe::TypeChecker::Outcome; def initialize(declared:, reported:, trusted:, unavailable: nil, calls:, loops: [].freeze, functions: [].freeze, changes: [].freeze) = super(declared: declared.freeze, reported: reported.freeze, trusted: trusted.freeze, unavailable: unavailable, calls: calls, loops: loops.freeze, functions: functions.freeze, changes: changes.freeze)
+
 
 
 
@@ -312,6 +313,10 @@ module Parfe
     class Checker
       # How deep the walks of the syntax trees go
       DEPTH = 10_000
+
+
+
+
 
 
 
@@ -362,6 +367,11 @@ module Parfe
         @field_classes = definitions.memos.field_classes
         # The invariants of the classes that inherit each class
         @subclass_invariants = ::Parfe::Shared::Table.new()
+        # The `untracked` instance variables that the objects of each class can have, whether a call of each name can run
+        # a method of the program, and the classes whose objects are in an `untracked` instance variable
+        @untracked = ::Parfe::Shared::Table.new()
+        @running = ::Parfe::Shared::Table.new()
+        @enclosed = ::Parfe::Shared::Table.new()
         # What `==` of the objects of each class compares, by the path of the class
         @equalities = ::Parfe::Shared::Table.new()
         # The instance variable of `own T` that the objects of each class can have, in the words of an error
@@ -373,6 +383,8 @@ module Parfe
         @trusted_loops = ::Parfe::Shared::Log.new()
         # The locations of the calls of the lambdas and the escaping blocks, which are taken to end
         @trusted_functions = ::Parfe::Shared::Log.new()
+        # The changes of the `untracked` instance variables, which `parfe review` lists
+        @untracked_changes = ::Parfe::Shared::Log.new()
         # The calls that `calls` of a method of `extern` says, of the methods of the program or too deep to know
         @called_back = ::Parfe::Shared::Counter.new()
         # The method bodies, the lemmas, and the measures of the files that are read, which are not checked with them
@@ -391,7 +403,8 @@ module Parfe
       def outcome
         ::Parfe::TypeChecker::Outcome.new(
           declared: @definitions.diagnostics.to_a, reported: @diagnostics.to_a, trusted: @trusted.values, unavailable: @verifier.unavailable,
-          calls: @method_calls.calls, loops: @trusted_loops.to_a, functions: @trusted_functions.to_a
+          calls: @method_calls.calls, loops: @trusted_loops.to_a, functions: @trusted_functions.to_a,
+          changes: @untracked_changes.to_a
         )
       end
 
@@ -730,10 +743,12 @@ module Parfe
             check_invariant_formula(statement, current_context)
           when ::Parfe::AST::ConstraintNode
             check_constraint_formula(statement, current_context)
+            check_untracked_reads(statement.formula, "a constraint".freeze, current_context)
           when ::Parfe::AST::InstanceVariableDeclarationNode
             check_refinements(statement.type, current_context, [].freeze, true, true, statement.kind == :var)
             check_inherited_variable(statement, current_context)
             check_nil_refinement(statement, current_context)
+            check_untracked_variable(statement, current_context)
           when ::Parfe::AST::TypeAliasNode
             # The definitions read the type of an alias where it is used
             check_refinements(statement.type, current_context, statement.type_parameters.map { |parameter| parameter.name }, false, true)
@@ -1519,10 +1534,15 @@ module Parfe
 
       def check(node, expected, locals, context)
 
-        if expected.is_a?(::Parfe::TypeChecker::Types::Void) || expected.is_a?(::Parfe::TypeChecker::Types::Unknown)
+        if expected.is_a?(::Parfe::TypeChecker::Types::Void)
           return synthesize(node, locals, context)
         end
-        frozen_given(check_node(node, expected, locals, context), expected)
+        count = @diagnostics.size
+        typed = expected.is_a?(::Parfe::TypeChecker::Types::Unknown) ? synthesize(node, locals, context) : frozen_given(check_node(node, expected, locals, context), expected)
+        if @diagnostics.size == count
+          check_enclosed(node, typed.type, typed.locals, context)
+        end
+        typed
       end
 
       private def check_node(node, expected, locals, context)
@@ -2102,7 +2122,14 @@ module Parfe
               error("`check!` runs `=` as `==`, which is not `=` of `#{other}`: use `assert`", node.location)
             end
           end
-          ::Parfe::TypeChecker::Typed.new(type: nil_type, locals: term ? locals.assume(term) : locals)
+          # The Ruby runs the methods with formulas that the formula calls
+          frame = context.frame
+          running = disturbs?([node].freeze, context)
+          if frame && running
+            check_invariants(frame, locals, "before `check!`".freeze, node.location)
+          end
+          checked = term ? locals.assume(term) : locals
+          ::Parfe::TypeChecker::Typed.new(type: nil_type, locals: running ? restored(checked, context) : checked)
         when ::Parfe::AST::BreakNode
           break_node(node, locals, context)
         when ::Parfe::AST::NextNode
@@ -2176,12 +2203,12 @@ module Parfe
               # An interpolation reads the variable, and does not take its object
               read = local_read(only, current)
               current = read.locals
-              check_implicit_call(:to_s, read, part.location, current, context)
+              current = implicit_call(:to_s, read, part.location, current, context)
               pieces << read
             elsif embedded
               typed = statements(embedded, current, context, nil)
               current = typed.locals
-              check_implicit_call(:to_s, typed, part.location, current, context)
+              current = implicit_call(:to_s, typed, part.location, current, context)
               pieces << typed
             else
               pieces << "".freeze
@@ -2198,11 +2225,14 @@ module Parfe
       # A call of a method of the value that the syntax makes, which can be a method of the program: `to_s` of `#{x}`
       # of a value that is not a string, `===` of `when x`, `hash` and `eql?` of a key of a hash literal, and `<=>` of
       # the ends of a range
-      private def check_implicit_call(name, typed, location, locals, context)
+      #
+      # The state after the call is given, as the method can change the `untracked` instance variables of `self`.
+      private def implicit_call(name, typed, location, locals, context)
 
         count = @called_back.value
         callback(name, ::Parfe::TypeChecker::Bound.new(term: typed.value || @verifier.fresh("value".freeze, typed.type), type: typed.type), locals, locals, location, context, 0)
         check_called_back(count, name, locals, location, context)
+        called_back?(count, context) ? restored(locals, context) : locals
       end
 
       # The string of a literal, with its characters as its text, which the Ruby freezes where it is written: a
@@ -2348,6 +2378,9 @@ module Parfe
           else
             typed = taken ? check(element_node, taken, current, context) : synthesize(element_node, current, context)
             current = typed.locals
+            unless taken
+              check_enclosed(element_node, typed.type, current, context)
+            end
             types << (taken ? typed.type : read_element(widen(typed.type)))
             value = typed.value
             elements = elements && value ? elements + [value].freeze : nil
@@ -2377,10 +2410,13 @@ module Parfe
           case element
           when ::Parfe::AST::AssocNode
             key_typed = taken_key ? check(element.key, taken_key, current, context) : synthesize(element.key, current, context)
-            check_implicit_call(:hash, key_typed, element.key.location, key_typed.locals, context)
-            check_implicit_call(:eql?, key_typed, element.key.location, key_typed.locals, context)
-            value_typed = taken_value ? check(element.value, taken_value, key_typed.locals, context) : synthesize(element.value, key_typed.locals, context)
+            hashed = implicit_call(:hash, key_typed, element.key.location, key_typed.locals, context)
+            compared = implicit_call(:eql?, key_typed, element.key.location, hashed, context)
+            value_typed = taken_value ? check(element.value, taken_value, compared, context) : synthesize(element.value, compared, context)
             current = value_typed.locals
+            unless taken_value
+              check_enclosed(element.value, value_typed.type, current, context)
+            end
             keys << read_element(widen(key_typed.type))
             values << read_element(widen(value_typed.type))
             key_value = key_typed.value
@@ -2458,7 +2494,7 @@ module Parfe
           types << widen(typed.type)
           # A range of two ends compares them by `<=>` of the first
           if first
-            check_implicit_call(:<=>, first, node.location, current, context)
+            current = implicit_call(:<=>, first, node.location, current, context)
           end
         else
           # A range without an end has nil as its end
@@ -2688,6 +2724,9 @@ module Parfe
           end
           check_instance_variable_kind(variable, target.location, context)
           check_field_assignment(variable, target.location, context)
+          if node.operator == :"||" || node.operator == :"&&"
+            check_written_object(variable, node.value, context)
+          end
           if handing?(variable.type)
             check_not_taken(target.name, locals, target.location)
           end
@@ -3085,7 +3124,7 @@ module Parfe
         unless variable && frame
           return variable
         end
-        assigned = frame.initializer || frame.node.trusted || frame.footprint.whole || frame.footprint.fields.include?(variable.name)
+        assigned = frame.initializer || frame.footprint.whole || frame.footprint.fields.include?(variable.name)
         assigned ? variable : nil
       end
 
@@ -3144,13 +3183,17 @@ module Parfe
 
         frame = context.frame
         unless frame
-          return false
+          return disturbs?(node, context)
         end
         if calls_block?(node, locals)
           check_invariants(frame, locals, "#{place}, which calls the block of the method", location)
           return true
         end
         called = self_call(node, locals, context)
+        if called.nil? && disturbs?(node, context)
+          check_invariants(frame, locals, "#{place}, which calls a method of the program", location)
+          return true
+        end
         unless called
           return false
         end
@@ -3210,8 +3253,7 @@ module Parfe
       # The state where a round of a loop or of a block that keeps the invariants begins, and after it
       private def kept_invariants(locals, keeps, context)
 
-        frame = context.frame
-        frame && keeps ? assume_invariants(frame, locals) : locals
+        keeps ? restored(locals, context) : locals
       end
 
       # Where the code of others runs, and where the method ends, the instance variables of `unique T` have their
@@ -3241,6 +3283,7 @@ module Parfe
         check_field_assignment(variable, node.location, context)
         # The value of an instance variable of `frozen T` is frozen where it is assigned
         typed = check(node.value, ::Parfe::TypeChecker::Types.freezing(@definitions.taking(variable.type)), locals, context)
+        check_written_object(variable, node.value, context)
         current = typed.locals
         # The variable of a new object that is stored is what the instance variable says from then on: of the
         # representation, which the method still changes, and not only read as what another object takes
@@ -3253,8 +3296,8 @@ module Parfe
         ::Parfe::TypeChecker::Typed.new(type: stored(typed.type, variable), locals: current.give_back(node.name).assigned(node.name).assign_field(node.name, value, typed.type), value: value)
       end
 
-      # A method assigns only the `var` instance variables in its `modifies`, unless it is `trusted`, and an escaping
-      # block and a lambda, which run after the method, assign none
+      # A method assigns only the `var` instance variables in its `modifies`, and those that are `untracked`, and an
+      # escaping block and a lambda, which run after the method, assign none
       private def check_field_assignment(variable, location, context)
         place = context.escaping
         if place
@@ -3262,8 +3305,11 @@ module Parfe
           return
         end
         frame = context.frame
-        if frame && variable.kind == :var && !frame.initializer && !frame.node.trusted && !frame.footprint.whole && !frame.footprint.fields.include?(variable.name)
+        if frame && variable.kind == :var && !frame.initializer && !frame.footprint.whole && !frame.footprint.fields.include?(variable.name)
           error("`#{frame.method.name}` assigns `#{variable.name}`: add `modifies #{variable.name}`", location)
+        end
+        if frame && variable.untracked
+          record_changes(frame, [variable.name].freeze, location)
         end
       end
 
@@ -3388,7 +3434,7 @@ module Parfe
             branch = typed.locals
             # `when x` calls `x === subject`
             if subject_node
-              check_implicit_call(:===, typed, when_condition.location, branch, context)
+              branch = implicit_call(:===, typed, when_condition.location, branch, context)
             end
             checked = typed.type
             if subject_node && function?(checked)
@@ -3561,6 +3607,9 @@ module Parfe
           return to_bottom(returned)
         end
         typed = value ? synthesize(value, locals, context) : ::Parfe::TypeChecker::Typed.new(type: nil_type, locals: locals)
+        if value
+          check_enclosed(value, typed.type, typed.locals, context)
+        end
         # The round ends after the `ensure` clauses that `break` leaves through
         left = after_cleanup(typed.locals, context.round_cleanup, "`break`".freeze, node.location)
         if left
@@ -3687,7 +3736,8 @@ module Parfe
         collect_read(node.statements, false, read)
         assigned = assigned_names(node.statements)
         released = release(locals, read, :view).reset(assigned).havoc_fields(assigned_fields(node.statements, context))
-        rescue_locals = forget_changes(released, changes_of(node.statements, assigned, locals, context))
+        changed_locals = forget_changes(released, changes_of(node.statements, assigned, locals, context))
+        rescue_locals = disturbs?(node.statements, context) ? disturbed(changed_locals, context) : changed_locals
         rescued_types = ::Array.new()
         node.rescue_clauses.each do |clause|
           exceptions = ::Array.new()
@@ -3765,9 +3815,9 @@ module Parfe
               end
               check_keeping(current, cleanup.keeping, "where the block is left".freeze, location)
               current = method_left(current, cleanup.families, cleanup.leaving)
-              if frame && cleanup.keeps
+              if cleanup.keeps
                 # The methods of `self` that the call runs keep the invariants where the block leaves them too
-                current = assume_invariants(frame, current)
+                current = restored(current, cleanup.context)
               end
             end
           end
@@ -3860,7 +3910,7 @@ module Parfe
 
       # The exceptions recorded from the index leave the block of a call, and the method of the call, which can have
       # changed what it changes
-      private def leave_call(raised, index, during)
+      private def leave_call(raised, index, during, context)
 
         unless during && during.receiver
           forget_states(raised, index)
@@ -3869,7 +3919,8 @@ module Parfe
         (index...raised.size).each do |position|
           exception = raised.fetch(position)
           state = exception.locals
-          raised.replace(position, exception.with(locals: state ? method_left(state, during.families, during.leaving) : nil))
+          left = state ? method_left(state, during.families, during.leaving) : nil
+          raised.replace(position, exception.with(locals: left && during.keeps ? disturbed(left, context) : left))
         end
       end
 
@@ -4778,6 +4829,7 @@ module Parfe
         # A receiver of a union calls one of the methods: the preconditions of all hold before the call, and what any
         # of them changes is not known after it, as their postconditions are not, but those of the methods without
         # `modifies`
+        ran = false
         found.each do |member_receiver, member_found|
           member_bound = ::Parfe::TypeChecker::Bound.new(term: receiver_value || @verifier.fresh("receiver".freeze, member_receiver), type: member_receiver)
           check_requires(member_found.method, member_bound, parameter_bounds(member_found.method, arguments, locals, values), called.entry, name_location)
@@ -4785,8 +4837,9 @@ module Parfe
           count = @called_back.value
           check_callbacks(member_found.method, member_bound, arguments, values, locals, called.entry, location, context, called.type_arguments, argument_types: called.argument_types)
           check_called_back(count, name, called.entry, name_location, context)
+          ran ||= called_back?(count, context)
         end
-        changed = typed
+        changed = ran ? typed.with(locals: restored(typed.locals, context)) : typed
         found.each do |member_receiver, member_found|
           changed = call_contract(
             member_found.method, receiver, member_receiver, receiver_value, arguments, values, changed, called.entry, name_location, locals, context, false,
@@ -5293,6 +5346,17 @@ module Parfe
           else
             given = check_argument(expression, nil, ::Parfe::TypeChecker::Types.optional(block_type(prepared_block(method_block.function, typing), inferred, taken)), free, inferred, current, context)
             current = given.locals
+            # The method calls the lambda, which can run the methods of `self`
+            if untracked?(context)
+              given_frame = context.frame
+              if given_frame && open_self?(given_frame, context)
+                check_invariants(given_frame, current, "before calling `#{name}`", expression.location)
+              end
+              if given_frame.nil? || open_self?(given_frame, context)
+                current = restored(current, context)
+                changes = true
+              end
+            end
             # The method calls the lambda, which is not known there to be one that is not proved to end
             if function?(given.type) && (!method_block.escaping || typing.foreign)
               trust_function(expression.location, context)
@@ -5413,7 +5477,7 @@ module Parfe
       private def changing_block?(node, locals, context)
 
         body = node.body
-        !assigned_fields(body, context).empty? || !changed_families(body, locals, context).empty?
+        !assigned_fields(body, context).empty? || !changed_families(body, locals, context).empty? || disturbs?(body, context)
       end
 
       # Whether what a call says of the method where it returns is not known: a `break` in the block leaves the method
@@ -5529,6 +5593,7 @@ module Parfe
         substituted = ::Parfe::TypeChecker::Types.substitute(parameter, inferred)
         open = ::Parfe::TypeChecker::Types.variables(substituted).any? { |variable| free.include?(variable) }
         if given
+          check_enclosed(argument, given, locals, context)
           infer(substituted, given, free, inferred)
           unless subtype?(given, ::Parfe::TypeChecker::Types.substitute(substituted, inferred))
             error("expected `#{::Parfe::TypeChecker::Types.substitute(substituted, inferred)}`, but `#{given}`", argument.location)
@@ -5543,6 +5608,7 @@ module Parfe
         frozen_parameter = members(substituted).any? { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.ownership == :freezing }
         read = frozen_parameter && argument.is_a?(::Parfe::AST::LocalVariableReadNode) ? local_read(argument, locals) : nil
         synthesized = read && new?(read.type) ? read : synthesize(argument, locals, context)
+        check_enclosed(argument, synthesized.type, synthesized.locals, context)
         infer(substituted, widen(synthesized.type), free, inferred)
         bound = ::Parfe::TypeChecker::Types.substitute(substituted, inferred)
         typed = frozen_given(synthesized, bound)
@@ -5795,13 +5861,17 @@ module Parfe
         body = body_statements(node.body, inner, block_context, closed ? return_type : nil)
         unless escapes
           # An exception leaves the block through the method that calls it
-          leave_call(context.raised, raised_count, during)
+          leave_call(context.raised, raised_count, during, context)
         end
         unless body.type.is_a?(::Parfe::TypeChecker::Types::Bottom)
           check_round(body.locals, block_context, "at the end of the block".freeze, node.location)
           check_keeping(body.locals, block_context.keeping, "at the end of the block".freeze, node.location)
         end
         if open
+          last = node.body.is_a?(::Parfe::AST::StatementsNode) ? node.body.body.last : nil
+          if last
+            check_enclosed(last, body.type, body.locals, context)
+          end
           infer(return_type, widen(::Parfe::TypeChecker::Types.union([body.type].freeze + nexts.to_a)), free, inferred)
         end
         raised.to_a.each do |exception|
@@ -6308,6 +6378,11 @@ module Parfe
         end
         check_data_invariants(definition, bound, current, "new".freeze, location)
         current = initialized(method, bound, parameters, pre, current, location, context)
+        ran = frame ? creation_reads_self?(method, context) : !method.node.nil? && !extern_method?(method)
+        if ran
+          current = disturbed(current, context)
+          current = frame && untracked?(context) ? assume_invariants(frame, current) : current
+        end
         # An exception leaves `initialize` without its postconditions
         current = call_exits(method, bound, parameters, pre, current, location, context, true)
         node = method.node
@@ -6350,7 +6425,7 @@ module Parfe
         if place && !outside.empty?
           error("#{escaping_place(context)} cannot create `#{owner}`, whose `initialize` changes what it is given", location)
         end
-        checked = frame && place.nil? && !frame.node.trusted
+        checked = frame && place.nil?
         changes.each do |family, changed|
           if frame && checked
             check_covered(frame, current, family, changed, method, location)
@@ -7244,6 +7319,8 @@ module Parfe
                   variable = inherited_instance_variable(definition, target.name)
                   if variable.nil?
                     error("`#{target.name}` is not declared in the class", target.location)
+                  elsif variable.untracked
+                    error("`#{target.name}` is `untracked`, which `modifies` does not say", target.location)
                   elsif variable.kind == :var
                     fields << target.name
                   elsif changeable?(variable.type)
@@ -7275,6 +7352,12 @@ module Parfe
                 end
               end
             end
+          end
+        end
+        # Every method changes the `untracked` instance variables
+        instance_fields(definition).each do |field|
+          if field.variable.untracked && !node.singleton
+            field.variable.kind == :var ? fields << field.name : held << field.name
           end
         end
         ::Parfe::TypeChecker::Footprint.new(fields: fields.dup, objects: objects.dup, object_fields: object_fields.dup, field_paths: field_paths.dup, held: held.dup, whole: whole)
@@ -7344,7 +7427,7 @@ module Parfe
       private def var_field?(subject, name)
         definition = subject.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? @definitions.class_definition(subject.name) : nil
         variable = definition ? definition.instance_variables[name] : nil
-        variable ? variable.kind == :var : false
+        variable ? variable.kind == :var && !variable.untracked : false
       end
 
       # The state at the entry of the method, with its precondition and the invariants. The formulas of the contract
@@ -7355,6 +7438,7 @@ module Parfe
         entry_scope = state_scope(locals, frame.type_context)
         returned = ::Parfe::TypeChecker::Bound.new(term: @verifier.fresh("result".freeze, frame.return_type), type: @subtyping.bounded(frame.return_type))
         @verifier.check_method_formula(frame.method, entry_scope, returned.type)
+        check_untracked_contract(frame)
         frame.node.contract.each do |clause|
           case clause
           when ::Parfe::AST::RequiresNode
@@ -7409,7 +7493,7 @@ module Parfe
             end
           end
         end
-        check_own_invariants(frame, current, "when `#{frame.method.name}` returns", location)
+        check_left_invariants(frame, current, "when `#{frame.method.name}` returns", location)
         check_constraints(frame, current, "when `#{frame.method.name}` returns", location)
         check_taken(current, "when `#{frame.method.name}` returns", location)
         unless current.unassigned.empty?
@@ -7443,7 +7527,7 @@ module Parfe
             end
           end
         end
-        check_own_invariants(frame, current, "when `#{frame.method.name}` raises `#{exception}`", location)
+        check_left_invariants(frame, current, "when `#{frame.method.name}` raises `#{exception}`", location)
         check_constraints(frame, current, "when `#{frame.method.name}` raises `#{exception}`", location)
         check_taken(current, "when `#{frame.method.name}` raises `#{exception}`", location)
       end
@@ -7455,8 +7539,12 @@ module Parfe
 
         entry = frame.entry
         own_receiver = locals.receiver
+        untracked = own_receiver ? untracked_state(frame.method.owner, own_receiver, locals) : ::Array.new()
         (locals.written - entry.written).freeze.each do |family, object|
           if object.is_a?(::Parfe::TypeChecker::SMT::Name) && (locals.fresh.include?(object.name) || (frame.initializer && object.name == own_receiver))
+            next
+          end
+          if untracked.include?([family, object].freeze)
             next
           end
           path, name = family.split("@".freeze, 2)
@@ -7568,6 +7656,18 @@ module Parfe
         end
       end
 
+      # The invariants where the method leaves. The contract of the method shows that it keeps those of the classes that
+      # inherit the class, where it is written, but not of an `untracked` instance variable of one of them, which another
+      # method can have changed where the state was not that where the method leaves.
+      private def check_left_invariants(frame, locals, place, location)
+
+        if !frame.subclass_invariants.empty? && !untracked_fields(frame.method.owner).empty?
+          check_invariants(frame, locals, place, location, frame.initializer)
+        else
+          check_own_invariants(frame, locals, place, location)
+        end
+      end
+
       private def check_own_invariants(frame, locals, place, location)
 
         frame.invariants.each do |invariant_definition|
@@ -7669,6 +7769,12 @@ module Parfe
         unless definition && (definition.kind == :class || definition.kind == :data)
           error("an invariant is in the body of a class or a `data`".freeze, node.location)
           return
+        end
+        # An invariant of a class that inherits the class would not be known where the methods of the class change it
+        untracked_reads(node.formula, definition).each do |variable|
+          unless definition.instance_variables.key?(variable.name)
+            error("`#{variable.name}` is `untracked` in a superclass, and an invariant of that class only reads it", variable.location)
+          end
         end
         state = ::Parfe::TypeChecker::Locals.empty(@values).with(receiver: @values.fresh("self".freeze, definition.self_type), owner: definition.name)
         types = type_context(context)
@@ -8128,17 +8234,20 @@ module Parfe
         object_type = only_class.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? only_class : ::Parfe::TypeChecker::Types::ClassInstance.new(name: method.owner, arguments: [].freeze)
         bound = ::Parfe::TypeChecker::Bound.new(term: object, type: object_type)
         parameters = parameter_bounds(method, arguments, before, values)
+        count = @called_back.value
         if known
           check_requires(method, bound, parameters, entry, location)
           # A method of a class that its constant names is that of the class itself
           named = (receiver.is_a?(::Parfe::AST::ConstantReadNode) || receiver.is_a?(::Parfe::AST::ConstantPathNode)) && receiver_type.is_a?(::Parfe::TypeChecker::Types::ClassSingleton)
           check_call_decreases(method, bound, receiver_type, arguments, values, before, entry, !exact && !named, call || location, context)
-          count = @called_back.value
           check_callbacks(method, bound, arguments, values, before, entry, call || location, context, inferred, argument_types: argument_types)
           if !needed || closed
             check_called_back(count, method.name, entry, location, context)
           end
         end
+        # Whether the call runs a method of the program that can change the `untracked` instance variables of `self`
+        program = frame ? needed && !closed : function_call?(method) || (!method.node.nil? && !extern_method?(method))
+        ran = untracked?(context) && (program || called_back?(count, context))
         pre = entry
         changes = footprint(method, bound, parameters, pre)
         # The methods of `extern` on `self` do not change its instance variables, but its state, of a class that inherits
@@ -8163,12 +8272,12 @@ module Parfe
         unless reads
           check_changing_call(method, receiver_type, object, parts, changes, wholes, current, location, context)
         end
-        if whole && frame && !owned && !frame.node.trusted
+        if whole && frame && !owned
           check_whole_covered(frame, current, object, method, location)
         end
         # Whether the method changes what its receiver owns, which its `modifies` says
         reaches = changes.any? { |_family, changed| parts.include?(changed) } || wholes.any? { |changed| parts.include?(changed.term) && !owned_families(changed.type).empty? }
-        if frame && !frame.node.trusted && represents
+        if frame && represents
           touched = (whole && changeable?(receiver_type)) || reaches || changes.any? { |_family, changed| changed == object }
           if touched
             check_represented(frame, current, receiver, object, receiver_type, method, location)
@@ -8176,7 +8285,7 @@ module Parfe
         end
         changes.each do |family, changed|
           # The representation of `self` changes with `self`, and a view, which is reported, is not changed
-          if frame && !(owned && changed == object) && !(whole && changed == object) && !parts.include?(changed) && !frame.node.trusted
+          if frame && !(owned && changed == object) && !(whole && changed == object) && !parts.include?(changed)
             given = parameters.values.find { |parameter| parameter.term == changed && owned?(parameter.type) }
             if given
               check_represented(frame, current, nil, changed, given.type, method, location)
@@ -8188,12 +8297,12 @@ module Parfe
         # A receiver that is `self`, of its representation, or new does not own `self`
         inside = on_self || sole_owned?(receiver_type)
         # A shared receiver changes with what it owns, which the `modifies` of the caller says
-        if frame && !frame.node.trusted && reaches && !inside && !owned && !whole
+        if frame && reaches && !inside && !owned && !whole
           check_object_covered(frame, pre, object, method, location)
         end
         wholes.each do |changed|
           # What the receiver owns changes with the receiver, as above
-          if frame && !frame.node.trusted && !parts.include?(changed.term) && !owned_families(changed.type).empty?
+          if frame && !parts.include?(changed.term) && !owned_families(changed.type).empty?
             given = parameters.values.find { |parameter| parameter.term == changed.term && owned?(parameter.type) }
             if given
               check_represented(frame, pre, nil, changed.term, given.type, method, location)
@@ -8231,6 +8340,9 @@ module Parfe
           # is not known after it
           current = assume_invariants(frame, current)
         end
+        if ran
+          current = restored(current, context)
+        end
         # A method raises by `raises … when` with its condition, before it changes anything: the state where the
         # exception leaves is the state before the call, a call without the condition does not raise, and one that
         # returns did not have it
@@ -8242,7 +8354,7 @@ module Parfe
           # The method keeps the constraints of its class, where it returns and where it raises
           current = assume_constraints(method, object, object_type, pre, current)
         end
-        current = call_exits(method, bound, parameters, pre, current, location, context, returns)
+        current = call_exits(method, bound, parameters, pre, current, location, context, returns, ran)
         unless returns
           known_leaving = known && !extern_method?(method) && exact?(method)
           return typed.with(locals: known_leaving ? broken_state(method, bound, parameters, pre, current, typed.type) : current)
@@ -8426,7 +8538,7 @@ module Parfe
       # `raises … when` with the state before the call and its condition, and another with the state after it. The
       # state after a call that returns is `current` without the conditions. A `rescue` clause starts with the state
       # where the exception leaves the method that the call runs, which is `method` when no class overrides it.
-      private def call_exits(method, receiver, parameters, pre, current, location, context, known); parameters.freeze
+      private def call_exits(method, receiver, parameters, pre, current, location, context, known, ran = false); parameters.freeze
 
         conditional = known ? raise_conditions(method, receiver, parameters, pre).freeze : ([].freeze)
         exact = known && exact?(method)
@@ -8438,7 +8550,8 @@ module Parfe
               context.raised.delete_at(recorded)
             end
           else
-            raising = pre.assume(condition)
+            raised = pre.assume(condition)
+            raising = ran ? restored(raised, context) : raised
             exceptional_exit(exception, raising, location, context)
             raise_state(exception, raising, location, context)
           end
@@ -8775,6 +8888,446 @@ module Parfe
           [subject].freeze
         end
       end
+
+      # --- Untracked instance variables
+      #
+      # `untracked var @total :: Integer?` is an instance variable that any method of the class changes without saying it
+      # in `modifies`, as a kept value or a table. So no contract reads it, its object of the representation is not given
+      # to another object, which could keep what it knows of it over a call that changes nothing else, and it is not known
+      # after a call that can run a method of `self`: the invariants of the class are proved before the call, and are what
+      # is known of it after the call.
+
+      # The `untracked` instance variables that an object of the class can have, those of the classes that inherit it too
+      private def untracked_fields(path); path.freeze
+        known = @untracked[path]
+        if known
+          return (known).freeze
+        end
+        found = ::Array.new()
+        field_classes(path).each do |related|
+          definition = @definitions.class_definition(related)
+          if definition
+            definition.instance_variables.each do |name, variable|
+              family = variable.untracked ? @verifier.instance_family(related, name) : nil
+              if family
+                found << ::Parfe::TypeChecker::InstanceField.new(name: name, variable: variable, family: family)
+              end
+            end
+          end
+        end
+        fields = found.dup.freeze
+        @untracked[path] = fields
+        (fields).freeze
+      end
+
+      # Whether `self` can have `untracked` instance variables where the code is
+      private def untracked?(context)
+        class_name = context.class_name
+        frame = context.frame
+        if class_name.nil? || (frame && frame.method.singleton)
+          return false
+        end
+        !untracked_fields(class_name).empty?
+      end
+
+      # The fields of the `untracked` instance variables of the object, and of their objects of the representation
+      private def untracked_state(path, receiver, locals); path.freeze; receiver.freeze
+        object = ::Parfe::TypeChecker::SMT.named(receiver)
+        pairs = ::Array.new()
+        untracked_fields(path).each do |field|
+          pairs << [field.family, object].freeze
+          if owned?(field.variable.type)
+            pairs.concat(object_changes(field.variable.type, locals.read(field.family, object)))
+          end
+        end
+        pairs
+      end
+
+      # The state after code that can run a method of `self`: the `untracked` instance variables have unknown values, and
+      # so have their objects of the representation
+      private def disturbed(locals, context)
+
+        class_name = context.class_name
+        receiver = locals.receiver
+        unless class_name && receiver && untracked?(context)
+          return locals
+        end
+        object = ::Parfe::TypeChecker::SMT.named(receiver)
+        untracked_fields(class_name).reduce(locals) do |current, field|
+          ty = field.variable.type
+          changed = current
+          if owned?(ty)
+            held = changed.read(field.family, object)
+            object_changes(ty, held).each do |family, part|
+              found = @values.family(family)
+              changed = changed.update(family, part, found ? found.type : unknown_type)
+            end
+            changed = changed.forget_families(owned_families(ty), @verifier.kept(held, true, holds_owned?(ty), changed))
+          end
+          field.variable.kind == :var ? changed.update(field.family, object, ty) : changed
+        end
+      end
+
+      # The state after code that can run a method of `self`, where the invariants of the class hold
+      private def restored(locals, context)
+
+        current = disturbed(locals, context)
+        frame = context.frame
+        frame ? assume_invariants(frame, current) : current
+      end
+
+      # Whether a call since `count` has run a method of the program, which can change the `untracked` instance variables
+      # of `self`
+      private def called_back?(count, context)
+        frame = context.frame
+        @called_back.value != count && untracked?(context) && (frame.nil? || open_self?(frame, context))
+      end
+
+      # Whether the code, which runs any number of times or stops midway, can run a method of `self` that changes the
+      # `untracked` instance variables
+      private def disturbs?(node, context)
+        frame = context.frame
+        untracked?(context) && (frame.nil? || open_self?(frame, context)) && runs_program?(node, context)
+      end
+
+      # Whether the code can run a method of the program, by the names of the methods that it calls
+      private def runs_program?(value, context, depth = ::Parfe::TypeChecker::Checker::DEPTH)
+
+        if depth <= 0
+          return true
+        end
+        case value
+        when ::Parfe::AST::DefNode, ::Parfe::AST::LambdaNode, ::Parfe::AST::RactorNode, ::Parfe::AST::AssertNode, ::Parfe::Location
+          return false
+        when ::Parfe::AST::CheckNode
+          return calls_formula?(value.formula, ::Parfe::TypeChecker::Checker::DEPTH)
+        when ::Parfe::AST::YieldNode, ::Parfe::AST::SuperNode
+          return true
+        when ::Parfe::AST::NewNode
+          type_node = value.type
+          created = type_node.is_a?(::Parfe::AST::Types::Self) ? context.self_type : @definitions.resolve(type_node, type_context(context))
+          class_name = created.is_a?(::Parfe::TypeChecker::Types::ClassInstance) || created.is_a?(::Parfe::TypeChecker::Types::ClassSingleton) ? created.name : nil
+          definition = class_name ? @definitions.class_definition(class_name) : nil
+          found = definition ? lookup(definition.self_type, :initialize) : nil
+          if found && !extern_method?(found.method)
+            return true
+          end
+        when ::Parfe::AST::CallNode, ::Parfe::AST::CallTargetNode
+          if running_name?(value.name) || running_name?(:"#{value.name}=")
+            return true
+          end
+        when ::Parfe::AST::IndexTargetNode
+          if running_name?(:[]) || running_name?(:[]=)
+            return true
+          end
+        when ::Parfe::AST::BlockArgumentNode
+          given = value.expression
+          if !given.is_a?(::Parfe::AST::SymbolNode) || running_name?(given.value)
+            return true
+          end
+        when ::Parfe::AST::EmbeddedStatementsNode
+          if running_name?(:to_s)
+            return true
+          end
+        when ::Parfe::AST::CaseNode
+          if running_name?(:===) || running_name?(:==)
+            return true
+          end
+        when ::Parfe::AST::HashNode
+          if running_name?(:hash) || running_name?(:eql?)
+            return true
+          end
+        when ::Parfe::AST::RangeNode
+          if running_name?(:<=>)
+            return true
+          end
+        end
+        case value
+        when ::Array
+          value.any? { |element| runs_program?(element, context, depth - 1) }
+        when ::Data
+          value.to_h.values.any? { |field| runs_program?(field, context, depth - 1) }
+        else
+          false
+        end
+      end
+
+      # Whether the formula of `check!` calls a method with a formula, which the Ruby runs
+      private def calls_formula?(value, depth)
+
+        if depth <= 0
+          return true
+        end
+        case value
+        when ::Parfe::AST::Spec::Call
+          running_name?(value.name) || value.to_h.values.any? { |field| calls_formula?(field, depth - 1) }
+        when ::Array
+          value.any? { |element| calls_formula?(element, depth - 1) }
+        when ::Parfe::Location
+          false
+        when ::Data
+          value.to_h.values.any? { |field| calls_formula?(field, depth - 1) }
+        else
+          false
+        end
+      end
+
+      # Whether a call of the name can run a method of the program: a method of a class of the program has the name, or
+      # one of `extern` that calls the methods of such a name of what it is given, as `calls` says. A call of a lambda
+      # runs any.
+      private def running_name?(name, depth = 4)
+
+        if name == :call || depth <= 0
+          return true
+        end
+        known = @running[name]
+        unless known.nil?
+          return known
+        end
+        named = name == :!= ? ([:!=, :==].freeze) : ([name].freeze)
+        running = @definitions.class_definitions.any? do |definition|
+          named.any? do |called|
+            runs_program_method?(definition.methods[called], name, depth) || runs_program_method?(definition.singleton_methods[called], name, depth)
+          end
+        end
+        @running[name] = running
+        running
+      end
+
+      # Whether a call of the method, which `name` names, runs a method of the program
+      private def runs_program_method?(method, name, depth)
+
+        if method.nil?
+          return false
+        end
+        if depth <= 0
+          return true
+        end
+        if extern_method?(method)
+          return called_names(method).any? { |called| called != name && running_name?(called, depth - 1) }
+        end
+        !method.node.nil?
+      end
+
+      # The names of the methods that the method of `extern` calls of what it is given
+      private def called_names(method)
+        names = ::Array.new()
+        (method.overload_nodes || [method.node].freeze).each do |node|
+          contract = node ? node.contract : ([].freeze)
+          contract.each do |clause|
+            if clause.is_a?(::Parfe::AST::CallsNode)
+              names.concat(clause.names)
+            end
+          end
+        end
+        names.uniq
+      end
+
+      # An `untracked` instance variable changes, itself or by its object, which is of `own T` then. The objects that the
+      # object owns are not given by it either, as `check_enclosed` says in the methods of its class.
+      private def check_untracked_variable(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        variable = definition ? definition.instance_variables[node.name] : nil
+        unless definition && variable && variable.untracked
+          return
+        end
+        modelled = definition.models.values.find { |declared| declared.variable == node.name }
+        if modelled
+          error("`#{node.name}` is `untracked`, which no contract reads, and is the model `#{modelled.name}`", node.location)
+        end
+        if variable.kind == :let && !owned?(variable.type)
+          error("`#{node.name}` is `let`, and does not change: write `untracked var`, or `untracked let` of `own T`, whose object changes", node.location)
+          return
+        end
+        if handing?(variable.type) || !contained_classes(variable.type).empty?
+          error("`#{node.name}` is `untracked`, and its type has no `unique`, and no `own` in its type arguments: `#{variable.type}`", node.location)
+          return
+        end
+        seen = ::Array.new()
+        owned_classes(variable.type).each { |path| check_untracked_class(node, path, seen, ::Parfe::TypeChecker::Checker::DEPTH) }
+      end
+
+      # The object of an `untracked` instance variable gives no object that it owns, and not itself: the methods of its
+      # class give `self` to no other object, and its instance variables of `unique T`, and those with `own` in their
+      # type arguments, whose elements its methods can give, are not supported
+      private def check_untracked_class(node, path, seen, depth); path.freeze
+
+
+        if depth <= 0 || seen.include?(path)
+          return
+        end
+        seen << path
+        field_classes(path).each do |related|
+          definition = @definitions.class_definition(related)
+          declaration = @definitions.environment.declaration(related)
+          if definition.nil? || declaration.nil? || declaration.extern
+            next
+          end
+          if @definitions.self_givers.include?(related)
+            error("`#{node.name}` is `untracked`, and the methods of `#{related.join("::".freeze)}` give `self`, which another object can keep", node.location)
+          end
+          definition.instance_variables.each do |name, variable|
+            if handing?(variable.type) || !contained_classes(variable.type).empty?
+              error("`#{node.name}` is `untracked`, and `#{name}` of `#{related.join("::".freeze)}` has `unique`, or `own` in its type arguments", node.location)
+            end
+            if owned?(variable.type) && definition.methods.values.any? { |method| method.attribute == name }
+              error("`#{node.name}` is `untracked`, and an attribute of `#{related.join("::".freeze)}` gives or takes the object of `#{name}`", node.location)
+            end
+            owned_classes(variable.type).each { |owned| check_untracked_class(node, owned, seen, depth - 1) }
+          end
+        end
+      end
+
+      # Whether an object of the class is in an `untracked` instance variable, or of the representation of one that is
+      private def enclosed?(path); path.freeze
+        if @enclosed.empty?
+          @enclosed[[].freeze] = true
+          @definitions.class_definitions.each do |definition|
+            definition.instance_variables.each do |_name, variable|
+              if variable.untracked
+                owned_classes(variable.type).each { |owned| enclose(owned, ::Parfe::TypeChecker::Checker::DEPTH) }
+              end
+            end
+          end
+        end
+        @enclosed.key?(path)
+      end
+
+      private def enclose(path, depth); path.freeze
+
+        if depth <= 0
+          return
+        end
+        field_classes(path).each do |related|
+          unless @enclosed.key?(related)
+            @enclosed[related] = true
+            definition = @definitions.class_definition(related)
+            if definition
+              definition.instance_variables.each do |_name, variable|
+                owned_classes(variable.type).each { |owned| enclose(owned, depth - 1) }
+              end
+            end
+          end
+        end
+      end
+
+      # The method changes the instance variables, or the objects in them: `parfe review` lists the changes of those that
+      # are `untracked`, but not in `initialize`, whose object is new
+      private def record_changes(frame, names, location)
+        definition = @definitions.class_definition(frame.method.owner)
+        if definition && !frame.initializer
+          instance_fields(definition).each do |field|
+            if field.variable.untracked && names.include?(field.name)
+              @untracked_changes << ::Parfe::Review::Change.new(field: field.family, location: location)
+            end
+          end
+        end
+      end
+
+      # A value that goes to a place other than the receiver of a call is not the object of an `untracked` instance
+      # variable of `own T`, or one of the representation of such an object: what another object, or a view, knows of
+      # it would not be forgotten where a method that says nothing in `modifies` changes it
+      private def check_enclosed(node, subject, locals, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        unless class_name && definition && owned?(subject)
+          return
+        end
+        inside = enclosed?(class_name)
+        fields = instance_fields(definition).select { |field| owned?(field.variable.type) && (inside || field.variable.untracked) }
+        if fields.empty?
+          return
+        end
+        paths = member_classes(subject)
+        frame = context.frame
+        holders = frame ? holder_of(frame, locals, node, paths) : (node.is_a?(::Parfe::AST::InstanceVariableReadNode) ? [node.name].freeze : nil)
+        given = fields.find do |field|
+          holders ? holders.include?(field.name) : owned_classes(field.variable.type).any? { |path| paths.include?(path) }
+        end
+        if given && given.variable.untracked
+          error("`#{given.name}` is `untracked`, and its object is not given, not even as a `view`: its methods are called on it where it is, or a copy is given", node.location)
+        elsif given
+          error("`#{given.name}` is not given, not even as a `view`: an object of `#{class_name.join("::".freeze)}` is in an `untracked` instance variable, and changes where no `modifies` says it", node.location)
+        end
+      end
+
+      # The object of an `untracked` instance variable of `own T`, and one of the representation of such an object, is one
+      # that nothing has read before: it is made where it is assigned. A new object in a variable, or one that a method of
+      # the program gives, can be known by another object as a `view`, which it is given before it is stored.
+      private def check_written_object(variable, value, context)
+        class_name = context.class_name
+        unless class_name && owned?(variable.type) && (variable.untracked || enclosed?(class_name))
+          return
+        end
+        written = value.is_a?(::Parfe::AST::NilNode) || value.is_a?(::Parfe::AST::NewNode) || (value.is_a?(::Parfe::AST::CallNode) && !defined_name?(value.name))
+        unless written
+          place = variable.untracked ? "is `untracked`".freeze : "is of an object in an `untracked` instance variable".freeze
+          error("`#{variable.name}` #{place}, and takes only an object that is made here, as by `new` or `.dup`: another object can have a `view` of this one", value.location)
+        end
+      end
+
+      # Whether a method of the program has the name, or the name calls a function
+      private def defined_name?(name)
+        name == :call || @definitions.class_definitions.any? { |definition| defined_method?(definition.methods[name]) || defined_method?(definition.singleton_methods[name]) }
+      end
+
+      private def defined_method?(method)
+        method ? !method.node.nil? && !extern_method?(method) : false
+      end
+
+      # The `untracked` instance variables of the objects of the class that the syntax of a contract reads
+      private def untracked_reads(value, definition, depth = ::Parfe::TypeChecker::Checker::DEPTH)
+
+        if depth <= 0
+          return ::Array.new()
+        end
+        case value
+        when ::Parfe::AST::Spec::InstanceVariable
+          variable = inherited_instance_variable(definition, value.name)
+          found = ::Array.new()
+          if variable && variable.untracked && value.receiver.nil?
+            found << value
+          end
+          found
+        when ::Array
+          value.flat_map { |element| untracked_reads(element, definition, depth - 1) }
+        when ::Parfe::Location
+          ::Array.new()
+        when ::Data
+          value.to_h.values.flat_map { |field| untracked_reads(field, definition, depth - 1) }
+        else
+          ::Array.new()
+        end
+      end
+
+      private def check_untracked_reads(value, place, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        if definition
+          untracked_reads(value, definition).each { |variable| report_untracked(variable, place) }
+        end
+      end
+
+      private def report_untracked(variable, place)
+        error("`#{variable.name}` is `untracked`, which #{place} does not read: its value can change where no `modifies` says it", variable.location)
+      end
+
+      # The contract of the method reads no `untracked` instance variable: its callers would not know when it changes
+      private def check_untracked_contract(frame)
+        definition = @definitions.class_definition(frame.method.owner)
+        unless definition
+          return
+        end
+        untracked_reads(frame.node.formula, definition).each { |variable| report_untracked(variable, "a formula".freeze) }
+        frame.node.contract.each do |clause|
+          # `modifies` has its own error
+          unless clause.is_a?(::Parfe::AST::ModifiesNode)
+            untracked_reads(clause, definition).each { |variable| report_untracked(variable, "a contract".freeze) }
+          end
+        end
+      end
+
 
       # The precondition of the called method holds
       private def check_requires(method, receiver, parameters, locals, location); parameters.freeze
@@ -9406,7 +9959,7 @@ module Parfe
       # The objects that the block keeps, with their states where a round begins, where it changes a field or calls a
       # method that can. The block of the method, which the block can call, keeps what the method says only.
       private def keeping_round(node, fields, families, locals, context, kept)
-        unless !kept.empty? && (!fields.empty? || !families.empty?)
+        unless !kept.empty? && (!fields.empty? || !families.empty? || disturbs?(node.body, context))
           return ::Array.new()
         end
         hint = "".freeze
@@ -9440,7 +9993,9 @@ module Parfe
             pairs << [@verifier.state_family([:Array].freeze), @verifier.fresh("array".freeze, array)].freeze
             next
           end
-          object_families(named.name).each { |family| pairs << [family, bound.term].freeze }
+          # What the methods change without saying it is not kept, and no contract reads it
+          changing = untracked_fields(named.name).map { |field| field.family }
+          (object_families(named.name) - changing).each { |family| pairs << [family, bound.term].freeze }
           unless depth > 0
             next
           end
@@ -9451,7 +10006,7 @@ module Parfe
             end
             definition.instance_variables.each do |name, variable|
               family = @verifier.instance_family(related, name)
-              if family && owned?(variable.type)
+              if family && owned?(variable.type) && !variable.untracked
                 pairs.concat(kept_state(::Parfe::TypeChecker::Bound.new(term: locals.read(family, bound.term), type: variable.type), locals, depth - 1))
               end
             end
@@ -9891,11 +10446,12 @@ module Parfe
       # A method changes an object of the representation of `self` only when it has the instance variable of the object in
       # its `modifies`, or `self` as a whole. `initialize` makes the representation.
       private def check_represented(frame, locals, receiver, object, object_type, method, location)
-        if frame.initializer || frame.footprint.whole
+        if frame.initializer
           return
         end
         paths = member_classes(object_type)
         holders = (receiver ? holder_of(frame, locals, receiver, paths) : nil) || exact_holder(frame, locals, object) || possible_holders(frame, paths)
+        record_changes(frame, holders, location)
         missing = holders.reject { |name| frame.footprint.objects.include?(name) || represented_in?(frame, name) }
         unless missing.empty?
           report_represented(frame, missing, method, location)
@@ -10252,13 +10808,14 @@ module Parfe
         (frame.initializer && on_self) || open_self?(frame, context)
       end
 
-      # Whether another method can read `self` where its invariants do not hold: in a method that changes something, and
-      # in an `initialize` that gives `self` to another object
+      # Whether another method can read `self` where its invariants do not hold: in a method that changes something, as any
+      # method of a class with `untracked` instance variables can, and in an `initialize` that gives `self` to another
+      # object
       private def open_self?(frame, context)
         if frame.initializer
           return gives_self?(frame.node, context)
         end
-        !frame.method.unchanging? || frame.node.trusted
+        !frame.method.unchanging? || untracked?(context)
       end
 
       # Whether `initialize` can give `self` to another object, which is known once for its body
@@ -10698,7 +11255,6 @@ module Parfe
           return (nil).freeze
         end
         method = found.method
-        node = method.node
         parameters = named_parameters(method)
         changes = footprint(method, receiver, parameters, ::Parfe::TypeChecker::Locals.empty(@values))
         wholes = changed_objects(method, receiver, parameters, ::Parfe::TypeChecker::Locals.empty(@values))

@@ -16,7 +16,7 @@ module RBS
 
       # The text of the comment: the string that it is made of, or the lines of its location without their `#` and the
       # space after it, which are read where they are first asked for, and kept
-      trusted def string → String
+      def string → String
         ensures given ≠ nil ⇒ result = given
 
       # Two comments are equal where their texts are

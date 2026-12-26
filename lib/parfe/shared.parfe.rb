@@ -4,8 +4,8 @@ module Parfe
   # The tables that the objects of a check share
   module Shared
     # A table that a check fills as it goes, and that the objects of the check share, as the names of the values and
-    # their types. What it has is not of the state that the contracts read, so its methods that change it are
-    # `trusted`, and do not say it in `modifies`: a method that changes only such tables has no `modifies` either.
+    # their types. No contract reads what it has, and its methods that change it do not say so in `modifies`, as it is
+    # in `untracked` instance variables: a method that changes only such tables has no `modifies` either.
     class Table
 
 
@@ -33,8 +33,8 @@ module Parfe
     end
 
     # A list that a check adds to as it goes, and that the objects of the check share, as the errors that it finds,
-    # which a part of the check takes back where it reads the code again. Its methods that change it are `trusted`,
-    # as those of a `Table` are.
+    # which a part of the check takes back where it reads the code again. What it has is `untracked`, as that of a
+    # `Table` is.
     class Log
 
 
@@ -62,7 +62,7 @@ module Parfe
     end
 
     # A number that a check counts up as it goes, and that the objects of the check share, as the number of the last
-    # name of a value. Its methods that change it are `trusted`, as those of a `Table` are.
+    # name of a value. It is `untracked`, as what a `Table` has is.
     class Counter
       # It begins at 0
 
@@ -76,8 +76,8 @@ module Parfe
     end
 
     # A program that a check runs and talks to by lines of text, as `z3 -in`, which the objects of the check share.
-    # What it answers is not of the state that the contracts read, so its methods that talk to it are `trusted`.
-    # It starts when it is first asked, and writes `prelude` then.
+    # No contract reads what it answers, so the process is `untracked`, as what a `Table` has is. It starts when it is
+    # first asked, and writes `prelude` then.
     class Pipe
 
 

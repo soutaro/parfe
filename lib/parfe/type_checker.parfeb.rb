@@ -300,10 +300,12 @@ module Parfe
       all = [around].freeze + outcomes
       loops = in_order(all.flat_map { |outcome| outcome.loops })
       functions = in_order(all.flat_map { |outcome| outcome.functions })
+      changes = changes_in_order(all.flat_map { |outcome| outcome.changes })
       # An error of a measure or of the formula of a method is read where it is declared and where it is called, and
       # an error of a type by each task that reads the type
       ::Parfe::TypeChecker::Checked.new(
         diagnostics: (declared + reported + unavailable).uniq, trusted: trusted_methods.values, loops: loops, functions: functions,
+        changes: changes,
         tasks: tasks.size, known: 0
       )
     end
@@ -319,6 +321,18 @@ module Parfe
         end
       end
       found.values.sort_by { |location| ([location.source.name, location.start_pos].freeze) }
+    end
+
+    # The changes in the order of the files, each once, as the places of `in_order`
+    private_class_method def self.changes_in_order(changes)
+      found = ::Hash.new()
+      changes.each do |change|
+        key = ([change.location.source.name, change.location.start_pos, change.field].freeze)
+        unless found.key?(key)
+          found[key] = change
+        end
+      end
+      found.values.sort_by { |change| ([change.location.source.name, change.location.start_pos].freeze) }
     end
 
     # The elements of `around` with those of each of `parts` where its task is: `places` are the numbers of the

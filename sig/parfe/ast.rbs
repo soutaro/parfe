@@ -480,21 +480,30 @@ module Parfe
       def with: (?name: Symbol, ?location: Location) -> self
     end
 
-    # `let @id :: Integer`, `var @note :: String?` in a class body. `kind` is `:let` or `:var`.
+    # `let @id :: Integer`, `var @note :: String?` in a class body. `kind` is `:let` or `:var`, and `untracked` is true
+    # for `untracked var @cache :: Integer?`, which no contract reads and `modifies` does not say.
     class InstanceVariableDeclarationNode < Data
       attr_reader kind: :let | :var
       attr_reader name: Symbol
       attr_reader type: Types::node
+      attr_reader untracked: bool
       attr_reader location: Location
 
       def self.new: (
         kind: :let | :var,
         name: Symbol,
         type: Types::node,
+        ?untracked: bool,
         location: Location
       ) -> InstanceVariableDeclarationNode
 
-      def with: (?kind: :let | :var, ?name: Symbol, ?type: Types::node, ?location: Location) -> self
+      def with: (
+        ?kind: :let | :var,
+        ?name: Symbol,
+        ?type: Types::node,
+        ?untracked: bool,
+        ?location: Location
+      ) -> self
     end
 
     # `Foo`
@@ -1360,8 +1369,7 @@ module Parfe
     # - `singleton` is true for `def self.foo`.
     # - `visibility` is `:public`, `:private`, or `:protected`.
     # - `modifier` is nil, `:overridable`, `:abstract`, `:override`, or `:redefine`.
-    # - `trusted` is a method that the checker does not check to change only what its `modifies` says. `final` is for
-    #   `extern`.
+    # - `final` is for `extern`.
     # - `type_parameters_location` is of `⟨ ⟩`.
     # - `contract` are the clauses in the lines after the signature: `RequiresNode`s, `EnsuresNode`s, `ModifiesNode`s,
     #   `RaisesNode`s, `DecreasesNode`s, `DivergesNode`s, `KeepsNode`s, `TakesNode`s, `LeavesNode`s, and `CallsNode`s, and
@@ -1376,7 +1384,6 @@ module Parfe
       attr_reader visibility: :private | :protected | :public
       attr_reader modifier: (:abstract | :overridable | :override | :redefine)?
       attr_reader final: bool
-      attr_reader trusted: bool
       attr_reader type_parameters: Array[TypeParameterNode]
       attr_reader type_parameters_location: Location?
       attr_reader parameters: ParametersNode?
@@ -1394,7 +1401,6 @@ module Parfe
         visibility: :private | :protected | :public,
         ?modifier: (:abstract | :overridable | :override | :redefine)?,
         final: bool,
-        trusted: bool,
         type_parameters: Array[TypeParameterNode],
         ?type_parameters_location: Location?,
         ?parameters: ParametersNode?,
@@ -1413,7 +1419,6 @@ module Parfe
         ?visibility: :private | :protected | :public,
         ?modifier: (:abstract | :overridable | :override | :redefine)?,
         ?final: bool,
-        ?trusted: bool,
         ?type_parameters: Array[TypeParameterNode],
         ?type_parameters_location: Location?,
         ?parameters: ParametersNode?,

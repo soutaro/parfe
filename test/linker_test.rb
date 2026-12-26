@@ -244,10 +244,6 @@ class LinkerTest < Minitest::Test
       ],
       check(files(implementation: implementation))
     )
-    # A method that the specification trusts, which `parfe review` lists, says what its body assigns
-    specification = SPECIFICATION.sub("  def balance → Integer\n", "  trusted def balance → Integer\n")
-    implementation = IMPLEMENTATION.sub("  def balance\n", "  def balance\n    modifies @balance\n")
-    assert_equal [], check(files(specification: specification, implementation: implementation))
   end
 
   # A model of a sequence is the elements of an `Array` of the implementation, which the specification does not show
@@ -717,12 +713,7 @@ class LinkerTest < Minitest::Test
     )
   end
 
-  def test_trusted
-    implementation = IMPLEMENTATION.sub("private def add(amount :: Integer) → void", "private trusted def add(amount :: Integer) → void")
-    assert_equal(
-      ["src/account.parfeb:20:22: `trusted` is written in a specification, a `.parfe` file"],
-      check(files(implementation: implementation))
-    )
+  def test_extern_of_an_implementation
     assert_equal(
       ["src/main.parfeb:1:0: `extern` is written in a specification, a `.parfe` file"],
       check(files(main: "extern\n  class Other\n  end\nend\n"))

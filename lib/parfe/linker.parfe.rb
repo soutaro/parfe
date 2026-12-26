@@ -72,7 +72,6 @@ module Parfe
 
 
 
-
     # The clauses that the implementation of a method can add
 
 
@@ -92,9 +91,9 @@ module Parfe
 
 
     # `node` is `source`, a statement of an implementation, linked to the declarations of the specifications. A method
-    # that they declare implements its declaration. One that they do not is as it is written: it is not `trusted`, and it
-    # is not public where they declare its class. The superclass and the other members of such a class that its users
-    # read are not written in the implementation, and neither is `extern`.
+    # that they declare implements its declaration. One that they do not is as it is written, and it is not
+    # public where they declare its class. The superclass and the other members of such a class that its users read are
+    # not written in the implementation, and neither is `extern`.
 
 
 

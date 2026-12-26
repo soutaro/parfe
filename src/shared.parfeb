@@ -3,7 +3,7 @@
 module Parfe
   module Shared
     class Table
-      let @entries :: own Hash⟨K, V⟩
+      untracked let @entries :: own Hash⟨K, V⟩
 
       def initialize
         @entries = new Hash⟨K, V⟩()
@@ -55,7 +55,7 @@ module Parfe
     end
 
     class Log
-      let @elements :: own Array⟨T⟩
+      untracked let @elements :: own Array⟨T⟩
 
       def initialize
         @elements = new Array⟨T⟩()
@@ -106,7 +106,7 @@ module Parfe
     end
 
     class Counter
-      var @count :: Integer
+      untracked var @count :: Integer
 
       def initialize
         @count = 0
@@ -129,8 +129,8 @@ module Parfe
     class Pipe
       let @command :: frozen Array⟨frozen String⟩
       let @prelude :: frozen String
-      var @io :: IO?
-      var @failure :: frozen String?
+      untracked var @io :: own IO?
+      untracked var @failure :: frozen String?
 
       # The most lines of an answer, which the program writes before the line that ends it
       LINES = 10_000_000 :: Integer
@@ -143,7 +143,8 @@ module Parfe
       end
 
       def ask(text, ending)
-        let io = start
+        start
+        let io = @io
         unless io
           return nil
         end
@@ -162,10 +163,10 @@ module Parfe
           if line && left > 0
             return lines
           end
-          stop(io, lines.join("\n"))
+          stop(lines.join("\n"))
           nil
         rescue IOError, SystemCallError => error
-          stop(io, error.message)
+          stop(error.message)
           nil
         end
       end
@@ -177,7 +178,7 @@ module Parfe
             io.write(text)
             io.flush
           rescue IOError, SystemCallError => error
-            stop(io, error.message)
+            stop(error.message)
           end
         end
       end
@@ -199,33 +200,23 @@ module Parfe
         end
       end
 
-      private def start → IO?
-        modifies @io, @failure
-        let current = @io
-        if current || @failure
-          return current
+      # Starts the program, where it does not run and has not stopped
+      private def start → void
+        if @io || @failure
+          return
         end
         begin
-          let io = IO.popen(@command, "r+")
-          io.write(@prelude)
-          @io = io
-          io
+          @io = IO.popen(@command, "r+")
+          tell(@prelude)
         rescue IOError, SystemCallError => error
           @failure = "cannot run `#{@command.join(" ")}`: #{error.message}".freeze
-          nil
         end
       end
 
       # The program does not answer any more, after `output`
-      private def stop(io :: IO, output :: view String) → void
-        modifies @io, @failure
-        @io = nil
+      private def stop(output :: view String) → void
+        close
         @failure = output.empty? ? "`#{@command.join(" ")}` stopped".freeze : "`#{@command.join(" ")}` stopped: #{output}".freeze
-        begin
-          io.close
-        rescue IOError, SystemCallError
-          nil
-        end
       end
     end
   end

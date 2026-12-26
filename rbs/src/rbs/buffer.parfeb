@@ -97,8 +97,9 @@ module RBS
     let @parent :: [Buffer, Array⟨Range⟨Integer⟩⟩]?
     let @parent_buffer :: Buffer?
     let @depth :: level
-    var @table :: Lines?
-    var @offsets :: own Offsets?
+    # What is counted of the content where it is first asked for
+    untracked var @table :: Lines?
+    untracked var @offsets :: own Offsets?
 
     attr_reader :name, :content, :parent, :parent_buffer, :depth
 
