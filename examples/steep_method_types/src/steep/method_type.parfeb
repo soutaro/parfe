@@ -179,6 +179,66 @@ module Steep
       end
     end
 
+    lemma overload_blocks_wider: ∀ a, b, r :: Block?.
+      overloaded_blocks(a, b, r) ⇒ block_wider(a, r) ∧ block_wider(b, r)
+      if r ≠ nil
+        if a ≠ nil
+          if b ≠ nil
+            assert params_covers(r.type.params, a.type.params) ∧
+              params_covers(r.type.params, b.type.params)
+              by params_union_covers(a.type.params, b.type.params, r.type.params)
+            show block_wider(a, r) ∧ block_wider(b, r)
+          else
+            assert params_covers(a.type.params, a.type.params) by params_covers_itself(a.type.params)
+            show block_wider(a, r) ∧ block_wider(b, r)
+          end
+        elsif b ≠ nil
+          assert params_covers(b.type.params, b.type.params) by params_covers_itself(b.type.params)
+          show block_wider(a, r) ∧ block_wider(b, r)
+        else
+          show false
+        end
+      else
+        show block_wider(a, r) ∧ block_wider(b, r)
+      end
+    end
+
+    lemma overload_wider(a, b, r)
+      assert params_covers(r.type.params, a.type.params) ∧
+        params_covers(r.type.params, b.type.params)
+        by params_union_covers(a.type.params, b.type.params, r.type.params)
+      assert block_wider(a.block, r.block) ∧ block_wider(b.block, r.block)
+        by overload_blocks_wider(a.block, b.block, r.block)
+      show wider(a, r) ∧ wider(b, r)
+    end
+
+    lemma overload_blocks_least: ∀ a, b, r, u :: Block?.
+      overloaded_blocks(a, b, r) ∧ block_wider(a, u) ∧ block_wider(b, u) ⇒ block_wider(r, u)
+      if r ≠ nil
+        if u ≠ nil
+          if a ≠ nil ∧ b ≠ nil
+            assert params_covers(u.type.params, r.type.params)
+              by params_union_least(a.type.params, b.type.params, r.type.params, u.type.params)
+            show block_wider(r, u)
+          else
+            show block_wider(r, u)
+          end
+        else
+          show false
+        end
+      else
+        show block_wider(r, u)
+      end
+    end
+
+    lemma overload_least(a, b, r, u)
+      assert params_covers(u.type.params, r.type.params)
+        by params_union_least(a.type.params, b.type.params, r.type.params, u.type.params)
+      assert block_wider(r.block, u.block)
+        by overload_blocks_least(a.block, b.block, r.block, u.block)
+      show wider(r, u)
+    end
+
     lemma overload_below(a, b, r)
       assert params_covers(r.type.params, a.type.params) ∧
         params_covers(r.type.params, b.type.params)

@@ -81,6 +81,29 @@ module Steep
         params_accepts(b.block.type.params, args, names)) ⇒
         r.block ≠ nil ∧ params_accepts(r.block.type.params, args, names)
 
+    # `a + b` is the least type that is wider than `a` and than `b` in every part
+    lemma overload_wider: ∀ a, b, r :: MethodType. overloaded(a, b, r) ⇒ wider(a, r) ∧ wider(b, r)
+
+    lemma overload_least: ∀ a, b, r, u :: MethodType.
+      overloaded(a, b, r) ∧ wider(a, u) ∧ wider(b, u) ⇒ wider(r, u)
+
+    # `r` is wider than `a` in every part: it takes the calls of `a`, returns what `a` does, and has the block of `a`,
+    # which it calls as `a` does. `a <: b` is not so: there `a` takes the calls of `b`, and `b` returns what `a` does.
+    measure wider(a :: MethodType, r :: MethodType) → bool ≜
+      params_covers(r.type.params, a.type.params) ∧
+        below(a.type.return_type, r.type.return_type) ∧
+        block_wider(a.block, r.block)
+
+    # A block is given to `r` or not as it is to `a`, and where it is, `r` calls it as `a` does
+    measure block_wider(a :: Block?, r :: Block?) → bool ≜
+      if a = nil
+        then r = nil ∨ r.optional
+        else r ≠ nil ∧
+          (a.optional ⇒ r.optional) ∧
+          params_covers(r.type.params, a.type.params) ∧
+          below(a.type.return_type, r.type.return_type) ∧
+          (a.self_type = nil ∨ r.self_type ≠ nil ∧ below(a.self_type, r.self_type))
+
     # `a <: b`: a method of the type `a` is one of the type `b`, as Steep says it, by the parts of the two types
     measure subtype(a :: MethodType, b :: MethodType) → bool ≜
       function_below(a.type, b.type) ∧ block_below(a.block, b.block)
