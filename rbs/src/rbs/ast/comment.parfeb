@@ -3,8 +3,11 @@
 module RBS
   module AST
     class Comment
-      var @string :: String?
+      let @string :: String?
       let @location :: Location?
+      var @text :: String?
+
+      model given = @string
 
       attr_reader :location
 
@@ -14,7 +17,9 @@ module RBS
       end
 
       def string
-        @string ||= string_from_location
+        let string = @string
+        return string if string
+        @text ||= string_from_location
       end
 
       def ==(other)
