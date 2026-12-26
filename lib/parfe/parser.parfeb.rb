@@ -5164,13 +5164,15 @@ module Parfe
           arrow = peek.type == :"->"
           advance(:spec)
           name = peek
-          unless name.type == :identifier || name.type == :constant || (::Parfe::Lexer::KEYWORDS.include?(name.value) && name.value.match?(/\A[a-z]/))
+          # `s.union(t)`, of a method of the name, which is an operator between two terms
+          operator = !arrow && [:"∪", :"∩"].freeze.include?(name.type) && name.location.text.match?(/\A[a-z]/)
+          unless operator || name.type == :identifier || name.type == :constant || (::Parfe::Lexer::KEYWORDS.include?(name.value) && name.value.match?(/\A[a-z]/))
             raise expected(arrow ? "the name of a model".freeze : "a method name".freeze)
           end
           advance(:spec)
           arguments = (!arrow && looking_at?(/\(/) ? parse_spec_arguments : [].freeze).freeze
           node = ::Parfe::AST::Spec::Call.new(
-            receiver: node, name: name.value.to_sym, name_location: name.location, arguments: arguments, location: location_from(start), model: arrow
+            receiver: node, name: (operator ? name.location.text : name.value).to_sym, name_location: name.location, arguments: arguments, location: location_from(start), model: arrow
           )
         elsif peek.type == :"[" && !peek.space_before
           name = advance_operator
@@ -5254,6 +5256,20 @@ module Parfe
           return ::Parfe::AST::Spec::Data.new(type: ty, arguments: arguments, location: location_from(start))
         end
         ::Parfe::AST::Spec::Variable.new(name: token.value.to_sym, location: token.location)
+      when :"∪", :"∩"
+        # `union(s, t)`, of a method or a measure of the name, which is an operator between two terms
+        name = token.location.text
+        unless name == "union".freeze || name == "inter".freeze
+          raise expected("a formula".freeze)
+        end
+        advance(:spec)
+        unless looking_at?(/\(/)
+          raise syntax_error("expected a formula, but found `#{name}`", token)
+        end
+        arguments = parse_spec_arguments
+        ::Parfe::AST::Spec::Call.new(
+          receiver: nil, name: name.to_sym, name_location: token.location, arguments: arguments, location: location_from(start)
+        )
       when :ivar
         advance(:spec)
         ::Parfe::AST::Spec::InstanceVariable.new(receiver: nil, name: token.value.to_sym, location: token.location)

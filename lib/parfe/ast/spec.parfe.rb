@@ -116,8 +116,8 @@ module Parfe
       end
 
       # `Entry(:deposit, amount, memo)`: the value of the `data` with the fields, in the order of its declaration. `type`
-      # is the `Types::Name` of the `data`.
-      ::Parfe::AST::Spec::Data = ::Data.define(:type, :arguments, :location); class ::Parfe::AST::Spec::Data; def initialize(type:, arguments:, location:) = super(type: type, arguments: arguments.freeze, location: location)
+      # is the `Types::Name` of the `data`. `created` is of a value that the code of a block makes with `new`.
+      ::Parfe::AST::Spec::Data = ::Data.define(:type, :arguments, :location, :created); class ::Parfe::AST::Spec::Data; def initialize(type:, arguments:, location:, created: false) = super(type: type, arguments: arguments.freeze, location: location, created: created)
       end
 
       # `Type` of `Type.union(s, t)`: the class or the module whose method with a formula is called. `type` is its name,

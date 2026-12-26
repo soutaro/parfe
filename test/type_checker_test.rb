@@ -12874,6 +12874,250 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A frozen array and a frozen set are the values of their elements: in the fields of a `data`, and where `=` compares
+  # them
+  def test_frozen_arrays_and_sets_as_values
+    assert_errors(
+      [
+        "38:4: `wrong` does not return `Classes(p.names->elements ∪ q.names->elements)`",
+        "44:4: the postcondition `result = false` of `given` does not hold, when result = true",
+        "52:4: the precondition `xs ≠ ys` of `apart` does not hold",
+        "65:6: the proof of `order` does not show `Row([:a, :b], nil) = Row([:b, :a], nil)`",
+        "68:17: `{:a}` is `set⟨:a⟩`, and the field `items` of `Row` is `frozen Array⟨Symbol⟩`"
+      ],
+      <<~PARFE
+        data Classes(names :: frozen Set⟨Symbol⟩)
+        end
+
+        data Row(items :: frozen Array⟨Symbol⟩, rest = nil :: frozen Array⟨Symbol⟩?)
+        end
+
+        data Rows(all :: frozen Array⟨Row⟩)
+        end
+
+        module T
+          def self.join(p :: Classes, q :: Classes) → Classes ≜ Classes(p.names->elements ∪ q.names->elements)
+            new Classes(names: p.names | q.names)
+          end
+
+          def self.push(p :: Row, x :: Symbol) → Row ≜ Row(p.items->elements + [x], p.items->elements)
+            new Row(items: p.items + [x], rest: p.items)
+          end
+
+          def self.last(p :: Row, x :: Symbol) → Row ≜ Row(p.items->elements + [x], nil)
+            p.with(items: p.items + [x], rest: nil)
+          end
+
+          def self.names(p :: Classes) → frozen Set⟨Symbol⟩ ≜ p.names->elements
+            p.names
+          end
+
+          def self.same(p :: Classes) → Classes ≜ Classes(names(p))
+            p
+          end
+
+          def self.rows(p :: Rows, x :: Symbol) → Rows ≜ Rows([push(row, x) | row ∈ p.all->elements])
+            new Rows(all: p.all.map { |row| self.push(row, x) })
+          end
+
+          # The errors
+
+          def self.wrong(p :: Classes, q :: Classes) → Classes ≜ Classes(p.names->elements ∪ q.names->elements)
+            new Classes(names: p.names)
+          end
+
+          # The array of a field can be the one that `new` is given
+          def self.given(xs :: frozen Array⟨Symbol⟩) → bool
+            ensures result = false
+            new Row(items: xs).items.equal?(xs)
+          end
+
+          def self.apart(xs :: frozen Array⟨Symbol⟩, ys :: frozen Array⟨Symbol⟩) → void
+            requires xs ≠ ys
+          end
+
+          def self.use(xs :: frozen Array⟨Symbol⟩) → void
+            apart(xs, new Row(items: xs).items)
+          end
+        end
+
+        lemma commutes: ∀ p, q :: Classes. T.join(p, q) = T.join(q, p)
+        end
+
+        lemma written: Classes({:a, :b}) = Classes({:b, :a}) ∧ Classes({:a}) ≠ Classes({:b}) ∧ Classes(∅) ≠ Classes({:b})
+        end
+
+        lemma whole: ∀ p :: Classes. Classes(p.names) = p ∧ Classes(p.names->elements) = p
+        end
+
+        lemma order: Row([:a, :b], nil) = Row([:b, :a], nil)
+        end
+
+        lemma typed: Row({:a}, nil) = Row([:a], nil)
+        end
+      PARFE
+    )
+  end
+
+  # An object of a class that inherits `Array` has more than its elements
+  def test_arrays_of_inheriting_classes_as_values
+    program = <<~PARFE
+      data Row(items :: frozen Array⟨Symbol⟩)
+      end
+
+      module T
+        def self.copy(r :: Row) → Row ≜ Row(r.items->elements)
+          new Row(items: r.items + ([] :: frozen Array⟨Symbol⟩))
+        end
+
+        def self.same?(r :: Row, s :: Row) → bool ≜ r = s
+        end
+      end
+    PARFE
+    assert_errors [], program
+    named = <<~PARFE
+      class Named < Array⟨Symbol⟩
+        let @name :: Symbol
+
+        def initialize(name :: Symbol) → void
+          super()
+          @name = name
+        end
+      end
+    PARFE
+    assert_errors(
+      [
+        "5:42: `r.items->elements` is `seq⟨Symbol⟩`, and the field `items` of `Row` is `frozen Array⟨Symbol⟩`",
+        "6:4: `copy` does not return `Row(r.items->elements)`",
+        "9:50: `same?` does not return `r = s`, when result = true"
+      ],
+      "#{program}\n#{named}"
+    )
+  end
+
+  # A definition gives the values with arrays and sets, whose elements the formula writes
+  # What a recursive measure says of an array is said of the field that `new` is given the array for
+  def test_frozen_arrays_as_arguments_of_recursive_measures
+    assert_errors(
+      ["25:4: the postcondition `positive(result.items, xs.size)` of `wrong` does not hold, when xs.size = 1, positive(result.items, xs.size) = false"],
+      <<~PARFE
+        data Row(items :: frozen Array⟨Integer⟩)
+        end
+
+        measure positive(xs :: frozen Array⟨Integer⟩, n :: Integer) → bool ≜
+            if n ≤ 0 then true else positive(xs, n - 1) ∧ n ≤ xs.size ∧ xs->elements[n - 1] > 0
+          decreases n
+
+        module T
+          def self.row(xs :: frozen Array⟨Integer⟩) → Row
+            requires positive(xs, xs.size)
+            ensures positive(result.items, xs.size)
+            new Row(items: xs)
+          end
+
+          def self.items(row :: Row) → frozen Array⟨Integer⟩
+            requires positive(row.items, row.items.size)
+            ensures positive(result, result.size)
+            row.items
+          end
+
+          # The errors
+
+          def self.wrong(xs :: frozen Array⟨Integer⟩) → Row
+            ensures positive(result.items, xs.size)
+            new Row(items: xs)
+          end
+        end
+      PARFE
+    )
+  end
+
+  def test_arrays_and_sets_written_by_formulas
+    assert_errors(
+      [
+        "52:40: `first` does not return `t.items->elements[0]`, when result = nil",
+        "55:55: `lines?` does not return `a = b`, when result = true",
+        "58:50: `item?` does not return `p ∈ t.items->elements`, when result = true",
+        "61:55: `[:a]` is `seq⟨:a⟩`, and the field `names` of `Classes` is `frozen Set⟨Symbol⟩`",
+        "71:6: the proof of `absorbs` does not show `T.join(p, q) = p`"
+      ],
+      <<~PARFE
+        type row = Classes | Top
+
+        data Classes(names :: frozen Set⟨Symbol⟩)
+        end
+
+        data Top()
+        end
+
+        data Row(items :: frozen Array⟨row⟩, rest = nil :: Row?)
+        end
+
+        data Lines(all :: frozen Array⟨frozen String⟩)
+        end
+
+        module T
+          def self.join(p :: row, q :: row) → row ≜ if p is Top ∨ q is Top then Top() else Classes(p.names->elements ∪ q.names->elements)
+          end
+
+          def self.common(p :: Classes, q :: Classes) → Classes ≜ Classes(p.names->elements ∩ q.names->elements ∪ {:Object} - {:None})
+          end
+
+          def self.none → Classes ≜ Classes(∅)
+          end
+
+          def self.none?(p :: Classes) → bool ≜ p.names->elements = ∅
+          end
+
+          def self.within?(p :: Classes, x :: Symbol) → bool ≜ x ∈ p.names->elements ∧ p.names->elements ⊆ {:a, x}
+          end
+
+          def self.names(p :: Classes) → frozen Set⟨Symbol⟩ ≜ p.names->elements ∪ {:a}
+          end
+
+          def self.given(names :: frozen Set⟨Symbol⟩) → Classes ≜ Classes(names)
+          end
+
+          def self.one(x :: Symbol) → Classes ≜ given({x})
+          end
+
+          def self.joined(t :: Row, p :: row) → Row ≜ Row([join(x, p) | x ∈ t.items->elements] + [p], t.rest)
+          end
+
+          def self.rows(t :: Row) → fresh Array⟨row⟩ ≜ if t.rest = nil then t.items->elements + [Top()] else rows(t.rest) + t.items->elements
+            decreases t
+          end
+
+          def self.same?(t :: Row, u :: Row) → bool ≜ t = u
+          end
+
+          # The errors
+
+          def self.first(t :: Row) → row? ≜ t.items->elements[0]
+          end
+
+          def self.lines?(a :: Lines, b :: Lines) → bool ≜ a = b
+          end
+
+          def self.item?(t :: Row, p :: row) → bool ≜ p ∈ t.items->elements
+          end
+
+          def self.wrong(p :: Classes) → Classes ≜ Classes([:a])
+          end
+        end
+
+        lemma commutes: ∀ p, q :: row. T.join(p, q) = T.join(q, p)
+        end
+
+        lemma associates: ∀ p, q, r :: row. T.join(p, T.join(q, r)) = T.join(T.join(p, q), r)
+        end
+
+        lemma absorbs: ∀ p, q :: row. T.join(p, q) = p
+        end
+      PARFE
+    )
+  end
+
   # A method with a formula and no body is written by the formula, whose code is checked as the body is
   def test_methods_written_by_their_formulas
     assert_errors(
@@ -21779,6 +22023,28 @@ class TypeCheckerTest < Minitest::Test
   end
 
   # The lines of a statement are a comprehension of texts
+  # A sequence that is written as others joined has a comprehension in the place of one of them
+  def test_comprehensions_in_joined_sequences
+    assert_errors [], <<~PARFE
+      data Nums(all :: frozen Array⟨Integer⟩)
+      end
+      module T
+        def self.a(t :: Array⟨Integer⟩, p :: Integer) → fresh Array⟨Integer⟩
+          ensures result->elements = [x * 2 | x ∈ t->elements] + [p]
+          t.map { |x| x * 2 } + [p]
+        end
+        def self.b(t :: Nums, p :: Integer) → Nums
+          ensures result = Nums([x * 2 | x ∈ t.all->elements] + [p])
+          new Nums(all: t.all.map { |x| x * 2 } + [p])
+        end
+        def self.c(t :: Nums, p :: Integer) → Nums
+          ensures result.all->elements = [x * 2 | x ∈ t.all->elements] + [p]
+          new Nums(all: t.all.map { |x| x * 2 } + [p])
+        end
+      end
+    PARFE
+  end
+
   def test_comprehensions_of_texts
     errors = check(<<~'PARFE')
       data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)

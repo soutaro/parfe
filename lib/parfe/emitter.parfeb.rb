@@ -82,7 +82,7 @@ module Parfe
     }.freeze
 
     # The methods of the code of a formula that are written as operators
-    INFIX = [:==, :!=, :<, :<=, :>, :>=, :+, :-, :*, :/, :%].freeze
+    INFIX = [:==, :!=, :<, :<=, :>, :>=, :+, :-, :*, :/, :%, :|, :&].freeze
 
     # `freezing` is of the files of the project, or of the program alone without it
     def self.emit(environment, program, freezing = nil)
@@ -471,6 +471,12 @@ module Parfe
         path = ty.is_a?(::Parfe::AST::Types::Name) ? resolve_type(ty, context) : nil
         arguments = node.arguments.map { |argument| generated(argument, context) }
         path && !arguments.include?(nil) ? "#{absolute(path)}.new(#{arguments.join(", ".freeze)})" : nil
+      when ::Parfe::AST::ArrayNode
+        elements = node.elements.map { |element| generated(element, context) }
+        elements.include?(nil) ? nil : "[#{elements.join(", ".freeze)}].freeze"
+      when ::Parfe::AST::SetNode
+        elements = node.elements.map { |element| generated(element, context) }
+        elements.include?(nil) ? nil : "::Set[#{elements.join(", ".freeze)}].freeze"
       when ::Parfe::AST::CallNode
         generated_call(node, context)
       else
@@ -498,6 +504,13 @@ module Parfe
         return nil
       end
       first = arguments[0]
+      block = node.block
+      if block.is_a?(::Parfe::AST::BlockNode)
+        parameter = block.parameters&.requireds&.first
+        body = block.body
+        code = body.is_a?(::Parfe::AST::StatementsNode) ? generated_statements(body, context) : nil
+        return code && parameter.is_a?(::Parfe::AST::RequiredParameterNode) ? "#{subject}.#{node.name} { |#{parameter.name}| #{code} }" : nil
+      end
       if node.name == :! || node.name == :-@
         return "(#{node.name == :! ? "!".freeze : "-".freeze}#{subject})"
       end

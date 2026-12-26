@@ -1082,6 +1082,45 @@ class EmitterTest < Minitest::Test
     PARFE
   end
 
+  # The arrays and the sets that the code of a formula writes are frozen, as the literals are
+  def test_arrays_and_sets_written_by_formulas
+    assert_emit(<<~RUBY, <<~PARFE)
+      ::Row = ::Data.define(:items, :names); class ::Row; def initialize(items:, names:) = super(items: items.freeze, names: names.freeze)
+      end
+
+      module Rows
+        def self.add(r, x); ::Row.new((r.items + [x].freeze), (r.names | (::Set[x, :a].freeze & ::Set[].freeze)))
+        end
+
+        def self.has?(r, x); ((r.names.include?(x) && (!r.names.include?(x))) && ::Set[x].freeze.subset?(r.names))
+        end
+
+        def self.pairs(r); r.items.map { |x| ::Row.new([x].freeze, ::Set[].freeze) }
+        end
+
+        def self.items(r); (xs = r.items; (xs + xs)).freeze
+        end
+      end
+    RUBY
+      data Row(items :: frozen Array⟨Symbol⟩, names :: frozen Set⟨Symbol⟩)
+      end
+
+      module Rows
+        def self.add(r :: Row, x :: Symbol) → Row ≜ Row(r.items->elements + [x], r.names->elements ∪ {x, :a} ∩ ∅)
+        end
+
+        def self.has?(r :: Row, x :: Symbol) → bool ≜ x ∈ r.names->elements ∧ x ∉ r.names->elements ∧ {x} ⊆ r.names->elements
+        end
+
+        def self.pairs(r :: Row) → fresh Array⟨Row⟩ ≜ [Row([x], ∅) | x ∈ r.items->elements]
+        end
+
+        def self.items(r :: Row) → frozen Array⟨Symbol⟩ ≜ let xs = r.items->elements in xs + xs
+        end
+      end
+    PARFE
+  end
+
   def test_constraints
     assert_emit(<<~RUBY, <<~PARFE)
       class Journal

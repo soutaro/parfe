@@ -82,7 +82,7 @@ module Parfe
     } :: frozen Hash⟨Symbol, frozen String⟩
 
     # The methods of the code of a formula that are written as operators
-    INFIX = [:==, :!=, :<, :<=, :>, :>=, :+, :-, :*, :/, :%] :: frozen Array⟨Symbol⟩
+    INFIX = [:==, :!=, :<, :<=, :>, :>=, :+, :-, :*, :/, :%, :|, :&] :: frozen Array⟨Symbol⟩
 
     # `freezing` is of the files of the project, or of the program alone without it
     def self.emit(environment :: Environment, program :: AST::ProgramNode, freezing = nil :: Freezing?) → Result
@@ -471,6 +471,12 @@ module Parfe
         let path = ty.is_a?(::Parfe::AST::Types::Name) ? resolve_type(ty, context) : nil
         let arguments = node.arguments.map { |argument| generated(argument, context) }
         path && !arguments.include?(nil) ? "#{absolute(path)}.new(#{arguments.join(", ")})" : nil
+      when ::Parfe::AST::ArrayNode
+        let elements = node.elements.map { |element| generated(element, context) }
+        elements.include?(nil) ? nil : "[#{elements.join(", ")}].freeze"
+      when ::Parfe::AST::SetNode
+        let elements = node.elements.map { |element| generated(element, context) }
+        elements.include?(nil) ? nil : "::Set[#{elements.join(", ")}].freeze"
       when ::Parfe::AST::CallNode
         generated_call(node, context)
       else
@@ -498,6 +504,13 @@ module Parfe
         return nil
       end
       let first = arguments[0]
+      let block = node.block
+      if block.is_a?(::Parfe::AST::BlockNode)
+        let parameter = block.parameters&.requireds&.first
+        let body = block.body
+        let code = body.is_a?(::Parfe::AST::StatementsNode) ? generated_statements(body, context) : nil
+        return code && parameter.is_a?(::Parfe::AST::RequiredParameterNode) ? "#{subject}.#{node.name} { |#{parameter.name}| #{code} }" : nil
+      end
       if node.name == :! || node.name == :-@
         return "(#{node.name == :! ? "!" : "-"}#{subject})"
       end
