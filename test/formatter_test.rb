@@ -850,6 +850,33 @@ class FormatterTest < Minitest::Test
     INPUT
   end
 
+  # A method that is written by its formula has an empty body in an implementation
+  def test_methods_written_by_their_formulas
+    assert_format(<<~PARFE, <<~INPUT)
+      module Trees
+        def self.depth(t :: tree) → Integer ≜ if t is Leaf then 1 else Trees.depth(t.left) + 1
+          decreases t
+        end
+
+        def self.one → Integer ≜ 1
+          # A comment
+        end
+      end
+    PARFE
+      module Trees
+        def self.depth(t :: tree) → Integer ≜
+          if t is Leaf then 1 else Trees.depth( t.left )+1
+          decreases   t
+
+        end
+
+        def self.one → Integer ≜ 1
+          # A comment
+        end
+      end
+    INPUT
+  end
+
   def test_methods_with_formulas
     assert_format(<<~PARFE, <<~INPUT)
       class Account

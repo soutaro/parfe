@@ -140,9 +140,10 @@ module Parfe
       node.receiver = nil ∧ (node.name = :attr_reader ∨ node.name = :attr_accessor) ⇒
         ∀ argument ∈ node.arguments->elements. argument is AST::SymbolNode ⇒ namespace + [:instance, argument.value] ∈ declared
 
-    # Whether the specifications declare a method at the path that an implementation has to have
+    # Whether the specifications declare a method at the path that an implementation has to have: one that is not
+    # abstract, and is not written by its formula
     measure required(declared :: map⟨seq⟨Symbol⟩, AST::node⟩, path :: seq⟨Symbol⟩) → bool ≜
-      path ∈ declared ∧ declared[path] is AST::DefNode ∧ declared[path].modifier ≠ :abstract
+      path ∈ declared ∧ declared[path] is AST::DefNode ∧ declared[path].modifier ≠ :abstract ∧ declared[path].body = nil
 
     # --- The links
 

@@ -120,6 +120,11 @@ module Parfe
       ::Parfe::AST::Spec::Data = ::Data.define(:type, :arguments, :location); class ::Parfe::AST::Spec::Data; def initialize(type:, arguments:, location:) = super(type: type, arguments: arguments.freeze, location: location)
       end
 
+      # `Type` of `Type.union(s, t)`: the class or the module whose method with a formula is called. `type` is its name,
+      # a `Types::Name`.
+      ::Parfe::AST::Spec::Constant = ::Data.define(:type, :location); class ::Parfe::AST::Spec::Constant
+      end
+
       ::Parfe::AST::Spec::Nil = ::Data.define(:location); class ::Parfe::AST::Spec::Nil
       end
       ::Parfe::AST::Spec::Self = ::Data.define(:location); class ::Parfe::AST::Spec::Self

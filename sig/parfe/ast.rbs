@@ -132,6 +132,7 @@ module Parfe
       | ConstraintNode
       | AssertNode
       | CheckNode
+      | DefinitionNode
       | ElidedNode
 
     # A target of a multiple assignment, or a parameter of a block, which can take a list too: `|a, (b, c)|`
@@ -763,16 +764,20 @@ module Parfe
     end
 
     # `new Point(x: 1, y: 2)`, `new Hash⟨String, Integer⟩`, and `new self(...)` whose `type` is `Types::Self`
+    # `positional` is of a value of a `data` that a formula writes with its fields in their order, `Entry(:deposit, 70)`,
+    # in the code of a `DefinitionNode`.
     class NewNode < Data
       attr_reader type: Types::Name | Types::Self
       attr_reader arguments: Array[node]
       attr_reader block: (BlockArgumentNode | BlockNode)?
+      attr_reader positional: bool
       attr_reader location: Location
 
       def self.new: (
         type: Types::Name | Types::Self,
         arguments: Array[node],
         ?block: (BlockArgumentNode | BlockNode)?,
+        ?positional: bool,
         location: Location
       ) -> NewNode
 
@@ -780,6 +785,7 @@ module Parfe
         ?type: Types::Name | Types::Self,
         ?arguments: Array[node],
         ?block: (BlockArgumentNode | BlockNode)?,
+        ?positional: bool,
         ?location: Location
       ) -> self
     end
@@ -1366,7 +1372,9 @@ module Parfe
     # - `contract` are the clauses in the lines after the signature: `RequiresNode`s, `EnsuresNode`s, `ModifiesNode`s,
     #   `RaisesNode`s, `DecreasesNode`s, `DivergesNode`s, `KeepsNode`s, `TakesNode`s, `LeavesNode`s, and `CallsNode`s, and
     #   `contract_location` is of their lines.
-    # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
+    # - `body` is nil for abstract and `extern` methods and those of an interface, a `BeginNode` when the method has
+    #   `rescue` or `ensure`, and a `DefinitionNode` when the method has a formula that the Ruby can compute and no
+    #   other body.
     # - `formula` is the term of `def balance → Integer ≜ signed_sum(entries)`, of `Spec`: what the method
     #   returns, which the contracts read where they call it. It is nil for the other methods.
     class DefNode < Data
@@ -1384,7 +1392,7 @@ module Parfe
       attr_reader formula: Spec::node?
       attr_reader contract: Array[clause]
       attr_reader contract_location: Location?
-      attr_reader body: (BeginNode | ElidedNode | StatementsNode)?
+      attr_reader body: (BeginNode | DefinitionNode | ElidedNode | StatementsNode)?
       attr_reader location: Location
 
       def self.new: (
@@ -1402,7 +1410,7 @@ module Parfe
         ?formula: Spec::node?,
         contract: Array[clause],
         ?contract_location: Location?,
-        ?body: (BeginNode | ElidedNode | StatementsNode)?,
+        ?body: (BeginNode | DefinitionNode | ElidedNode | StatementsNode)?,
         location: Location
       ) -> DefNode
 
@@ -1421,7 +1429,7 @@ module Parfe
         ?formula: Spec::node?,
         ?contract: Array[clause],
         ?contract_location: Location?,
-        ?body: (BeginNode | ElidedNode | StatementsNode)?,
+        ?body: (BeginNode | DefinitionNode | ElidedNode | StatementsNode)?,
         ?location: Location
       ) -> self
     end
@@ -2193,6 +2201,30 @@ module Parfe
       def self.new: (formula: Spec::node, location: Location) -> CheckNode
 
       def with: (?formula: Spec::node, ?location: Location) -> self
+    end
+
+    # The body of a method that is written by its formula only: `statements` is the code that computes the formula, and
+    # `names` are those that it calls without a receiver. `written` is the empty body of the method in an
+    # implementation, which ends with `end`, and nil in a specification.
+    class DefinitionNode < Data
+      attr_reader statements: StatementsNode
+      attr_reader names: Array[Symbol]
+      attr_reader written: StatementsNode?
+      attr_reader location: Location
+
+      def self.new: (
+        statements: StatementsNode,
+        names: Array[Symbol],
+        ?written: StatementsNode?,
+        location: Location
+      ) -> DefinitionNode
+
+      def with: (
+        ?statements: StatementsNode,
+        ?names: Array[Symbol],
+        ?written: StatementsNode?,
+        ?location: Location
+      ) -> self
     end
 
     # The body of a method, or the proof of a lemma, in the declarations that the check of another body reads: it is

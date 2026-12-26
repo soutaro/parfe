@@ -35,7 +35,8 @@ module Parfe
       | ImportNode | ImportedNameNode | ImplementsNode | MixNode | SelfTypeNode | ExternNode | RequiresNode
       | EnsuresNode | ModifiesNode | RaisesNode | DecreasesNode | DivergesNode | KeepsNode | TakesNode | LeavesNode | CallsNode
       | ModelNode | ModelValueNode | MeasureNode | RuleNode | MeasureParameterNode | LemmaNode | LemmaParameterNode
-      | ProofLetNode | ProofIfNode | ProofCaseNode | ProofWhenNode | ShowNode | InvariantNode | ConstraintNode | AssertNode | CheckNode | ElidedNode
+      | ProofLetNode | ProofIfNode | ProofCaseNode | ProofWhenNode | ShowNode | InvariantNode | ConstraintNode | AssertNode | CheckNode | DefinitionNode
+      | ElidedNode
 
     # A target of a multiple assignment, or a parameter of a block, which can take a list too: `|a, (b, c)|`
     type target = LocalVariableTargetNode | MultiTargetNode | RequiredParameterNode
@@ -269,10 +270,13 @@ module Parfe
     end
 
     # `new Point(x: 1, y: 2)`, `new Hash⟨String, Integer⟩`, and `new self(...)` whose `type` is `Types::Self`
+    # `positional` is of a value of a `data` that a formula writes with its fields in their order, `Entry(:deposit, 70)`,
+    # in the code of a `DefinitionNode`.
     data NewNode(
       type :: Types::Name | Types::Self,
       arguments :: frozen Array⟨node⟩,
       block :: BlockArgumentNode | BlockNode | nil,
+      positional = false :: bool,
       location :: Location
     )
     end
@@ -511,7 +515,9 @@ module Parfe
     # - `contract` are the clauses in the lines after the signature: `RequiresNode`s, `EnsuresNode`s, `ModifiesNode`s,
     #   `RaisesNode`s, `DecreasesNode`s, `DivergesNode`s, `KeepsNode`s, `TakesNode`s, `LeavesNode`s, and `CallsNode`s, and
     #   `contract_location` is of their lines.
-    # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
+    # - `body` is nil for abstract and `extern` methods and those of an interface, a `BeginNode` when the method has
+    #   `rescue` or `ensure`, and a `DefinitionNode` when the method has a formula that the Ruby can compute and no
+    #   other body.
     # - `formula` is the term of `def balance → Integer ≜ signed_sum(entries)`, of `Spec`: what the method
     #   returns, which the contracts read where they call it. It is nil for the other methods.
     data DefNode(
@@ -529,7 +535,7 @@ module Parfe
       formula = nil :: Spec::node?,
       contract :: frozen Array⟨clause⟩,
       contract_location :: Location?,
-      body :: BeginNode | ElidedNode | StatementsNode | nil,
+      body :: BeginNode | DefinitionNode | ElidedNode | StatementsNode | nil,
       location :: Location
     )
     end
@@ -841,6 +847,12 @@ module Parfe
 
     # `check! x ≠ nil`, which the program checks when it runs
     data CheckNode(formula :: Spec::node, location :: Location)
+    end
+
+    # The body of a method that is written by its formula only: `statements` is the code that computes the formula, and
+    # `names` are those that it calls without a receiver. `written` is the empty body of the method in an
+    # implementation, which ends with `end`, and nil in a specification.
+    data DefinitionNode(statements :: StatementsNode, names :: frozen Array⟨Symbol⟩, written :: StatementsNode?, location :: Location)
     end
 
     # The body of a method, or the proof of a lemma, in the declarations that the check of another body reads: it is
