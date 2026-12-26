@@ -21225,7 +21225,7 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "53:4: the postcondition `result->elements = [entry.amount + 1 | entry ∈ entries]` of `wrong` does not hold",
-        "59:4: the postcondition `amounts′ = [entry.amount] + amounts` of `wrong_add` does not hold, when entry.amount = 17",
+        "59:4: the postcondition `amounts′ = [entry.amount] + amounts` of `wrong_add` does not hold, when entry.amount = 15",
         "123:4: cannot prove `[x + 1 | x ∈ s] = [x + 2 | x ∈ s]`",
         "124:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s] + [5]`",
         "125:4: cannot prove `[x + 1 | x ∈ [1, 2]] = [3, 2]`",

@@ -183,6 +183,10 @@ module Parfe
       # The function of the keys of a `Hash` in their order
       ORDERED_KEYS = "Hash#keys".freeze
 
+      # The rounds in which the postconditions of the observers of a query are written: those that the terms read,
+      # then those that the ones before read, and in the last one all the others
+      OBSERVER_ROUNDS = 4
+
       # The functions of the sets and of the maps, which a query defines with the arrays
       SET_FUNCTIONS = ["set.union".freeze, "set.inter".freeze, "set.minus".freeze, "set.subset".freeze, "map.keys".freeze, "map.without".freeze, "seq.minus".freeze].freeze
 
@@ -5119,8 +5123,11 @@ module Parfe
         expanded_assertions = read.freeze.map { |assertion| expand(assertion, objects, known, making, terms) }
         # The observers say what they are of the states that the assertions observe only: each version of the state of
         # a class has a state of each object that the query knows, and what they say of a state that no term observes
-        # changes no answer, as its observers can be any values that they say
-        expanded = expanded_assertions + observer_facts(observed_states(expanded_assertions), functions_of(expanded_assertions))
+        # changes no answer, as its observers can be any values that they say. A query that is asked again with more
+        # where Z3 does not find soon that it cannot hold leaves out the observers that its terms do not read too.
+        light = shallow && !(recursion.whole && quantifiers.whole?)
+        expanded = expanded_assertions +
+          observer_facts(observed_states(expanded_assertions), functions_of(expanded_assertions), light ? ::Parfe::TypeChecker::Verifier::OBSERVER_ROUNDS : 1)
         expanded += data_facts(expanded)
         ::Parfe::TypeChecker::Verifier::Prepared.new(assertions: expanded, wanted: wanted, shown: shown, sums: sums.functions, whole: recursion.whole && quantifiers.whole?, left: recursion.left)
       end
@@ -5594,9 +5601,38 @@ module Parfe
       # `empty? ⇔ size = 0` of an `Array`
       # What `size` and `empty?` of a `Hash` say of the order of its keys is left out where the terms `read` it nowhere:
       # they say the same of each other and of the entries without it.
-      private def observer_facts(applications, read)
+      # Where there are `rounds`, an observer that no term reads is left out, with what its postconditions say of what
+      # it returns, which can be any value that they say: `size ≥ 0` of a `Set` whose members only are read. The
+      # postconditions that are written read other observers, which are written in the next round, and all that are
+      # left in the last one, so one round writes them all. A query with less is smaller, and cannot hold where it
+      # cannot; the values of a counterexample are of a query with all of them, where the observers are what they say.
+      private def observer_facts(applications, read, rounds)
 
         facts = ::Array.new()
+        needed = read.dup
+        written = ::Hash.new()
+        left = rounds
+        grown = true
+        while grown && left > 0
+
+          left -= 1
+          grown = observe(applications, read, needed, written, facts, left == 0)
+        end
+        facts.dup
+      end
+
+      # Writes the postconditions of the observers of the states that are not `written` yet: of those whose functions
+      # are `needed`, or of `all`. Whether they read a function that was not needed, which is needed after it.
+      private def observe(
+        applications,
+        read,
+        needed,
+        written,
+        facts,
+        all
+      )
+
+        grown = false
         applications.dup.freeze.each do |application|
           version = application.is_a?(::Parfe::TypeChecker::SMT::Apply) ? @values.version(application.function) : nil
           object = application.is_a?(::Parfe::TypeChecker::SMT::Apply) ? application.arguments[0] : nil
@@ -5610,16 +5646,26 @@ module Parfe
               type_context = method.type_context
               observed = observer?(method) ? accessor(definition.self_type, name) : nil
               if node && type_context && observed
-                observation = ::Parfe::TypeChecker::Bound.new(term: observed.read(state, object), type: observed.type)
-                scope = ::Parfe::TypeChecker::SpecScope.new(variables: {}.freeze, receiver: receiver, state: state, post: nil, result: observation, type_context: type_context, narrowed: {}.freeze, called: true)
-                node.contract.each do |clause|
-                  if clause.is_a?(::Parfe::AST::EnsuresNode) && clause.variables.empty?
-                    count = @diagnostics.size
-                    term = formula(clause.formula, scope, ::Parfe::Shared::Table.new())
-                    if @diagnostics.size > count
-                      @diagnostics.truncate(count)
-                    elsif term && (read.key?(::Parfe::TypeChecker::Verifier::ORDERED_KEYS) || !functions_of([term].freeze).key?(::Parfe::TypeChecker::Verifier::ORDERED_KEYS))
-                      facts << term
+                returned = observed.read(state, object)
+                function = returned.is_a?(::Parfe::TypeChecker::SMT::Apply) ? returned.function : nil
+                if !written.key?(returned) && (all || function.nil? || needed.key?(function) || says_more?(node))
+                  written[returned] = true
+                  observation = ::Parfe::TypeChecker::Bound.new(term: returned, type: observed.type)
+                  scope = ::Parfe::TypeChecker::SpecScope.new(variables: {}.freeze, receiver: receiver, state: state, post: nil, result: observation, type_context: type_context, narrowed: {}.freeze, called: true)
+                  node.contract.each do |clause|
+                    if clause.is_a?(::Parfe::AST::EnsuresNode) && clause.variables.empty?
+                      count = @diagnostics.size
+                      term = formula(clause.formula, scope, ::Parfe::Shared::Table.new())
+                      if @diagnostics.size > count
+                        @diagnostics.truncate(count)
+                      elsif term && (read.key?(::Parfe::TypeChecker::Verifier::ORDERED_KEYS) || !functions_of([term].freeze).key?(::Parfe::TypeChecker::Verifier::ORDERED_KEYS))
+                        facts << term
+                        known = needed.size
+                        ::Parfe::TypeChecker::SMT.functions(term, needed)
+                        if needed.size > known
+                          grown = true
+                        end
+                      end
                     end
                   end
                 end
@@ -5627,7 +5673,15 @@ module Parfe
             end
           end
         end
-        facts.dup
+        grown
+      end
+
+      # Whether a postcondition of the observer says something without what it returns, which holds of a state whose
+      # observer no term reads too
+      private def says_more?(node)
+        node.contract.any? do |clause|
+          clause.is_a?(::Parfe::AST::EnsuresNode) && clause.variables.empty? && !clause.formula.location.text.include?("result".freeze)
+        end
       end
 
       # The states that the observations of the terms read, as `(Array#.3 xs)` of `(Array#size (Array#.3 xs))`

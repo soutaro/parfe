@@ -361,6 +361,7 @@ module RBS
           let key = keys.fetch(index)
           raise "a hash has the key #{key} twice" if out.key?(key)
           out[key] = Substituting.param(params.fetch(key), s)
+          assert 0 ≤ index < params->keys.size
           assert params->keys.first(index + 1) = params->keys.first(index) + [params->keys[index]]
           index += 1
         end
