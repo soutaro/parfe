@@ -92,6 +92,59 @@ module Parfe
     # A method with a formula, as the objects of a type have it: `ancestor` is the class that declares it, with the
     # type arguments of the type, and `definition` is the definition of that class
     data Defined(method :: MethodDefinition, ancestor :: Types::ClassInstance, definition :: ClassDefinition)
+      # The name of the method among those of the program, which no measure has: `[:Tree, :"#", :depth]`, and
+      # `[:Type, :self, :union]` of a method of the class
+      def key → frozen Array⟨Symbol⟩
+        method.owner + [method.singleton ? :self : :"#", method.name]
+      end
+
+      # `Tree#depth`, or `Type.union` of a method of the class
+      def label → fresh String
+        "#{method.owner.join("::")}#{method.singleton ? "." : "#"}#{method.name}"
+      end
+    end
+
+    # A method with a formula that a formula calls, and whether a measure that the formula calls does
+    data Reached(defined :: Defined, measured :: bool)
+    end
+
+    # What the formula that is read to find the methods that it calls has called, and the values that stand for the
+    # calls, by the methods and the arguments
+    data Probe(reached :: Shared::Log⟨Reached⟩, values :: Shared::Table⟨frozen String, SMT::term⟩)
+    end
+
+    # A call, in the formula of a method, of a method of its group, whose `decreases` is to be proved smaller with the
+    # `facts`, the conditions where it is written. `quantified` is whether it is in a quantifier, a sum, or a
+    # comprehension.
+    data GroupCall(
+      callee :: Defined,
+      object :: Bound,
+      variables :: frozen Hash⟨Symbol, Bound⟩,
+      state :: Locals,
+      facts :: frozen Array⟨SMT::term⟩,
+      quantified :: bool,
+      location :: Location
+    )
+    end
+
+    # A value of a `data` that a formula writes with its fields, whose invariants are to be proved with the `facts`, the
+    # conditions where it is written
+    data WrittenData(
+      type :: Types::ClassInstance,
+      term :: SMT::term,
+      facts :: frozen Array⟨SMT::term⟩,
+      quantified :: bool,
+      location :: Location
+    )
+    end
+
+    # What is to be proved of the term of a measure, or of the formula of a method, that is being read. `group` are the
+    # names of the methods of the group of the method.
+    data Collecting(group :: frozen Array⟨frozen Array⟨Symbol⟩⟩, calls :: Shared::Log⟨GroupCall⟩, written :: Shared::Log⟨WrittenData⟩)
+    end
+
+    # A group of methods whose formulas are being read in the state: a call of one of them there is of its placeholder
+    data DefiningGroup(group :: frozen Array⟨Defined⟩, state :: Locals)
     end
 
     # A field of a `data`, with the field of the values that its reader reads, and its type as the `data` declares it
@@ -145,8 +198,15 @@ module Parfe
       let @measure_calls :: own MeasureCalls
       let @recursions :: own Recursions
       let @recursing :: own Array⟨Recursing⟩
+      let @defining_groups :: own Array⟨DefiningGroup⟩
       var @ending :: frozen Array⟨frozen String⟩
-      let @defining :: own Array⟨[frozen Array⟨Symbol⟩, Symbol]⟩
+      let @defining :: own Array⟨frozen Array⟨Symbol⟩⟩
+      let @method_groups :: own Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨Defined⟩⟩
+      let @probed :: own Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨Reached⟩⟩
+      var @probing :: Probe?
+      var @measuring :: Integer
+      var @collecting :: Collecting?
+      let @path :: own Array⟨SMT::term⟩
       let @deriving :: own Array⟨frozen Array⟨frozen Array⟨Symbol⟩⟩⟩
       let @written :: own Hash⟨view String, bool⟩
       var @ghost_reads :: Integer
@@ -205,11 +265,26 @@ module Parfe
         @recursions = new Recursions()
         # The groups whose terms are being read, with the states: a call of a measure of one is of its placeholder
         @recursing = new Array()
+        # The same of the groups of the methods whose formulas call each other
+        @defining_groups = new Array⟨DefiningGroup⟩()
         # The functions of the group whose calls are proved to end, which the queries do not say what they are of
         # their calls
         @ending = []
-        # The methods whose formulas are being read, as their classes and names
+        # The names of the methods whose formulas are being read
         @defining = new Array()
+        # The groups of the methods with formulas that call each other, by the names of the methods, and the methods that
+        # the formula of each calls
+        @method_groups = new Hash()
+        @probed = new Hash()
+        # What the formula that is read to find the methods that it calls has called, or nil
+        @probing = nil
+        # The number of the measures whose terms are being read, one in another
+        @measuring = 0
+        # What is to be proved of the term that is being read, where it is written, or nil
+        @collecting = nil
+        # The conditions with which the part of the formula that is being read is what the formula is: those of the
+        # branches of `if`, and of the operands of `∧`, `∨`, and `⇒` on its left
+        @path = new Array⟨SMT::term⟩()
         # The names of the least functions of the groups whose rules are being read: a call of one in a rule has a
         # value, which is a premise of the rule
         @deriving = new Array⟨frozen Array⟨frozen Array⟨Symbol⟩⟩⟩()
@@ -506,7 +581,10 @@ module Parfe
         modifies self
         let key = "#{term} :: #{expected}"
         unless @written.key?(key)
+          let collecting = @collecting
+          @collecting = nil
           @written[key] = prove([], type_fact(term, expected)).status == :unsat
+          @collecting = collecting
         end
         @written.fetch(key)
       end
@@ -902,7 +980,9 @@ module Parfe
             else scope
             end
           @given = given && operator != :"⇔"
+          @path << (operator == :"∨" ? SMT.negation(left) : operator == :"⇔" ? SMT.truth : left)
           let right = formula(node.right, right_scope, labels)
+          @path.pop
           unless right
             return nil
           end
@@ -933,9 +1013,13 @@ module Parfe
           let then_scope = narrow(node.condition, true, scope, labels)
           let else_scope = narrow(node.condition, false, scope, labels)
           @given = given
+          @path << test
           let then_branch = formula(node.then_branch, then_scope, labels)
+          @path.pop
           @given = given
+          @path << SMT.negation(test)
           let else_branch = formula(node.else_branch, else_scope, labels)
+          @path.pop
           then_branch && else_branch ? SMT.condition(test, then_branch, else_branch) : nil
         when AST::Spec::Let
           let inner = let_scope(node, scope, labels)
@@ -1125,7 +1209,7 @@ module Parfe
       end
 
       # The scope where the condition is true, or false, with the types that it narrows: `x ≠ nil` and `x is C`, with
-      # `∧`, `∨`, and `¬`: `x is C ∨ x is D` narrows `x` to `C | D`
+      # `∧`, `∨`, and `¬`: `x is C ∨ x is D` narrows `x` to `C | D`, and `x :: C | D` is a `D` where `x is C` is false
       private def narrow(node :: AST::Spec::node, truthy :: bool, scope :: SpecScope, labels :: Shared::Table⟨frozen String, SMT::term⟩) → SpecScope
         decreases node
         modifies self
@@ -1137,7 +1221,7 @@ module Parfe
           if node.operators.size == 1 && left && right && (left.is_a?(AST::Spec::Nil) || right.is_a?(AST::Spec::Nil))
             let subject = left.is_a?(AST::Spec::Nil) ? right : left
             if (operator == :"≠") == truthy
-              let bound = value(subject, scope, labels)
+              let bound = narrowed_value(subject, scope, labels)
               if bound
                 let narrowed = Types.union(members(bound.type).reject { |member| member.is_a?(Types::Nil) })
                 return scope.with(narrowed: scope.narrowed.merge({ bound.term.to_s.freeze => narrowed }))
@@ -1146,14 +1230,19 @@ module Parfe
           end
           scope
         when AST::Spec::Is
-          if truthy
-            let bound = value(node.subject, scope, labels)
-            let path = class_path(node.type, scope)
-            if bound && path
-              return scope.with(narrowed: scope.narrowed.merge({ bound.term.to_s.freeze => new Types::ClassInstance(name: path, arguments: []) }))
-            end
+          let bound = narrowed_value(node.subject, scope, labels)
+          let path = class_path(node.type, scope)
+          unless bound && path
+            return scope
           end
-          scope
+          let tested = new Types::ClassInstance(name: path, arguments: [])
+          if truthy
+            return scope.with(narrowed: scope.narrowed.merge({ bound.term.to_s.freeze => tested }))
+          end
+          # The members of the class of the test, and of those that inherit it, are left out
+          let all = @subtyping.opened(bound.type)
+          let left = all.reject { |member| member.is_a?(Types::ClassInstance) && @subtyping.ancestors(member).any? { |ancestor| ancestor.name == path } }
+          left.empty? || left.size == all.size ? scope : scope.with(narrowed: scope.narrowed.merge({ bound.term.to_s.freeze => Types.union(left) }))
         when AST::Spec::Binary
           if (node.operator == :"∧" && truthy) || (node.operator == :"∨" && !truthy)
             return narrow(node.right, truthy, narrow(node.left, truthy, scope, labels), labels)
@@ -1166,9 +1255,9 @@ module Parfe
           end
           if (node.operator == :"∈") == truthy && (node.operator == :"∈" || node.operator == :"∉")
             # The value of a key of a map is not nil
-            let map = value(node.right, scope, new Shared::Table⟨frozen String, SMT::term⟩())
+            let map = narrowed_value(node.right, scope, new Shared::Table⟨frozen String, SMT::term⟩())
             let entries = map ? map_types(map.type) : nil
-            let key = entries ? value(node.left, scope, new Shared::Table⟨frozen String, SMT::term⟩()) : nil
+            let key = entries ? narrowed_value(node.left, scope, new Shared::Table⟨frozen String, SMT::term⟩()) : nil
             if map && entries && key
               let _keys, values = entries
               let looked = SMT.apply("select", [SMT.map_of(map.term), key.term])
@@ -1180,11 +1269,25 @@ module Parfe
           node.operator == :"¬" ? narrow(node.operand, !truthy, scope, labels) : scope
         when AST::Spec::Let
           # The types are of the terms, so what the body narrows by the name is narrowed after it, where the name is not
+          let collecting = @collecting
+          @collecting = nil
           let inner = let_scope(node, scope, new Shared::Table⟨frozen String, SMT::term⟩())
+          @collecting = collecting
           inner ? scope.with(narrowed: narrow(node.body, truthy, inner, new Shared::Table⟨frozen String, SMT::term⟩()).narrowed) : scope
         else
           scope
         end
+      end
+
+      # The value of a term of a condition, which is read again to narrow its type: what is to be proved of it is where the
+      # condition is read
+      private def narrowed_value(node :: AST::Spec::node, scope :: SpecScope, labels :: Shared::Table⟨frozen String, SMT::term⟩) → Bound?
+        modifies self
+        let collecting = @collecting
+        @collecting = nil
+        let found = value(node, scope, labels)
+        @collecting = collecting
+        found
       end
 
       # The scope of the body of `let x = e in φ`, where `x` is the term `e` in the state where it is written, or nil
@@ -1254,10 +1357,14 @@ module Parfe
             scope.variables[node.name] || field_value(node.name, node.location, scope)
           when AST::Spec::Self
             let receiver = scope.receiver
-            unless receiver
+            if receiver.nil? || receiver.type.is_a?(Types::ClassSingleton)
               error("`self` is not an object of a class here", node.location)
+              return nil
             end
             receiver
+          when AST::Spec::Constant
+            error("`#{node.location.text}` is a class, which is not a value of a formula", node.location)
+            return nil
           when AST::Spec::Call
             path_value(node, scope, labels)
           when AST::Spec::Result
@@ -1313,8 +1420,14 @@ module Parfe
             unless test
               return nil
             end
-            let then_branch = value(node.then_branch, narrow(node.condition, true, scope, labels), labels)
-            let else_branch = value(node.else_branch, narrow(node.condition, false, scope, labels), labels)
+            let then_scope = narrow(node.condition, true, scope, labels)
+            let else_scope = narrow(node.condition, false, scope, labels)
+            @path << test
+            let then_branch = value(node.then_branch, then_scope, labels)
+            @path.pop
+            @path << SMT.negation(test)
+            let else_branch = value(node.else_branch, else_scope, labels)
+            @path.pop
             unless then_branch && else_branch
               return nil
             end
@@ -1384,7 +1497,31 @@ module Parfe
           labels[node.is_a?(AST::Spec::Result) ? "result" : node.location.text.freeze] = found.term
         end
         let narrowed = scope.narrowed[found.term.to_s]
-        narrowed ? found.with(type: narrowed) : found
+        narrowed && !disjoint?(found.type, narrowed) ? found.with(type: narrowed) : found
+      end
+
+      # Whether no value is of both types, as of `Leaf` and `Pair`: a condition narrows the type of `result`, and the
+      # value that a method returns can be a parameter, whose type is another one, where the condition does not hold
+      private def disjoint?(one :: Types::ty, other :: Types::ty) → bool
+        let left = members(one)
+        let right = members(other)
+        !left.empty? && !right.empty? && left.all? do |member|
+          right.all? { |found| only_class?(member) && only_class?(found) && !@subtyping.subtype?(member, found) && !@subtyping.subtype?(found, member) }
+        end
+      end
+
+      # Whether the type is nil, a boolean, a literal, or a class, which has no object of another class that does not
+      # inherit it, as a module and an interface can
+      private def only_class?(subject :: Types::ty) → bool
+        case subject
+        when Types::Nil, Types::Bool, Types::Literal
+          true
+        when Types::ClassInstance
+          let definition = @definitions.class_definition(subject.name)
+          definition ? definition.kind == :class || definition.kind == :data : false
+        else
+          false
+        end
       end
 
       # `@x`, the instance variable of `self` in the state
@@ -1431,6 +1568,22 @@ module Parfe
             return nil
           end
           return measure_value(measure_definition, node.arguments, node, scope, labels)
+        end
+        let called_class = class_receiver(receiver, scope)
+        if called_class
+          let defined = node.model ? nil : defined_method(called_class.type, node.name)
+          unless defined
+            error("`#{node.name}` is not a method of `#{receiver.location.text}` with a formula", node.name_location)
+            return nil
+          end
+          if defined.method.visibility == :private && !receiver.is_a?(AST::Spec::Self)
+            error("`#{node.name}` is private", node.name_location)
+            return nil
+          end
+          return method_value(defined, called_class, node.arguments, node, scope, labels)
+        end
+        if receiver.is_a?(AST::Spec::Constant)
+          return nil
         end
         let object = value(receiver, scope, labels)
         unless object
@@ -1481,6 +1634,25 @@ module Parfe
           return common
         end
         new Bound(term: found.read(scope.state, object.term), type: found.type)
+      end
+
+      # The class or the module that `receiver` names, `Type` of `Type.union(s, t)`, or `self` in a method of the class,
+      # or nil where it is an object, or after reporting an error
+      private def class_receiver(receiver :: AST::Spec::node, scope :: SpecScope) → Bound?
+        case receiver
+        when AST::Spec::Self
+          let current = scope.receiver
+          current && current.type.is_a?(Types::ClassSingleton) ? current : nil
+        when AST::Spec::Constant
+          let named = receiver.type
+          let path = named.arguments.empty? ? @definitions.environment.resolve(named.path, named.absolute, scope.type_context.scopes) : nil
+          let declaration = path ? @definitions.environment.declaration(path) : nil
+          unless path && declaration && (declaration.kind == :class || declaration.kind == :module || declaration.kind == :data)
+            error("`#{receiver.location.text}` is not a class or a module, whose methods with formulas a formula calls", receiver.location)
+            return nil
+          end
+          class_object(path)
+        end
       end
 
       # `cart->state`, the model of the object, `object`, that `receiver` writes
@@ -1594,7 +1766,9 @@ module Parfe
               error("`#{name}` of `#{member}` is internal to the implementation, and a specification cannot name it", location)
               return nil
             end
+            @path << instance_of(member.name, object)
             let value = formula_value(defined, new Bound(term: object, type: member), {}, locals, location)
+            @path.pop
             unless value
               return nil
             end
@@ -1639,7 +1813,9 @@ module Parfe
           unless defined && declaration && declaration.formula && defined.method.visibility == :public
             return nil
           end
+          @path << instance_of(member.name, object.term)
           let value = method_value(defined, new Bound(term: object.term, type: member), node.arguments, node, scope, labels)
+          @path.pop
           unless value
             return nil
           end
@@ -1936,13 +2112,18 @@ module Parfe
         modifies self
         @ghost_reads += 1
         let bounds = new Array⟨Bound⟩()
+        # The invariants of a value of a `data` that is an element of a sequence are not checked where it is written
+        let collecting = @collecting
+        @collecting = collecting ? collecting.with(written: new Shared::Log⟨WrittenData⟩()) : nil
         node.elements.each do |element|
           let bound = value(element, scope, labels)
           unless bound
+            @collecting = collecting
             return nil
           end
           bounds << bound
         end
+        @collecting = collecting
         new Bound(
           term: sequence_value(bounds.map { |bound| bound.term }), type: sequence_type(Types.union(bounds.map { |bound| bound.type }))
         )
@@ -2707,8 +2888,14 @@ module Parfe
           check_least(definition, variables)
           return
         end
-        measure_term(definition, variables, Locals.empty(@values), false)
         let group = @measure_calls.group(definition)
+        # What a call of a measure of a group is, a query says to be of its type, so its values of `data` have their
+        # invariants
+        let collecting = new_collecting([])
+        @collecting = group ? collecting : nil
+        measure_term(definition, variables, Locals.empty(@values), false)
+        @collecting = nil
+        check_written(collecting, "`#{definition.node.name}`", variables)
         let decreasing = definition.node.decreases
         if group && group.any? { |member| member.node.rules }
           # `check_least` reports it
@@ -2765,7 +2952,10 @@ module Parfe
           return called
         end
         # The errors of the term are of the declaration, which `check_measure` reports too
-        measure_term(definition, variables, scope.state, true)
+        @measuring += 1
+        let term = measure_term(definition, variables, scope.state, true)
+        @measuring -= 1
+        term
       end
 
       # The term of the measure with the values of its parameters, those of a call where `called` is true. A measure of
@@ -2834,7 +3024,12 @@ module Parfe
           return placeholders
         end
         @recursing << new Recursing(group: group, state: state)
+        let collecting = @collecting
+        @collecting = nil
+        @measuring += 1
         let templates = group.filter_map { |member| recursive_template(member, state) }
+        @measuring -= 1
+        @collecting = collecting
         @recursing.pop
         if templates.size < group.size
           return nil
@@ -2863,10 +3058,15 @@ module Parfe
           return nil
         end
         let decreasing = recursive_decreases(definition, variables, state)
-        let declared = @definitions.resolve(definition.node.return_type, context)
+        recursion_template(definition.name, parameters, found, @definitions.resolve(definition.node.return_type, context), decreasing)
+      end
+
+      # The function of a measure or of a method of a group, whose term is `found`, of the type `declared`: a formula
+      # where it is of `bool`
+      private def recursion_template(name :: frozen Array⟨Symbol⟩, parameters :: view Array⟨frozen String⟩, found :: Bound, declared :: Types::ty, decreasing :: view Array⟨SMT::term⟩ | nil) → Recursions::Template
         unless @subtyping.subtype?(declared, new Types::Bool())
           return new Recursions::Template(
-            measure: definition.name, parameters: parameters, body: found.term, sort: "Value", type: declared, decreases: decreasing
+            measure: name, parameters: parameters.dup, body: found.term, sort: "Value", type: declared, decreases: decreasing ? decreasing.dup : nil
           )
         end
         let term = found.term
@@ -2876,7 +3076,7 @@ module Parfe
           else
             SMT.equality(term, true_value)
           end
-        new Recursions::Template(measure: definition.name, parameters: parameters, body: body, sort: "Bool", type: declared, decreases: decreasing)
+        new Recursions::Template(measure: name, parameters: parameters.dup, body: body, sort: "Bool", type: declared, decreases: decreasing ? decreasing.dup : nil)
       end
 
       # The numbers of the terms of `decreases` of a measure of a group in the state, with the names of its parameters
@@ -3334,7 +3534,13 @@ module Parfe
         (definition.node.rules || ([] :: frozen Array⟨AST::RuleNode⟩)).map do |rule|
           @deriving << deriving
           let reading = rule_reading(definition, rule, base)
+          @path << (reading ? SMT.conjunction(reading.terms) : SMT.truth)
+          let collecting = @collecting
+          let written = new Shared::Log⟨WrittenData⟩()
+          @collecting = collecting ? collecting.with(written: written) : nil
           let bound = reading && rule.value ? value(rule.value, reading.scope, new Shared::Table⟨frozen String, SMT::term⟩()) : nil
+          @collecting = collecting
+          @path.pop
           @deriving.pop
           unless reading
             return nil
@@ -3366,6 +3572,9 @@ module Parfe
             end
           end
           let valued = distinct.values.map { |call| SMT.negation(SMT.equality(call, nil_value)) }
+          if collecting
+            written.to_a.each { |made| collecting.written << made.with(facts: (made.facts + valued).freeze) }
+          end
           [SMT.conjunction(terms + valued), value] :: [SMT::term, SMT::term?]
         end
       end
@@ -3664,7 +3873,11 @@ module Parfe
             return
           end
         end
+        let collecting = new_collecting([])
+        @collecting = collecting
         measure_term(definition, variables, Locals.empty(@values), false)
+        @collecting = nil
+        check_written(collecting, "`#{node.name}`", variables)
         let group = @measure_calls.group(definition)
         if group
           let measures = group.reject { |member| member.node.rules }
@@ -4056,7 +4269,12 @@ module Parfe
           return nil
         end
         @recursing << new Recursing(group: group, state: state)
+        let collecting = @collecting
+        @collecting = nil
+        @measuring += 1
         let templates = group.filter_map { |member| recursive_template(member, state) }
+        @measuring -= 1
+        @collecting = collecting
         @recursing.pop
         if templates.size < group.size
           return nil
@@ -4524,6 +4742,9 @@ module Parfe
           else
             subject
           end
+        if receiver_type.is_a?(Types::ClassSingleton)
+          return defined_singleton(receiver_type.name, name)
+        end
         unless receiver_type.is_a?(Types::ClassInstance)
           return nil
         end
@@ -4532,11 +4753,33 @@ module Parfe
           let method = definition ? definition.methods[name] : nil
           if definition && method
             let node = method.node
-            return node && node.formula && node.body ? new Defined(method: method, ancestor: ancestor, definition: definition) : nil
+            return defines?(node) ? new Defined(method: method, ancestor: ancestor, definition: definition) : nil
           end
         end
         let mixer = @subtyping.mixer(receiver_type)
         mixer ? defined_method(mixer, name, depth - 1) : nil
+      end
+
+      # Whether the method has a formula, and a body, which returns what the formula is
+      private def defines?(node :: AST::DefNode?) → bool
+        node ? !node.formula.nil? && !node.body.nil? : false
+      end
+
+      # The method of the class or of the module of the path, or of a superclass, that has a formula
+      private def defined_singleton(path :: frozen Array⟨Symbol⟩, name :: Symbol) → Defined?
+        var definition = @definitions.class_definition(path)
+        var steps = DEPTH
+        while definition && steps > 0
+          decreases steps
+          steps -= 1
+          let method = definition.singleton_methods[name]
+          if method
+            return defines?(method.node) ? new Defined(method: method, ancestor: definition.self_type, definition: definition) : nil
+          end
+          let superclass = definition.source
+          definition = superclass ? @definitions.class_definition(superclass.name) : nil
+        end
+        nil
       end
 
       # `result = t` of a method whose formula is `t`, and `result ⇔ φ` of one of `bool`: what its contract says of
@@ -4576,7 +4819,7 @@ module Parfe
       end
 
       # Reports the errors of the formula of a method, with the names at its entry: it is a value of the type that the
-      # method returns, and it does not call the method
+      # method returns, and where it calls the method, `decreases` decreases at each call
       def check_method_formula(method :: MethodDefinition, scope :: SpecScope, return_type :: Types::ty) → void
         modifies self
         let node = method.node
@@ -4584,7 +4827,15 @@ module Parfe
         unless node && term
           return
         end
-        @defining << ([method.owner, method.name] :: [frozen Array⟨Symbol⟩, Symbol])
+        let definition = @definitions.class_definition(method.owner)
+        unless definition
+          return
+        end
+        let defined = new Defined(method: method, ancestor: definition.self_type, definition: definition)
+        let group = method_group(defined)
+        let collecting = new_collecting(group ? group.map { |member| member.key } : [])
+        @collecting = collecting
+        @defining << defined.key
         if return_type.is_a?(Types::Void)
           error("`#{node.name}` returns nothing, and a method with a formula returns what it is", term.location)
         elsif @subtyping.subtype?(return_type, new Types::Bool())
@@ -4596,6 +4847,401 @@ module Parfe
           end
         end
         @defining.pop
+        @collecting = nil
+        check_written(collecting, "`#{node.name}`", scope.variables)
+        if group
+          check_group_calls(defined, group, collecting, scope, term)
+        end
+      end
+
+      # --- Methods with formulas that call themselves
+      #
+      # `def depth → Integer ≜ if self is Leaf then 0 else left.depth + 1` with `decreases self` calls itself. The
+      # methods with formulas that call each other are a group, as the measures are: each is a function of the queries,
+      # of the object, but of a method of the class, and of the parameters, which a query says what it is of the calls
+      # that it has (`Recursions`), and `decreases` is proved to decrease at each call in the formulas, with the
+      # conditions where it is written and with no precondition, as the function is of all the values of the parameters.
+      #
+      # The method that a call is of is known by the type of its receiver, so the formula of a method is read with a
+      # value that is not known for each call to find those that it calls.
+
+      # Whether the formula of the method calls the method, directly or through other formulas
+      def formula_calls_itself?(method :: MethodDefinition) → bool
+        modifies self
+        let definition = @definitions.class_definition(method.owner)
+        unless definition && defines?(method.node)
+          return false
+        end
+        !method_group(new Defined(method: method, ancestor: definition.self_type, definition: definition)).nil?
+      end
+
+      # Whether the two methods have formulas that call each other, whose calls the check of the formulas proves to
+      # decrease what their `decreases` say
+      def formulas_call_each_other?(method :: MethodDefinition, other :: MethodDefinition) → bool
+        modifies self
+        let definition = @definitions.class_definition(method.owner)
+        unless definition && defines?(method.node) && defines?(other.node)
+          return false
+        end
+        let group = method_group(new Defined(method: method, ancestor: definition.self_type, definition: definition))
+        group ? group.any? { |defined| defined.method.node.equal?(other.node) } : false
+      end
+
+      # The methods of the group of the method, or nil where it does not call itself
+      private def method_group(defined :: Defined) → frozen Array⟨Defined⟩?
+        modifies self
+        unless @method_groups.key?(defined.key)
+          group_methods(defined)
+        end
+        let group = @method_groups.fetch(defined.key)
+        group.empty? ? nil : group
+      end
+
+      # Finds the groups of the method and of the methods that it calls, directly or through others
+      private def group_methods(defined :: Defined) → void
+        modifies self
+        let found = [defined].dup
+        let numbers = { defined.key => 0 }.dup
+        let calls = new Set⟨CallGroups::Call⟩()
+        var number = 0
+        var left = @definitions.class_definitions.sum { |definition| definition.methods.size + definition.singleton_methods.size }
+        while number < found.size && left > 0
+          decreases left
+          left -= 1
+          method_calls(found.fetch(number)).each do |reached|
+            let callee = reached.defined
+            var index = numbers[callee.key]
+            unless index
+              index = found.size
+              numbers[callee.key] = index
+              found << callee
+            end
+            calls << new CallGroups::Call(caller: number, callee: index)
+          end
+          number += 1
+        end
+        let members = found.dup.freeze
+        MeasureCalls.recursive_groups(members.size, calls.dup).each do |group|
+          let methods = group.map { |index| members.fetch(index) }.freeze
+          methods.each { |member| @method_groups[member.key] = methods }
+        end
+        members.each do |member|
+          unless @method_groups.key?(member.key)
+            @method_groups[member.key] = []
+          end
+        end
+      end
+
+      # The methods with formulas that the formula of the method calls, itself and through the measures that it calls
+      private def method_calls(defined :: Defined) → frozen Array⟨Reached⟩
+        modifies self
+        let known = @probed[defined.key]
+        if known
+          return known
+        end
+        let probe = new Probe(reached: new Shared::Log⟨Reached⟩(), values: new Shared::Table⟨frozen String, SMT::term⟩())
+        let count = @diagnostics.size
+        let ghost_reads = @ghost_reads
+        let compared = @compared.size
+        let block_compared = @block_compared.size
+        let hash_keys = @hash_keys.size
+        let hash_values = @hash_values.size
+        let measuring = @measuring
+        let collecting = @collecting
+        let given = @given
+        let variables = new Hash⟨Symbol, Bound⟩()
+        method_parameters(defined).each { |parameter| variables[parameter.name] = new Bound(term: fresh(parameter.name.to_s, parameter.type), type: parameter.type) }
+        @measuring = 0
+        @collecting = nil
+        @probing = probe
+        let self_type = defined.definition.self_type
+        let object = defined.method.singleton ? class_object(defined.method.owner) : new Bound(term: fresh("self", self_type), type: self_type)
+        method_term(defined, object, variables, Locals.empty(@values), defined.method.overloads.fetch(0).return_type)
+        @probing = nil
+        @given = given
+        @collecting = collecting
+        @measuring = measuring
+        @hash_values.slice!(hash_values, @hash_values.size - hash_values)
+        @hash_keys.slice!(hash_keys, @hash_keys.size - hash_keys)
+        @block_compared.slice!(block_compared, @block_compared.size - block_compared)
+        @compared.slice!(compared, @compared.size - compared)
+        @ghost_reads = ghost_reads
+        # The errors of the formula are reported where it is checked
+        @diagnostics.truncate(count)
+        let reached = probe.reached.to_a.freeze
+        @probed[defined.key] = reached
+        reached
+      end
+
+      # The class or the module of the path, whose methods a formula calls, and which is not a value of a formula
+      def class_object(path :: frozen Array⟨Symbol⟩) → Bound
+        new Bound(term: SMT.named("class.#{path.join("::")}"), type: new Types::ClassSingleton(name: path))
+      end
+
+      # A parameter of a method with a formula
+      data FormulaParameter(name :: Symbol, type :: Types::ty)
+      end
+
+      # The parameters of the method, which are all required
+      private def method_parameters(defined :: Defined) → fresh Array⟨FormulaParameter⟩
+        let declaration = defined.method.node
+        let written = declaration ? declaration.parameters : nil
+        let requireds = written ? written.requireds : ([] :: frozen Array⟨AST::target⟩)
+        let types = defined.method.overloads.fetch(0).parameters.requireds
+        let found = new Array⟨FormulaParameter⟩()
+        requireds.each_with_index do |parameter, index|
+          let declared = types[index]
+          if declared && parameter.is_a?(AST::RequiredParameterNode)
+            found << new FormulaParameter(name: parameter.name, type: declared)
+          end
+        end
+        found.dup
+      end
+
+      # The value that stands for a call in the formula that is read to find the methods that it calls: the same for the
+      # same arguments
+      private def probed_call(probe :: Probe, defined :: Defined, object :: Bound, variables :: view Hash⟨Symbol, Bound⟩, return_type :: Types::ty) → Bound
+        modifies self
+        let general = defined.with(ancestor: defined.definition.self_type)
+        probe.reached << new Reached(defined: general, measured: @measuring > 0)
+        let result_type = formula_type(return_type)
+        let key = "#{defined.key.join("::")} #{object.term} #{variables.values.map { |bound| bound.term.to_s }.join(" ")}".freeze
+        let known = probe.values[key]
+        if known
+          return new Bound(term: known, type: result_type)
+        end
+        let term = fresh(defined.method.name.to_s, result_type)
+        probe.values[key] = term
+        new Bound(term: term, type: result_type)
+      end
+
+      private def new_collecting(group :: frozen Array⟨frozen Array⟨Symbol⟩⟩) → Collecting
+        new Collecting(group: group, calls: new Shared::Log⟨GroupCall⟩(), written: new Shared::Log⟨WrittenData⟩())
+      end
+
+      # Keeps the call of a method of the group whose formula is being read, where it is
+      private def collect_call(defined :: Defined, object :: Bound, variables :: view Hash⟨Symbol, Bound⟩, state :: Locals, location :: Location) → void
+        let collecting = @collecting
+        if collecting && collecting.group.include?(defined.key)
+          collecting.calls << new GroupCall(
+            callee: defined, object: object, variables: variables.dup, state: state, facts: @path.dup, quantified: @binding > 0, location: location
+          )
+        end
+      end
+
+      # The invariants of the values of `data` that the term writes hold of their fields: what the function of a query
+      # is, is of its type. `subject` is what the term is of.
+      private def check_written(collecting :: Collecting, subject :: view String, variables :: view Hash⟨Symbol, Bound⟩) → void
+        modifies self
+        let labels = new Shared::Table⟨frozen String, SMT::term⟩()
+        variables.each { |name, bound| labels[name.to_s] = bound.term }
+        collecting.written.to_a.uniq.freeze.each do |written|
+          let text = written.location.text.gsub(/\s+/, " ")
+          if written.quantified
+            error("#{subject} writes `#{text}`, whose `data` has invariants, in a quantifier, a sum, or a comprehension, which is not supported yet", written.location)
+            next
+          end
+          let definition = @definitions.class_definition(written.type.name)
+          (definition ? definition.invariants : ([] :: frozen Array⟨Invariant⟩)).each do |invariant_definition|
+            let scope = new SpecScope(
+              variables: {}, receiver: new Bound(term: written.term, type: written.type), state: Locals.empty(@values), post: nil, result: nil,
+              type_context: invariant_definition.type_context, narrowed: {}, called: true
+            )
+            let count = @diagnostics.size
+            let goal = formula(invariant_definition.node.formula, scope, new Shared::Table⟨frozen String, SMT::term⟩())
+            # The errors of the invariant are reported where it is written
+            @diagnostics.truncate(count)
+            if goal
+              let condition = invariant_definition.node.formula.location.text.gsub(/\s+/, " ")
+              report(prove(written.facts, goal, labels), "the invariant `#{condition}` of `#{written.type}` does not hold of `#{text}` in the term of #{subject}", written.location, labels)
+            end
+          end
+        end
+      end
+
+      # The calls of the methods of the group in the formula `term` of the method end: `decreases` decreases at each
+      private def check_group_calls(defined :: Defined, group :: frozen Array⟨Defined⟩, collecting :: Collecting, scope :: SpecScope, term :: AST::Spec::node) → void
+        modifies self
+        let node = defined.method.node
+        unless node
+          return
+        end
+        let names = group.map { |member| member.key }.freeze
+        let measured = method_calls(defined).find { |reached| reached.measured && names.include?(reached.defined.key) }
+        if measured
+          error("the formula of `#{defined.label}` calls a measure that calls `#{measured.defined.label}`, and a method and a measure do not call each other", term.location)
+          return
+        end
+        let decreasing = method_decreases(defined)
+        unless decreasing
+          let others = group.reject { |member| member.key == defined.key }.map { |member| "`#{member.label}`" }
+          let through = others.empty? ? "" : " through #{others.join(", ")}"
+          error("`#{defined.label}` calls itself#{through}: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller", node.name_location)
+          return
+        end
+        if decreasing.trusted
+          error("the proofs read the formula of `#{defined.label}`, which calls itself, so that it ends is proved: write what its calls make smaller", decreasing.location)
+          return
+        end
+        if group.any? { |member| other_count?(method_decreases(member), decreasing) }
+          error("the methods whose formulas call each other have as many terms in `decreases`", decreasing.location)
+          return
+        end
+        let terms_read = new_collecting(names)
+        @collecting = terms_read
+        let caller = decreases_terms(decreasing.terms, scope, "a method")
+        @collecting = nil
+        let called = terms_read.calls.to_a.first
+        if called
+          error("`decreases` of `#{defined.label}` calls `#{called.callee.label}`, and its terms do not call the methods that call each other", called.location)
+          return
+        end
+        unless caller
+          return
+        end
+        let labels = new Shared::Table⟨frozen String, SMT::term⟩()
+        scope.variables.each { |name, bound| labels[name.to_s] = bound.term }
+        collecting.calls.to_a.freeze.each { |call| check_group_call(defined, group, call, decreasing, caller, scope.state, labels) }
+      end
+
+      # Whether the two have different numbers of terms
+      private def other_count?(clause :: AST::DecreasesNode?, other :: AST::DecreasesNode) → bool
+        clause ? clause.terms.size != other.terms.size : false
+      end
+
+      # `decreases` of the method, or nil
+      private def method_decreases(defined :: Defined) → AST::DecreasesNode?
+        let node = defined.method.node
+        let clause = node ? node.contract.find { |found| found.is_a?(AST::DecreasesNode) } : nil
+        clause.is_a?(AST::DecreasesNode) ? clause : nil
+      end
+
+      private def check_group_call(defined :: Defined, group :: frozen Array⟨Defined⟩, call :: GroupCall, written :: AST::DecreasesNode, caller :: view Array⟨Ordered⟩, state :: Locals, labels :: Shared::Table⟨frozen String, SMT::term⟩) → void
+        modifies self
+        let text = call.location.text.gsub(/\s+/, " ")
+        if call.quantified
+          error("the formula of `#{defined.label}` calls `#{call.callee.label}` in a quantifier, a sum, or a comprehension, which is not supported yet", call.location)
+          return
+        end
+        let clause = method_decreases(call.callee)
+        unless clause && clause.terms.size == caller.size
+          return
+        end
+        let count = @diagnostics.size
+        let called = called_decreases(call.callee, call.object, call.variables, call.state)
+        # The errors of the terms are reported where they are written
+        @diagnostics.truncate(count)
+        unless called
+          return
+        end
+        let terms = written.terms.map { |term| term.location.text }.join(", ")
+        let goal = decreasing(called, caller)
+        unless goal
+          let other = clause.terms.map { |term| term.location.text }.join(", ")
+          error("`decreases #{terms}` of `#{defined.label}` and `decreases #{other}` of `#{call.callee.label}` have terms of different kinds, at the call `#{text}`", call.location)
+          return
+        end
+        # What a call of the group is, is not known here, as of the measures in `check_site`
+        let functions = method_functions(group, state)
+        @ending = functions ? functions.values : []
+        let proved = prove(call.facts, goal, labels)
+        @ending = []
+        report(proved, "`decreases #{terms}` of `#{defined.method.name}` does not decrease at the call `#{text}`", call.location, labels)
+      end
+
+      # The terms of `decreases` of the method where it is called with the object and the values of the parameters
+      private def called_decreases(callee :: Defined, object :: Bound, variables :: view Hash⟨Symbol, Bound⟩, state :: Locals) → frozen Array⟨Ordered⟩?
+        modifies self
+        let clause = method_decreases(callee)
+        let type_context = callee.method.type_context
+        unless clause && type_context
+          return nil
+        end
+        let given = new Hash⟨Symbol, Bound⟩()
+        method_parameters(callee).each do |parameter|
+          let bound = variables[parameter.name]
+          if bound
+            given[parameter.name] = bound.with(type: parameter.type)
+          end
+        end
+        let receiver = callee.method.singleton ? object : object.with(type: callee.definition.self_type)
+        let scope = new SpecScope(variables: given.dup, receiver: receiver, state: state, post: nil, result: nil, type_context: type_context, narrowed: {}, called: true)
+        let terms = decreases_terms(clause.terms, scope, "a method")
+        terms ? terms.freeze : nil
+      end
+
+      # The call of a method of a group: the function of the method in the state, of the object and the arguments
+      private def recursive_method_call(defined :: Defined, group :: frozen Array⟨Defined⟩, object :: Bound, variables :: view Hash⟨Symbol, Bound⟩, state :: Locals, return_type :: Types::ty) → Bound?
+        modifies self
+        let functions = method_functions(group, state)
+        unless functions
+          return nil
+        end
+        let values = method_parameters(defined).map { |parameter| variables.fetch(parameter.name).term }
+        let given = (defined.method.singleton ? [] : [object.term]) :: frozen Array⟨SMT::term⟩
+        let application = SMT.apply(functions.fetch(defined.key), given + values)
+        if @subtyping.subtype?(return_type, new Types::Bool())
+          new Bound(term: SMT.condition(application, true_value, false_value), type: return_type)
+        else
+          new Bound(term: application, type: formula_type(return_type))
+        end
+      end
+
+      # The names of the functions of the methods of the group in the state, as `recursive_functions` gives those of the
+      # measures
+      private def method_functions(group :: frozen Array⟨Defined⟩, state :: Locals) → view Hash⟨frozen Array⟨Symbol⟩, frozen String⟩ | nil
+        modifies self
+        if @defining_groups.any? { |entry| entry.group.equal?(group) && entry.state.equal?(state) }
+          let placeholders = new Hash⟨frozen Array⟨Symbol⟩, frozen String⟩()
+          group.each { |member| placeholders[member.key] = Recursions.placeholder(member.key) }
+          return placeholders
+        end
+        @defining_groups << new DefiningGroup(group: group, state: state)
+        let collecting = @collecting
+        @collecting = nil
+        let ghost_reads = @ghost_reads
+        let templates = group.filter_map { |member| method_template(member, state) }
+        @ghost_reads = ghost_reads
+        @collecting = collecting
+        @defining_groups.pop
+        if templates.size < group.size
+          return nil
+        end
+        @recursions.define(templates)
+      end
+
+      # The formula of a method of a group in the state, with the names of its object and its parameters in the queries
+      private def method_template(defined :: Defined, state :: Locals) → Recursions::Template?
+        modifies self
+        let name = defined.key.join("::")
+        let parameters = new Array⟨frozen String⟩()
+        let self_type = defined.definition.self_type
+        var object = class_object(defined.method.owner)
+        unless defined.method.singleton
+          let receiver = "?r.#{name}.self".freeze
+          parameters << receiver
+          object = new Bound(term: SMT.named(receiver), type: self_type)
+        end
+        let variables = new Hash⟨Symbol, Bound⟩()
+        method_parameters(defined).each_with_index do |parameter, index|
+          let parameter_name = "?r.#{name}.#{index}".freeze
+          parameters << parameter_name
+          variables[parameter.name] = new Bound(term: SMT.named(parameter_name), type: parameter.type)
+        end
+        let return_type = defined.method.overloads.fetch(0).return_type
+        let binding = @binding
+        @binding = 0
+        let found = method_term(defined, object, variables, state, return_type)
+        @binding = binding
+        unless found
+          return nil
+        end
+        let clause = method_decreases(defined)
+        let count = @diagnostics.size
+        let ordered = clause && !clause.trusted ? called_decreases(defined, object, variables, state) : nil
+        @diagnostics.truncate(count)
+        let numbers = ordered && ordered.all? { |term| term.kind == :integer } ? ordered.map { |term| term.term } : nil
+        recursion_template(defined.key, parameters, found, formula_type(return_type), numbers)
       end
 
       # `account.balance` and `cart.price(item)`: the formula of the method, of the object and the arguments
@@ -4660,33 +5306,51 @@ module Parfe
         end
         let name = method.name
         let declared = method.overloads.fetch(0)
-        let key = [method.owner, name] :: [frozen Array⟨Symbol⟩, Symbol]
-        if @defining.include?(key)
-          error("the formula of `#{name}` calls `#{name}`, which is not supported yet", location)
-          return nil
-        end
         let mapping = @subtyping.mapping(defined.definition.type_parameters, defined.ancestor.arguments)
         let return_type = Types.substitute(declared.return_type, mapping)
-        let inner = new SpecScope(variables: variables.dup, receiver: object, state: state, post: nil, result: nil, type_context: type_context, narrowed: {}, called: true)
-        # The program has the method, so a call of it is not of the specifications only, whatever its formula reads
-        let ghost_reads = @ghost_reads
-        @defining << key
-        let found =
-          if @subtyping.subtype?(return_type, new Types::Bool())
-            let condition = formula(term, inner, new Shared::Table⟨frozen String, SMT::term⟩())
-            condition ? new Bound(term: SMT.condition(condition, true_value, false_value), type: return_type) : nil
-          else
-            # `check_method_formula` reports a formula of another type
-            let bound = value(term, inner, new Shared::Table⟨frozen String, SMT::term⟩())
-            bound && @subtyping.subtype?(bound.type, formula_type(return_type)) ? bound.with(type: formula_type(return_type)) : bound
-          end
-        @defining.pop
-        @ghost_reads = ghost_reads
         # The call of a method that returns an `Array` is the sequence of its elements, which the program does not have
         if array_elements(return_type)
           @ghost_reads += 1
         end
+        let probe = @probing
+        if probe
+          return probed_call(probe, defined, object, variables, return_type)
+        end
+        let group = method_group(defined)
+        if group
+          collect_call(defined, object, variables, state, location)
+          return recursive_method_call(defined, group, object, variables, state, return_type)
+        end
+        if @defining.include?(defined.key)
+          error("the formula of `#{name}` calls `#{name}`, which is not supported yet", location)
+          return nil
+        end
+        # The program has the method, so a call of it is not of the specifications only, whatever its formula reads
+        let ghost_reads = @ghost_reads
+        @defining << defined.key
+        let found = method_term(defined, object, variables, state, return_type)
+        @defining.pop
+        @ghost_reads = ghost_reads
         found
+      end
+
+      # The term of the formula of the method, with the object for `self` and the values of the parameters
+      private def method_term(defined :: Defined, object :: Bound, variables :: view Hash⟨Symbol, Bound⟩, state :: Locals, return_type :: Types::ty) → Bound?
+        modifies self
+        let declaration = defined.method.node
+        let term = declaration ? declaration.formula : nil
+        let type_context = defined.method.type_context
+        unless term && type_context
+          return nil
+        end
+        let inner = new SpecScope(variables: variables.dup, receiver: object, state: state, post: nil, result: nil, type_context: type_context, narrowed: {}, called: true)
+        if @subtyping.subtype?(return_type, new Types::Bool())
+          let condition = formula(term, inner, new Shared::Table⟨frozen String, SMT::term⟩())
+          return condition ? new Bound(term: SMT.condition(condition, true_value, false_value), type: return_type) : nil
+        end
+        # `check_method_formula` reports a formula of another type
+        let bound = value(term, inner, new Shared::Table⟨frozen String, SMT::term⟩())
+        bound && @subtyping.subtype?(bound.type, formula_type(return_type)) ? bound.with(type: formula_type(return_type)) : bound
       end
 
       # What the formula of a method that returns an `Array` is, for the error of one that is not
@@ -4774,7 +5438,12 @@ module Parfe
           end
           terms << bound.term
         end
-        new Bound(term: SMT.apply("data.#{path.join("::")}", terms), type: created)
+        let written_term = SMT.apply("data.#{path.join("::")}", terms)
+        let collecting = @collecting
+        if collecting && !definition.invariants.empty?
+          collecting.written << new WrittenData(type: created, term: written_term, facts: @path.dup, quantified: @binding > 0, location: location)
+        end
+        new Bound(term: written_term, type: created)
       end
 
       # The class or the module of `is C`

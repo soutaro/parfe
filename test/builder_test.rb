@@ -46,6 +46,60 @@ class BuilderTest < Minitest::Test
     end
   end
 
+  # A method with a formula and no implementation is written in the file of the specification
+  def test_methods_written_by_their_formulas
+    files = {
+      "parfe.yml" => "spec:\n  source: spec\nbody:\n  source: src\n  output: build\n",
+      "spec/tree.parfe" => <<~PARFE,
+        type tree = Leaf | Pair
+
+        data Leaf(n :: Integer)
+          def size → Integer ≜ 1
+        end
+
+        data Pair(left :: tree, right :: tree, note = :none :: Symbol)
+          def size → Integer ≜ left.size + right.size
+            decreases self
+        end
+
+        module Trees
+          def self.mirror(t :: tree) → tree ≜
+              if t is Leaf then t else Pair(mirror(t.right), mirror(t.left), t.note)
+            decreases t
+
+          def self.depth(t :: tree) → Integer ≜
+              if t is Leaf then 1 else let l = depth(t.left) in let r = depth(t.right) in if l > r then l + 1 else r + 1
+            decreases t
+
+          def self.sum(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum(n - 1) + n
+            decreases n
+
+          def self.limit → Integer ≜ Limits.top + 1
+        end
+      PARFE
+      "spec/limits.parfe" => "module Limits\n  def self.top → Integer ≜ 9\nend\n",
+      "src/tree.parfeb" => "module Trees\n  def self.sum(n)\n    raise \"the implementation\"\n  end\nend\n"
+    }
+    build(files) do |project, result|
+      assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+      script = <<~RUBY
+        t = Pair.new(left: Leaf.new(n: 1), right: Pair.new(left: Leaf.new(n: 2), right: Leaf.new(n: 3), note: :inner))
+        p t.size, Trees.depth(t), Trees.limit
+        p Trees.mirror(t)
+        begin
+          Trees.sum(3)
+        rescue => error
+          puts error.message
+        end
+      RUBY
+      leaf = ->(n) { "#<data Leaf n=#{n}>" }
+      assert_equal(
+        "3\n3\n10\n#<data Pair left=#<data Pair left=#{leaf.(3)}, right=#{leaf.(2)}, note=:inner>, right=#{leaf.(1)}, note=:none>\nthe implementation\n",
+        run_ruby(project, script)
+      )
+    end
+  end
+
   def test_misplaced_files
     files = {
       "parfe.yml" => "spec:\n  source: spec\nbody:\n  source: src\n  output: build\n",

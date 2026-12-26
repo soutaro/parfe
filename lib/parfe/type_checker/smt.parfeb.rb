@@ -100,6 +100,10 @@ module Parfe
         when ::Parfe::TypeChecker::SMT::Characters
           characters_text(subject.value)
         when ::Parfe::TypeChecker::SMT::Apply
+          # A function without arguments is written as a name, as `data.top` of a value of a `data` without fields
+          if subject.arguments.empty?
+            return quote(subject.function).dup
+          end
           text = "(#{quote(subject.function)}"
           subject.arguments.each do |argument|
             text << " ".freeze
@@ -216,6 +220,10 @@ module Parfe
         name = names[subject]
         if name
           text << name
+          return
+        end
+        if subject.arguments.empty?
+          text << quote(subject.function)
           return
         end
         text << "(".freeze
