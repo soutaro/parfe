@@ -18,16 +18,18 @@ module Steep
 
   # `(Integer) { (String) -> Symbol } -> Float`
   #
-  # `|`, `&`, and `+` give a type of two, which says of a method:
+  # `|`, `&`, and `+` give a type of two, each a bound of the two in an order:
   #
-  #            the calls that it takes   what it returns    what it gives its block   there is one
-  #   a | b    those of both             that of either     that of either            where a call is of both
-  #   a & b    those of either           that of both       that of both              where a block is given as both
-  #   a + b    those of either           that of either     that of either            always
+  #            the bound      of the types             in the order   there is one
+  #   a | b    the least      above `a` and `b`        `subtype`      where a type is above both
+  #   a & b    the greatest   below `a` and `b`        `subtype`      where a type is below both
+  #   a + b    the least      wider than `a` and `b`   `wider`        always
   #
-  # The three methods come first, with the lemmas that say what their results are good for, then `subtype` and
-  # `accepts`, which the lemmas are written with, and then the measures that say how each result is made of the parts
-  # of the two types.
+  # A bound is one of the types that are each above the other, which an order does not tell apart: a contract says
+  # which type a method returns but for those. The three methods come first, then the orders, `subtype` and `wider`,
+  # and then `accepts` and `yields`, with the lemmas that say in the terms of calls what the orders are good for: by
+  # `subtype_accepts`, a call that `a | b` takes is one that `a` and `b` take, and by `wider_accepts`, `a + b` takes
+  # the calls of `a` and of `b`.
   data MethodType(type :: Function, block :: Block?)
     # `a | b` is the least type of which `a` and `b` are subtypes: the type of `x.m` where `x` is an object of one of two
     # classes. It is nil where no type is above both.
