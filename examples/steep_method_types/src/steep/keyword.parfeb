@@ -19,16 +19,6 @@ module Steep
         all_intersected(p, q, table + {x => k})
     end
 
-    # What the loop of `+` keeps of the keywords of its table
-    measure all_overloaded(p :: Keywords, q :: Keywords, table :: map⟨Symbol, Keyword⟩) → bool ≜
-      ∀ x ∈ table. keywords_overloaded_at(p, q, x, table[x])
-
-    lemma all_overloaded_next: ∀ p, q :: Keywords, table :: map⟨Symbol, Keyword⟩, x :: Symbol,
-        k :: Keyword.
-      all_overloaded(p, q, table) ∧ keywords_overloaded_at(p, q, x, k) ⇒
-        all_overloaded(p, q, table + {x => k})
-    end
-
     def takes(x)
       let keyword = list[x]
       if keyword
@@ -99,65 +89,6 @@ module Steep
         if keyword
           assert all_united(self, other, table->entries + {x => keyword})
             by all_united_next(self, other, table->entries, x, keyword)
-          table[x] = keyword
-        end
-        i += 1
-      end
-      new Keywords(list: table, rest: Type.join(rest, other.rest))
-    end
-
-    # What `+` has of the keyword, or nil where neither has it
-    private def overload_at(other :: Keywords, x :: Symbol) → Keyword?
-      ensures x ∈ list->entries ∨ x ∈ other.list->entries ⇒ result ≠ nil
-      ensures result ≠ nil ⇒ keywords_overloaded_at(self, other, x, result)
-      let p = list[x]
-      let q = other.list[x]
-      return nil unless p || q
-      let ty = Type.widen(takes(x), other.takes(x), needs?(x) != other.needs?(x))
-      new Keyword(type: ty, optional: !(needs?(x) && other.needs?(x)))
-    end
-
-    # What `+` has of the keywords that `self` has
-    private def overload_table(other :: Keywords) → fresh Hash⟨Symbol, Keyword⟩
-      ensures ∀ x ∈ list->entries. x ∈ result->entries
-      ensures all_overloaded(self, other, result->entries)
-      let table = new Hash⟨Symbol, Keyword⟩
-      let keys = list.keys
-      var i = 0
-      while i < keys.size
-        invariant 0 ≤ i ≤ keys.size
-        invariant ∀ j ∈ 0...i.
-          keys->elements[j] ∈ list->entries ⇒ keys->elements[j] ∈ table->entries
-        invariant all_overloaded(self, other, table->entries)
-        decreases keys.size - i
-        let x = keys.fetch(i)
-        let keyword = overload_at(other, x)
-        if keyword
-          assert all_overloaded(self, other, table->entries + {x => keyword})
-            by all_overloaded_next(self, other, table->entries, x, keyword)
-          table[x] = keyword
-        end
-        i += 1
-      end
-      table
-    end
-
-    def +(other)
-      let table = overload_table(other)
-      let keys = other.list.keys
-      var i = 0
-      while i < keys.size
-        invariant 0 ≤ i ≤ keys.size
-        invariant ∀ x ∈ list->entries. x ∈ table->entries
-        invariant ∀ j ∈ 0...i.
-          keys->elements[j] ∈ other.list->entries ⇒ keys->elements[j] ∈ table->entries
-        invariant all_overloaded(self, other, table->entries)
-        decreases keys.size - i
-        let x = keys.fetch(i)
-        let keyword = overload_at(other, x)
-        if keyword
-          assert all_overloaded(self, other, table->entries + {x => keyword})
-            by all_overloaded_next(self, other, table->entries, x, keyword)
           table[x] = keyword
         end
         i += 1

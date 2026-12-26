@@ -661,8 +661,8 @@ class ExamplesTest < Minitest::Test
     ),
     Change.new(
       name: "+ takes the calls of both only, as | does",
-      from: "params: self.type.params + other.type.params,",
-      to: "params: (self.type.params & other.type.params) || self.type.params,",
+      from: "params: self.type.params | other.type.params,\n          return_type: Type.union(self.type.return_type, other.type.return_type)\n        ),\n        block: merged",
+      to: "params: (self.type.params & other.type.params) || self.type.params,\n          return_type: Type.union(self.type.return_type, other.type.return_type)\n        ),\n        block: merged",
       error: "the postcondition `overloaded(self, other, result)` of `+` does not hold"
     )
   ].freeze
@@ -883,13 +883,13 @@ class ExamplesTest < Minitest::Test
       b:     (?(Integer | Symbol), ?(String | Symbol), *Symbol) -> String
       a | b: (Integer) -> (Integer | String)
       a & b: (?(Integer | Symbol), ?(String | Symbol), *Symbol, ?size: Integer) -> bot
-      a + b: (?(Integer | Symbol | nil), ?(String | Symbol), *Symbol, ?size: Integer) -> (Integer | String)
+      a + b: (?(Integer | Symbol), ?(String | Symbol), *Symbol, ?size: Integer) -> (Integer | String)
 
       a:     (Integer, ?size: Integer) -> Integer
       b:     () { (*Symbol) -> String } -> Integer
       a | b: none
       a & b: (?Integer, ?size: Integer) ?{ (*Symbol) -> String } -> Integer
-      a + b: (?(Integer | nil), ?size: Integer) ?{ (*Symbol) -> String } -> Integer
+      a + b: (?Integer, ?size: Integer) ?{ (*Symbol) -> String } -> Integer
 
       a:     () ?{ (?Integer, ?String) [self: String] -> String } -> Integer
       b:     () { (*Symbol) -> String } -> Integer

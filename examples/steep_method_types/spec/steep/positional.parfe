@@ -25,10 +25,6 @@ module Steep
       raises  Apart when positional_apart(p, q)
       ensures positional_intersected(p, q, result)
 
-    # `p + q`, the parameters of a `def` of two overloads
-    def self.overload(p :: positional, q :: positional) → positional
-      ensures positional_overloaded(p, q, result)
-
     # The parameters after the first argument: a rest parameter takes the next one too
     measure after(p :: positional) → positional ≜
       if p is Required ∨ p is Optional then p.tail else p
@@ -94,27 +90,6 @@ module Steep
           then p is Required
           else if p is Rest ∧ q is Rest then false else positional_apart(after(p), after(q))
       decreases p, q
-
-    # `r` is `p + q`: `p | q`, with nil in the type of a parameter that one of the two needs and the other does not, as
-    # a `def` of both gives it a default value
-    measure positional_overloaded(p :: positional, q :: positional, r :: positional) → bool ≜
-      if p is Required ∨ p is Optional ∨ q is Required ∨ q is Optional
-        then (if p is Required ∧ q is Required then r is Required else r is Optional) ∧
-          (r is Required ∨ r is Optional) ∧
-          (if p is Required ⇔ q is Required
-            then widened(type_of(p), type_of(q), false, r.type)
-            else widened(type_of(p), type_of(q), true, r.type)) ∧
-          positional_overloaded(after(p), after(q), after(r))
-        else if p = nil
-          then r = q
-          else if q = nil then r = p else r is Rest ∧ either(p.type, q.type, r.type)
-      decreases p, q
-
-    measure type_of(p :: positional) → ty? ≜ if p = nil then nil else p.type
-
-    # `p + q` takes what each of them does
-    lemma positional_overload_covers: ∀ p, q, r :: positional.
-      positional_overloaded(p, q, r) ⇒ positional_covers(r, p) ∧ positional_covers(r, q)
 
     # `p | q` takes what each of them does, and what takes that takes it
     lemma positional_union_covers: ∀ p, q, r :: positional.

@@ -1,8 +1,7 @@
 import Steep::Positional::{positional_accepts, positional_covers, positional_united}
 import Steep::Positional::{positional_intersected, positional_apart}
 import Steep::Keywords::{keywords_accepts, keywords_covers, keywords_united, keywords_intersected}
-import Steep::Keywords::{keywords_apart, keywords_overloaded}
-import Steep::Positional::positional_overloaded
+import Steep::Keywords::keywords_apart
 
 module Steep
   data Params(positional :: positional, keywords :: Keywords)
@@ -12,10 +11,6 @@ module Steep
     def &(other :: Params) → Params?
       ensures result = nil ⇔ params_apart(self, other)
       ensures result ≠ nil ⇒ params_intersected(self, other, result)
-
-    # `self + other`, the parameters of a `def` of two overloads
-    def +(other :: Params) → Params
-      ensures params_overloaded(self, other, result)
 
     # A call can have the arguments, which are objects of the classes `args`, and the keywords `names`
     measure params_accepts(p :: Params, args :: seq⟨Symbol⟩, names :: map⟨Symbol, Symbol⟩) → bool ≜
@@ -40,15 +35,6 @@ module Steep
     measure params_intersected(p :: Params, q :: Params, r :: Params) → bool ≜
       positional_intersected(p.positional, q.positional, r.positional) ∧
         keywords_intersected(p.keywords, q.keywords, r.keywords)
-
-    # `r` is `p + q`
-    measure params_overloaded(p :: Params, q :: Params, r :: Params) → bool ≜
-      positional_overloaded(p.positional, q.positional, r.positional) ∧
-        keywords_overloaded(p.keywords, q.keywords, r.keywords)
-
-    # `p + q` takes what each of them does
-    lemma params_overload_covers: ∀ p, q, r :: Params.
-      params_overloaded(p, q, r) ⇒ params_covers(r, p) ∧ params_covers(r, q)
 
     # One needs an argument that the other does not take
     measure params_apart(p :: Params, q :: Params) → bool ≜

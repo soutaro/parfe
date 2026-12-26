@@ -3,8 +3,7 @@ import Steep::Keywords::keywords_intersection_accepts
 import Steep::Positional::{positional_accepts, positional_covers, positional_united}
 import Steep::Positional::{positional_intersected, positional_apart}
 import Steep::Keywords::{keywords_accepts, keywords_covers, keywords_united, keywords_intersected}
-import Steep::Keywords::{keywords_apart, keywords_overloaded, keywords_overload_covers}
-import Steep::Positional::{positional_overloaded, positional_overload_covers}
+import Steep::Keywords::keywords_apart
 import Steep::Positional::{positional_covers_itself, positional_covers_accepts, positional_union_covers}
 import Steep::Positional::{positional_union_least, positional_intersection_covered}
 import Steep::Positional::{positional_intersection_greatest, positional_apart_none}
@@ -26,14 +25,6 @@ module Steep
       assert keywords_accepts(p.keywords, names)
         by keywords_covers_accepts(p.keywords, q.keywords, names)
       show params_accepts(p, args, names)
-    end
-
-    lemma params_overload_covers(p, q, r)
-      assert positional_covers(r.positional, p.positional) ∧
-        positional_covers(r.positional, q.positional)
-        by positional_overload_covers(p.positional, q.positional, r.positional)
-      show params_covers(r, p) ∧ params_covers(r, q)
-        by keywords_overload_covers(p.keywords, q.keywords, r.keywords)
     end
 
     lemma params_union_covers(p, q, r)
@@ -109,13 +100,6 @@ module Steep
       new Params(
         positional: Positional.union(positional, other.positional),
         keywords: keywords | other.keywords
-      )
-    end
-
-    def +(other)
-      new Params(
-        positional: Positional.overload(positional, other.positional),
-        keywords: keywords + other.keywords
       )
     end
 

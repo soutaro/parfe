@@ -20,15 +20,6 @@ module Steep
       new Classes(names: s.names & t.names)
     end
 
-    def self.widen(s, t, null)
-      return new Top if s.is_a?(Top) || t.is_a?(Top)
-      var names = new Set⟨Symbol⟩
-      names = names | s.names if s
-      names = names | t.names if t
-      names << :NilClass if null
-      new Classes(names: names)
-    end
-
     def self.join(s, t)
       return t if s.nil?
       return s if t.nil?

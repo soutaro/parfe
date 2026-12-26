@@ -31,17 +31,6 @@ module Steep
       end
     end
 
-    lemma positional_overload_covers(p, q, r)
-      decreases p, q
-      if p is Required ∨ p is Optional ∨ q is Required ∨ q is Optional
-        assert positional_covers(after(r), after(p)) ∧ positional_covers(after(r), after(q))
-          by positional_overload_covers(after(p), after(q), after(r))
-        show positional_covers(r, p) ∧ positional_covers(r, q)
-      else
-        show positional_covers(r, p) ∧ positional_covers(r, q)
-      end
-    end
-
     lemma positional_union_least(p, q, r, u)
       decreases p, q, u
       if p is Rest ∧ q is Rest ∧ u is Rest ∨ (p = nil ∨ p is Rest) ∧ q = nil ∨ p = nil ∧ q is Rest
@@ -136,29 +125,6 @@ module Steep
       let ty = Type.union(p.type, q.type)
       return new Rest(type: ty) if p.is_a?(Rest) && q.is_a?(Rest)
       let tail = union(rest(p), rest(q))
-      if p.is_a?(Required) && q.is_a?(Required)
-        new Required(type: ty, tail: tail)
-      else
-        new Optional(type: ty, tail: tail)
-      end
-    end
-
-    def self.overload(p, q)
-      decreases p, q
-      if p.nil?
-        return nil if q.nil?
-        return q if q.is_a?(Rest)
-        let ty = Type.widen(nil, q.type, q.is_a?(Required))
-        return new Optional(type: ty, tail: overload(nil, q.tail))
-      end
-      if q.nil?
-        return p if p.is_a?(Rest)
-        let ty = Type.widen(p.type, nil, p.is_a?(Required))
-        return new Optional(type: ty, tail: overload(p.tail, nil))
-      end
-      return new Rest(type: Type.union(p.type, q.type)) if p.is_a?(Rest) && q.is_a?(Rest)
-      let ty = Type.widen(p.type, q.type, p.is_a?(Required) != q.is_a?(Required))
-      let tail = overload(rest(p), rest(q))
       if p.is_a?(Required) && q.is_a?(Required)
         new Required(type: ty, tail: tail)
       else

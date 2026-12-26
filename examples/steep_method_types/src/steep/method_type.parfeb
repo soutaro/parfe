@@ -2,14 +2,13 @@ import Steep::Params::{params_covers, params_united, params_intersected, params_
 import Steep::Params::{params_covers_itself, params_covers_accepts, params_union_covers, params_union_least}
 import Steep::Params::{params_intersection_covered, params_intersection_greatest}
 import Steep::Params::{params_intersection_accepts, params_apart_none, params_apart_calls}
-import Steep::Params::{params_overloaded, params_overload_covers}
 
 module Steep
   class MethodType
-    lemma subtype_accepts(a, b, args, names, block)
-      assert params_accepts(a.type.params, args, names)
-        by params_covers_accepts(a.type.params, b.type.params, args, names)
-      show accepts(a, args, names, block)
+    lemma subtype_accepts(a, b, c)
+      assert params_accepts(a.type.params, c.args, c.names)
+        by params_covers_accepts(a.type.params, b.type.params, c.args, c.names)
+      show accepts(a, c)
     end
 
     lemma subtype_yields(a, b, args, names, receiver)
@@ -39,12 +38,12 @@ module Steep
         by params_intersection_covered(a.type.params, b.type.params, r.type.params)
     end
 
-    lemma union_accepts(a, b, r, args, names, block)
-      assert params_accepts(r.type.params, args, names) ⇔
-        params_accepts(a.type.params, args, names) ∧ params_accepts(b.type.params, args, names)
-        by params_intersection_accepts(a.type.params, b.type.params, r.type.params, args, names)
-      show accepts(r, args, names, block) ⇔
-        accepts(a, args, names, block) ∧ accepts(b, args, names, block)
+    lemma union_accepts(a, b, r, c)
+      assert params_accepts(r.type.params, c.args, c.names) ⇔
+        params_accepts(a.type.params, c.args, c.names) ∧
+          params_accepts(b.type.params, c.args, c.names)
+        by params_intersection_accepts(a.type.params, b.type.params, r.type.params, c.args, c.names)
+      show accepts(r, c) ⇔ accepts(a, c) ∧ accepts(b, c)
     end
 
     lemma union_blocks_least: ∀ a, b, r, u :: Block?.
@@ -74,13 +73,13 @@ module Steep
       end
     end
 
-    lemma no_union_calls(a, b, args, names, block)
+    lemma no_union_calls(a, b, c)
       if params_apart(a.type.params, b.type.params)
-        assert ¬params_accepts(b.type.params, args, names)
-          by params_apart_calls(a.type.params, b.type.params, args, names)
-        show ¬accepts(b, args, names, block)
+        assert ¬params_accepts(b.type.params, c.args, c.names)
+          by params_apart_calls(a.type.params, b.type.params, c.args, c.names)
+        show ¬accepts(b, c)
       else
-        show ¬accepts(b, args, names, block)
+        show ¬accepts(b, c)
       end
     end
 
@@ -148,18 +147,18 @@ module Steep
       end
     end
 
-    lemma overload_accepts(a, b, r, args, names, block)
+    lemma overload_accepts(a, b, r, c)
       assert params_covers(r.type.params, a.type.params) ∧
         params_covers(r.type.params, b.type.params)
-        by params_overload_covers(a.type.params, b.type.params, r.type.params)
-      if accepts(a, args, names, block)
-        assert params_accepts(r.type.params, args, names)
-          by params_covers_accepts(r.type.params, a.type.params, args, names)
-        show accepts(r, args, names, block)
+        by params_union_covers(a.type.params, b.type.params, r.type.params)
+      if accepts(a, c)
+        assert params_accepts(r.type.params, c.args, c.names)
+          by params_covers_accepts(r.type.params, a.type.params, c.args, c.names)
+        show accepts(r, c)
       else
-        assert params_accepts(r.type.params, args, names)
-          by params_covers_accepts(r.type.params, b.type.params, args, names)
-        show accepts(r, args, names, block)
+        assert params_accepts(r.type.params, c.args, c.names)
+          by params_covers_accepts(r.type.params, b.type.params, c.args, c.names)
+        show accepts(r, c)
       end
     end
 
@@ -167,7 +166,7 @@ module Steep
       if r.block ≠ nil
         assert params_covers(r.block.type.params, a.block.type.params) ∧
           params_covers(r.block.type.params, b.block.type.params)
-          by params_overload_covers(a.block.type.params, b.block.type.params, r.block.type.params)
+          by params_union_covers(a.block.type.params, b.block.type.params, r.block.type.params)
         if params_accepts(a.block.type.params, args, names)
           show r.block ≠ nil ∧ params_accepts(r.block.type.params, args, names)
             by params_covers_accepts(r.block.type.params, a.block.type.params, args, names)
@@ -183,7 +182,7 @@ module Steep
     lemma overload_below(a, b, r)
       assert params_covers(r.type.params, a.type.params) ∧
         params_covers(r.type.params, b.type.params)
-        by params_overload_covers(a.type.params, b.type.params, r.type.params)
+        by params_union_covers(a.type.params, b.type.params, r.type.params)
       if a.block ≠ nil
         assert params_covers(a.block.type.params, a.block.type.params)
           by params_covers_itself(a.block.type.params)
@@ -215,7 +214,7 @@ module Steep
       if mine && others
         merged = new Block(
           type: new Function(
-            params: mine.type.params + others.type.params,
+            params: mine.type.params | others.type.params,
             return_type: Type.union(mine.type.return_type, others.type.return_type)
           ),
           optional: mine.optional || others.optional,
@@ -228,7 +227,7 @@ module Steep
       end
       new MethodType(
         type: new Function(
-          params: self.type.params + other.type.params,
+          params: self.type.params | other.type.params,
           return_type: Type.union(self.type.return_type, other.type.return_type)
         ),
         block: merged

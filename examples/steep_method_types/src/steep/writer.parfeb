@@ -39,13 +39,7 @@ module Steep
     private def self.ty(t :: ty) → String
       return "top".dup unless t.is_a?(Classes)
       return "bot".dup if t.names.empty?
-      let names = t.names.to_a.map do |name|
-        if name == :NilClass
-          "nil"
-        else
-          name.to_s
-        end
-      end.sort
+      let names = t.names.to_a.map { |name| name.to_s }.sort
       let written = names.join(" | ")
       if names.size > 1
         "(#{written})"

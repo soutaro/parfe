@@ -8,14 +8,14 @@ The unions and the intersections of the types of methods, `a | b` and `a & b`, a
 | `spec/steep/params.parfe` | a reviewer and the checker | the parameters, the positional ones and the keywords |
 | `spec/steep/positional.parfe` | a reviewer and the checker | the positional parameters, a linked list as in Steep |
 | `spec/steep/keyword.parfe` | a reviewer and the checker | the keyword parameters |
-| `spec/steep/types.parfe` | a reviewer and the checker | the types of the values: `top`, or the names of some classes, so that `\|` of them is `∪` and `&` is `∩`, with `nil` as the class `NilClass` |
+| `spec/steep/types.parfe` | a reviewer and the checker | the types of the values: `top`, or the names of some classes, so that `\|` of them is `∪` and `&` is `∩` |
 | `src/steep/*.parfeb` | the checker only | the bodies, the proofs, and `Writer`, which writes the types as text |
 | `src/main.parfeb` | the checker only | the program, which prints `a \| b`, `a & b`, and `a + b` of four pairs |
 
 What the specification says:
 
 - `subtype(a, b)` is `a <: b`, in the terms of the two types: `params_covers`, the types of the results, and `block_below`. Four lemmas say what it is good for, in the terms of calls. A method of the type `a` accepts every call that `b` does, `subtype_accepts`, returns what `b` says, `subtype_returns`, gives the block only what `b` says, `subtype_yields`, and takes what a block of `b` returns, `subtype_takes`.
-- `accepts(m, args, names, block)` is whether a call can have the positional arguments, objects of the classes `args`, the keywords `names`, and a block or none.
+- `accepts(m, c)` is whether the method takes the call `c`: the positional arguments, objects of the classes `c.args`, the keywords `c.names`, and a block or none.
 - `united(a, b, r)` and `intersected(a, b, r)` say what `a | b` and `a & b` are, part by part, and `|` and `&` return such a type. The lemmas say what that comes to: `union_above` and `union_least`, and `intersection_below` and `intersection_greatest`.
 - `union_accepts`: the calls that `a | b` accepts are those that both `a` and `b` do, and no others.
 - `a | b` is nil where `no_union(a, b)`: one needs an argument or a block that the other does not take. `no_union_above` says that no type is above both then, and `no_union_calls` that no call is one of both. `no_intersection_below` says the same of `a & b`, which is nil where the blocks have no type in common.
@@ -54,23 +54,21 @@ For 20,000 random pairs of method types, Steep and `build` give the same type bu
 
 ## The type of two overloads
 
-Steep checks the body of a `def` once, with the type that `+` gives of the overloads of the method (`for_new_method` of `TypeConstruction`). A body that is right for each overload is one of the type `a & b`, which would have it return what both overloads return. `a + b` has the parameters of `a & b`, but the result and the block of `a | b`: Steep means it so, as a body whose result depends on the overload of the call is not checked without checking it once for each. So `steep check` of Steep 2.2.0 reports no error of these, each of which was run:
+Steep checks the body of a `def` once, with the type that `+` gives of the overloads of the method (`for_new_method` of `TypeConstruction`). A body that is right for each overload is one of the type `a & b`, which would have it return what both overloads return. `a + b` has the parameters of `a & b`, but the result and the block of `a | b`: Steep means it so, as a body whose result depends on the overload of the call is not checked without checking it once for each. So `steep check` reports no error of these, each of which was run:
 
 | Overloads | Body | What `a + b` allows |
 | --- | --- | --- |
 | `(Integer) -> Integer` and `(String) -> String` | `x.is_a?(Integer) ? "one" : 1` | it returns a `String` for an `Integer`: `overload_returns` |
 | `() { (Integer) -> void } -> void` and `() { (String) -> void } -> void` | `yield "text"` | a block of the first is given a `String`: `overload_yields` |
 
-What is not meant is the nil that `+` adds to the type of a parameter that one overload needs and the other does not have, of the method and of its block:
+Steep 2.2.0 gives another type than the specification here too: it adds nil to the type of a parameter that one overload needs and the other does not have, of the method and of its block, which is not meant.
 
 | Overloads | Body | What is wrong |
 | --- | --- | --- |
 | `(Integer) -> Integer` and `() -> Integer` | `def add(x = 0) = x + 1` | an error of a body that is right, as `x` is `Integer \| nil` |
 | `() { (Integer) -> void } -> void` and `() { () -> void } -> void` | `yield nil` | no error, and a block of the first is given nil |
 
-The specification here says what Steep does, with the nil.
-
-For the 20,000 pairs, Steep and `build` give the same `a + b` in all of them.
+For the 20,000 pairs, Steep and `build` give the same `a + b` in the 2,289 where Steep adds no nil, and in the other 17,711 once the nil is taken out of the types of the parameters.
 
 What the example leaves out: type parameters, `(?) -> T`, the positional parameters after a rest parameter, and the types of values other than unions of classes and `top`, so no class inherits another.
 
@@ -111,13 +109,10 @@ Each row is one change of a body, and "Rejected by" is the clause of the first e
 | | `&` returns what either does | the same |
 | | `&` gives the block `top` as `self` where one has the type of it (Steep) ✓ | `ensures result = nil ⇔ params_apart(…) ∨ …` of `intersected_block` |
 | | the block of `&` is optional only where both are | `ensures result ≠ nil ⇒ intersected_blocks(a, b, result)` of `intersected_block` |
-| `positional` | `overload` adds no nil where one needs the parameter | `ensures positional_overloaded(p, q, result)` of `overload` |
-| | `overload` needs what one of the two needs | the same |
-| `keyword` | `+` adds nil to every keyword | `ensures result ≠ nil ⇒ keywords_overloaded_at(self, other, x, result)` of `overload_at` |
-| | `+` needs what one of the two needs | the same |
 | `method_type` | `+` returns what both return, as `&` ✓ | `ensures overloaded(self, other, result)` of `+` |
 | | `+` takes the calls of both only, as `\|` ✓ | the same |
 | | `+` needs the block that one has | the same |
 | | the block of `+` is optional only where both are | the same |
 | | the block of `+` takes the arguments of both only | the same |
 | | the block of `+` has the `self` of both | the same |
+| | the block of `+` returns what both return | the same |
