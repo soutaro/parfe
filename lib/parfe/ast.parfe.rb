@@ -37,6 +37,7 @@ module Parfe
 
 
 
+
     # A target of a multiple assignment, or a parameter of a block, which can take a list too: `|a, (b, c)|`
 
 
@@ -269,7 +270,10 @@ module Parfe
     end
 
     # `new Point(x: 1, y: 2)`, `new Hash⟨String, Integer⟩`, and `new self(...)` whose `type` is `Types::Self`
-    ::Parfe::AST::NewNode = ::Data.define(:type, :arguments, :block, :location); class ::Parfe::AST::NewNode; def initialize(type:, arguments:, block: nil, location:) = super(type: type, arguments: arguments.freeze, block: block, location: location)
+    # `positional` is of a value of a `data` that a formula writes with its fields in their order, `Entry(:deposit, 70)`,
+    # in the code of a `DefinitionNode`.
+    ::Parfe::AST::NewNode = ::Data.define(:type, :arguments, :block, :positional, :location); class ::Parfe::AST::NewNode; def initialize(type:, arguments:, block: nil, positional: false, location:) = super(type: type, arguments: arguments.freeze, block: block, positional: positional, location: location)
+
 
 
 
@@ -511,7 +515,9 @@ module Parfe
     # - `contract` are the clauses in the lines after the signature: `RequiresNode`s, `EnsuresNode`s, `ModifiesNode`s,
     #   `RaisesNode`s, `DecreasesNode`s, `DivergesNode`s, `KeepsNode`s, `TakesNode`s, `LeavesNode`s, and `CallsNode`s, and
     #   `contract_location` is of their lines.
-    # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
+    # - `body` is nil for abstract and `extern` methods and those of an interface, a `BeginNode` when the method has
+    #   `rescue` or `ensure`, and a `DefinitionNode` when the method has a formula that the Ruby can compute and no
+    #   other body.
     # - `formula` is the term of `def balance → Integer ≜ signed_sum(entries)`, of `Spec`: what the method
     #   returns, which the contracts read where they call it. It is nil for the other methods.
     ::Parfe::AST::DefNode = ::Data.define(:name, :name_location, :singleton, :visibility, :modifier, :final, :trusted, :type_parameters, :type_parameters_location, :parameters, :return_type, :formula, :contract, :contract_location, :body, :location); class ::Parfe::AST::DefNode; def initialize(name:, name_location:, singleton:, visibility:, modifier: nil, final:, trusted:, type_parameters:, type_parameters_location: nil, parameters: nil, return_type: nil, formula: nil, contract:, contract_location: nil, body: nil, location:) = super(name: name, name_location: name_location, singleton: singleton, visibility: visibility, modifier: modifier, final: final, trusted: trusted, type_parameters: type_parameters.freeze, type_parameters_location: type_parameters_location, parameters: parameters, return_type: return_type, formula: formula, contract: contract.freeze, contract_location: contract_location, body: body, location: location)
@@ -841,6 +847,12 @@ module Parfe
 
     # `check! x ≠ nil`, which the program checks when it runs
     ::Parfe::AST::CheckNode = ::Data.define(:formula, :location); class ::Parfe::AST::CheckNode
+    end
+
+    # The body of a method that is written by its formula only: `statements` is the code that computes the formula, and
+    # `names` are those that it calls without a receiver. `written` is the empty body of the method in an
+    # implementation, which ends with `end`, and nil in a specification.
+    ::Parfe::AST::DefinitionNode = ::Data.define(:statements, :names, :written, :location); class ::Parfe::AST::DefinitionNode; def initialize(statements:, names:, written: nil, location:) = super(statements: statements, names: names.freeze, written: written, location: location)
     end
 
     # The body of a method, or the proof of a lemma, in the declarations that the check of another body reads: it is

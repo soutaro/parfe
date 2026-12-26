@@ -658,6 +658,65 @@ class LinkerTest < Minitest::Test
     assert_equal ["spec/account.parfe:7:6: `Account#balance` has no implementation"], check(files(implementation: implementation, main: ""))
   end
 
+  # A method with a formula that no implementation has is written by the formula, where the Ruby computes it
+  def test_methods_written_by_their_formulas
+    specification = <<~PARFE
+      class Counter
+        model count :: Integer
+
+        def initialize(first :: Integer) → void
+          ensures count′ = first
+
+        def count_of → Integer ≜ count
+
+        def sum(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum(n - 1) + n
+          decreases n
+
+        def self.six → bool ≜ new_sum(3) = 6
+
+        def self.new_sum(n :: Integer) → Integer ≜ n + n
+      end
+    PARFE
+    implementation = <<~PARFE
+      class Counter
+        let @count :: Integer
+        model count = @count
+
+        def initialize(first)
+          @count = first
+        end
+
+        def count_of
+          @count
+        end
+      end
+
+      class Reader
+        def read → Integer
+          ensures result = 6
+          new Counter(1).sum(3)
+        end
+      end
+    PARFE
+    project = ->(from = "", to = "") { { "counter.parfe" => specification, "counter.parfeb" => implementation.sub(from, to) } }
+    assert_equal [], check(project.())
+    assert_equal(
+      ["spec/counter.parfe:7:6: `Counter#count_of` has no implementation, and the Ruby does not have the model `count` of its formula"],
+      check(project.("  def count_of\n    @count\n  end\n", ""))
+    )
+    # An implementation can have another body, which is proved to return what the formula is
+    other = "  def sum(n)\n    n <= 0 ? 0 : n + sum(n - 1)\n  end\nend\n\nclass Reader"
+    assert_equal [], check(project.("end\n\nclass Reader", other))
+    assert_equal(
+      ["src/counter.parfeb:13:4: `sum` does not return `if n ≤ 0 then 0 else sum(n - 1) + n`"],
+      check(project.("end\n\nclass Reader", other.sub(": n +", ": n + 1 +"))).map { |line| line.sub(/, when.*/, "") }
+    )
+    specification = specification.sub("≜ if n ≤ 0", "≜ if n ∈ {0}")
+    assert_equal(
+      ["spec/counter.parfe:9:6: `Counter#sum` has no implementation, and the Ruby does not have `n ∈ {0}` of its formula"], check(project.())
+    )
+  end
+
   def test_public_method_without_specification
     implementation = IMPLEMENTATION.sub("private def add", "def add")
     assert_equal(

@@ -38,9 +38,10 @@ module Parfe
     # freezes its value where the body begins, an instance variable what is assigned to it, a method what it returns,
     # a field of a `data` its value, and an annotation the value of its expression. `declarations` are the
     # declarations of the methods of the specifications, with the types, by the methods of the implementations that
-    # are linked to them, by their keys (`AST.key`), and `fields` the instance variables of `frozen T` of the classes by
+    # are linked to them, by their keys (`AST.key`), `implemented` the keys of those declarations, and `fields` the instance variables of `frozen T` of the classes by
     # their paths.
-    ::Parfe::Emitter::Freezing = ::Data.define(:declarations, :fields); class ::Parfe::Emitter::Freezing; def initialize(declarations:, fields:) = super(declarations: declarations.freeze, fields: fields.freeze)
+    ::Parfe::Emitter::Freezing = ::Data.define(:declarations, :implemented, :fields); class ::Parfe::Emitter::Freezing; def initialize(declarations:, implemented:, fields:) = super(declarations: declarations.freeze, implemented: implemented.freeze, fields: fields.freeze)
+
 
 
 
@@ -48,6 +49,11 @@ module Parfe
       def declaration(node)
         found = declarations[::Parfe::AST.key(node)]
         found.is_a?(::Parfe::AST::DefNode) ? found : node
+      end
+
+      # Whether an implementation has the method that the specification declares
+      def implemented?(node)
+        implemented.key?(::Parfe::AST.key(node))
       end
     end
 
@@ -75,6 +81,9 @@ module Parfe
       :+ => "+".freeze, :- => "-".freeze, :* => "*".freeze, :/ => "/".freeze, :% => "%".freeze, :"∪" => "|".freeze, :"∩" => "&".freeze
     }.freeze
 
+    # The methods of the code of a formula that are written as operators
+    INFIX = [:==, :!=, :<, :<=, :>, :>=, :+, :-, :*, :/, :%].freeze
+
     # `freezing` is of the files of the project, or of the program alone without it
     def self.emit(environment, program, freezing = nil)
       ::Parfe::Emitter.new(environment, program.location.source.content, freezing || ::Parfe::Emitter.freezing([program].freeze, nil)).emit(program)
@@ -85,7 +94,9 @@ module Parfe
       fields = ::Hash.new()
       programs.each { |program| ::Parfe::Emitter.collect_frozen_fields(program.statements, [].freeze, fields) }
       declarations = linkage ? linkage.declarations : ::Hash.new()
-      ::Parfe::Emitter::Freezing.new(declarations: declarations, fields: fields.dup)
+      implemented = ::Hash.new()
+      declarations.each_value { |declaration| implemented[::Parfe::AST.key(declaration)] = true }
+      ::Parfe::Emitter::Freezing.new(declarations: declarations, implemented: implemented, fields: fields.dup)
     end
 
     # The instance variables of `frozen T` of the classes in the statements, by the paths of the classes
@@ -288,6 +299,25 @@ module Parfe
     # `Foo`, `A::B`, and `::A::B` are written by their absolute paths
     private def constant(node, context)
 
+      names, first = constant_names(node)
+      path =
+        case first
+        when nil
+          resolve(names, true, node.location, context)
+        when ::Parfe::AST::ConstantReadNode
+          resolve([first.name].freeze + names, false, node.location, context)
+        else
+          # `expression::Name` is left as it is
+          visit(first, context)
+          return
+        end
+      if path
+        replace(node.location.start_pos, node.location.end_pos, absolute(path))
+      end
+    end
+
+    # The names of `A::B::C` after the first, and what is before them: `A`, nil of `::B::C`, or another expression
+    private def constant_names(node)
       names = ::Array.new()
       current = node
       while current.is_a?(::Parfe::AST::ConstantPathNode)
@@ -295,20 +325,7 @@ module Parfe
         names.unshift(current.name)
         current = current.parent
       end
-      path =
-        case current
-        when nil
-          resolve(names, true, node.location, context)
-        when ::Parfe::AST::ConstantReadNode
-          resolve([current.name].freeze + names, false, node.location, context)
-        else
-          # `expression::Name` is left as it is
-          visit(current, context)
-          return
-        end
-      if path
-        replace(node.location.start_pos, node.location.end_pos, absolute(path))
-      end
+      [names.freeze, current].freeze
     end
 
     # `new C(...)` is `::C.new(...)`, and `new self(...)` is `self.class.new(...)`, or `self.new(...)` in `def self.foo`
@@ -335,8 +352,10 @@ module Parfe
 
     private def method_definition(node, context)
 
-      # An abstract method and a method of `extern` have no body
-      if node.body.nil?
+      # An abstract method and a method of `extern` have no body, and one that is written by its formula in a
+      # specification has another where an implementation has it
+      written = node.body
+      if written.nil? || @freezing.implemented?(node)
         erase_lines(node.location.start_pos, node.location.end_pos)
         return
       end
@@ -370,12 +389,122 @@ module Parfe
         erase(signature_end, erased.location.end_pos)
       end
       erase_location_lines(node.contract_location)
-      visit(node.body, inner)
+      if written.is_a?(::Parfe::AST::DefinitionNode)
+        code = generated_statements(written.statements, inner)
+        if code
+          returned = ::Parfe::AST::Types.freezing?(declaration.return_type) ? "(#{code}).freeze" : code
+          insert(signature_end, written.written ? "; #{returned}" : "; #{returned}; end")
+        end
+        return
+      end
+      visit(written, inner)
       # A method of `frozen T` freezes what it returns
       if ::Parfe::AST::Types.freezing?(declaration.return_type)
-        freeze_values(node.body)
-        freeze_returns(node.body)
+        freeze_values(written)
+        freeze_returns(written)
       end
+    end
+
+    # --- The code of the formulas
+
+    # The Ruby of the code that a method is written by with its formula, in one line, as its nodes are at the locations of
+    # the formula. nil is after an error.
+    private def generated_statements(node, context)
+
+
+      statements = node.body.map { |statement| generated(statement, context) }
+      statements.include?(nil) ? nil : statements.join("; ".freeze)
+    end
+
+    private def generated(node, context)
+
+
+      case node
+      when ::Parfe::AST::NilNode
+        "nil".freeze
+      when ::Parfe::AST::TrueNode
+        "true".freeze
+      when ::Parfe::AST::FalseNode
+        "false".freeze
+      when ::Parfe::AST::SelfNode
+        "self".freeze
+      when ::Parfe::AST::IntegerNode
+        node.value.to_s
+      when ::Parfe::AST::SymbolNode
+        node.value.inspect
+      when ::Parfe::AST::LocalVariableReadNode
+        node.name.to_s
+      when ::Parfe::AST::LocalVariableDeclarationNode
+        target = node.target
+        value = generated(node.value, context)
+        value && target.is_a?(::Parfe::AST::LocalVariableTargetNode) ? "#{target.name} = #{value}" : nil
+      when ::Parfe::AST::ParenthesesNode
+        body = node.body
+        code = body ? generated_statements(body, context) : nil
+        code && "(#{code})"
+      when ::Parfe::AST::AndNode
+        left = generated(node.left, context)
+        right = generated(node.right, context)
+        left && right && "(#{left} && #{right})"
+      when ::Parfe::AST::OrNode
+        left = generated(node.left, context)
+        right = generated(node.right, context)
+        left && right && "(#{left} || #{right})"
+      when ::Parfe::AST::IfNode
+        condition = generated(node.predicate, context)
+        branch = generated_statements(node.statements, context)
+        subsequent = node.subsequent
+        other =
+          case subsequent
+          when ::Parfe::AST::ElseNode
+            generated_statements(subsequent.statements, context)
+          when ::Parfe::AST::IfNode
+            generated(subsequent, context)
+          else
+            nil
+          end
+        condition && branch && other && "(if #{condition} then #{branch} else #{other} end)"
+      when ::Parfe::AST::ConstantReadNode, ::Parfe::AST::ConstantPathNode
+        generated_constant(node, context)
+      when ::Parfe::AST::NewNode
+        ty = node.type
+        path = ty.is_a?(::Parfe::AST::Types::Name) ? resolve_type(ty, context) : nil
+        arguments = node.arguments.map { |argument| generated(argument, context) }
+        path && !arguments.include?(nil) ? "#{absolute(path)}.new(#{arguments.join(", ".freeze)})" : nil
+      when ::Parfe::AST::CallNode
+        generated_call(node, context)
+      else
+        error("`#{node.location.text}` is not computed by the Ruby", node.location)
+        nil
+      end
+    end
+
+    private def generated_constant(node, context)
+
+      names, first = constant_names(node)
+      path = resolve(first.is_a?(::Parfe::AST::ConstantReadNode) ? [first.name].freeze + names : names, first.nil?, node.location, context)
+      path ? absolute(path) : nil
+    end
+
+    # A call with a receiver, `self` where the formula writes none, so that no local variable is in its place. The
+    # operators are in parentheses.
+    private def generated_call(node, context)
+
+
+      receiver = node.receiver
+      subject = receiver ? generated(receiver, context) : "self".freeze
+      arguments = node.arguments.map { |argument| generated(argument, context) }
+      if subject.nil? || arguments.include?(nil)
+        return nil
+      end
+      first = arguments[0]
+      if node.name == :! || node.name == :-@
+        return "(#{node.name == :! ? "!".freeze : "-".freeze}#{subject})"
+      end
+      if first && arguments.size == 1 && ::Parfe::Emitter::INFIX.include?(node.name)
+        return "(#{subject} #{node.name} #{first})"
+      end
+      arguments.empty? ? "#{subject}.#{node.name}" : "#{subject}.#{node.name}(#{arguments.join(", ".freeze)})"
     end
 
     # The names of the parameters of `frozen T`, but the rest, which are arrays that the call creates
@@ -815,6 +944,9 @@ module Parfe
         node.name.to_s
       when ::Parfe::AST::Spec::Literal
         node.value.inspect
+      when ::Parfe::AST::Spec::Constant
+        path = resolve_type(node.type, context)
+        path && absolute(path)
       when ::Parfe::AST::Spec::Nil
         "nil".freeze
       when ::Parfe::AST::Spec::Self

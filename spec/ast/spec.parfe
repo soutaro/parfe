@@ -8,7 +8,7 @@ module Parfe
       # A formula or a term
       type node = Quantifier | Sum | Range | Binary | Unary | Comparison | Is | If | Let | Variable | InstanceVariable
         | Call | Post | RubyExpression | Literal | Sequence | Comprehension | Map | Set | Data | Nil | Self | Result
-        | EmptySet
+        | EmptySet | Constant
 
       # `∀ i ∈ 0...xs.size. φ` and `∃ s ∈ shapes. s is Circle`. `kind` is `:forall` or `:exists`.
       data Quantifier(kind :: :exists | :forall, binders :: frozen Array⟨Binder⟩, body :: node, location :: Location)
@@ -118,6 +118,11 @@ module Parfe
       # `Entry(:deposit, amount, memo)`: the value of the `data` with the fields, in the order of its declaration. `type`
       # is the `Types::Name` of the `data`.
       data Data(type :: Types::Name, arguments :: frozen Array⟨node⟩, location :: Location)
+      end
+
+      # `Type` of `Type.union(s, t)`: the class or the module whose method with a formula is called. `type` is its name,
+      # a `Types::Name`.
+      data Constant(type :: Types::Name, location :: Location)
       end
 
       data Nil(location :: Location)
