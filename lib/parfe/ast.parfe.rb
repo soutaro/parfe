@@ -860,6 +860,10 @@ module Parfe
     ::Parfe::AST::DefinitionNode = ::Data.define(:statements, :names, :written, :location); class ::Parfe::AST::DefinitionNode; def initialize(statements:, names:, written: nil, location:) = super(statements: statements, names: names.freeze, written: written, location: location)
     end
 
+    # A frozen `Set` of the elements, in the code of a `DefinitionNode`, as `{a, b}` and `∅` of its formula.
+    ::Parfe::AST::SetNode = ::Data.define(:elements, :location); class ::Parfe::AST::SetNode; def initialize(elements:, location:) = super(elements: elements.freeze, location: location)
+    end
+
     # The body of a method, or the proof of a lemma, in the declarations that the check of another body reads: it is
     # there, and what it is is not read. A walk of the fields of the nodes that comes to it raises.
     ::Parfe::AST::ElidedNode = ::Data.define(:location); class ::Parfe::AST::ElidedNode

@@ -707,9 +707,9 @@ class LinkerTest < Minitest::Test
       ["src/counter.parfeb:13:4: `sum` does not return `if n ≤ 0 then 0 else sum(n - 1) + n`"],
       check(project.("end\n\nclass Reader", other.sub(": n +", ": n + 1 +"))).map { |line| line.sub(/, when.*/, "") }
     )
-    specification = specification.sub("≜ if n ≤ 0", "≜ if n ∈ {0}")
+    specification = specification.sub("≜ if n ≤ 0", "≜ if n.to_s = \"0\"")
     assert_equal(
-      ["spec/counter.parfe:9:6: `Counter#sum` has no implementation, and the Ruby does not have `n ∈ {0}` of its formula"], check(project.())
+      ["spec/counter.parfe:9:6: `Counter#sum` has no implementation, and the Ruby does not have `\"0\"` of its formula"], check(project.())
     )
   end
 

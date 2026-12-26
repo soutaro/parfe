@@ -188,11 +188,64 @@ module Parfe
       end
 
       # The equalities of the assertions with a comprehension, as pairs of the two values, which are sequences where
-      # they are equal
-      def equalities(assertions :: view Array⟨SMT::term⟩) → fresh Array⟨[SMT::term, SMT::term]⟩
+      # they are equal. Two frozen arrays are compared by their elements, one of which is a comprehension, but an array
+      # that a field has, which the assertions say the elements of only, is not where it is `shallow`.
+      def equalities(assertions :: view Array⟨SMT::term⟩, shallow :: bool) → fresh Array⟨[SMT::term, SMT::term]⟩
         let found = new Hash⟨frozen String, [SMT::term, SMT::term]⟩()
-        assertions.each { |assertion| collect_equalities(assertion, found) }
+        let contents = new Hash⟨frozen String, SMT::Apply⟩()
+        assertions.each do |assertion|
+          collect_equalities(assertion, found)
+          collect_contents(assertion, contents)
+        end
+        let values = contents.values.freeze
+        values.each_with_index do |left, index|
+          values.drop(index + 1).each do |right|
+            if (comprehension?(left) || comprehension?(right)) && !(shallow && (field_elements?(left) || field_elements?(right)))
+              found["#{left} #{right}".freeze] = [left, right]
+            end
+          end
+        end
+        pair_parts(assertions, found)
         found.values
+      end
+
+      # The parts of the sequences that are written as others joined, in the same place of as many: two such sequences
+      # are equal where those are, which Z3 finds sooner than that they have the same elements, as `s + [x]` is
+      # `[line(e) | e ∈ entries] + [x]` where `s` is the lines
+      private def pair_parts(assertions :: view Array⟨SMT::term⟩, found :: Hash⟨frozen String, [SMT::term, SMT::term]⟩) → void
+        modifies found
+        let joined = new Hash⟨frozen String, SMT::Apply⟩()
+        assertions.each { |assertion| collect_joined(assertion, joined) }
+        let written = joined.values.freeze
+        written.each do |described|
+          if described.arguments.any? { |part| part.is_a?(SMT::Apply) && @named.key?(part.function) }
+            written.each do |other|
+              if other.arguments.size == described.arguments.size
+                described.arguments.each_with_index do |part, index|
+                  let opposite = other.arguments.fetch(index)
+                  if part.is_a?(SMT::Apply) && @named.key?(part.function) && opposite.is_a?(SMT::Apply) && opposite.function == "seq.of"
+                    found["#{part} #{opposite}".freeze] = [opposite.arguments.fetch(0), SMT.sequence(part)]
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+
+      # The sequences that are written as others joined in the term
+      private def collect_joined(subject :: SMT::term, found :: Hash⟨frozen String, SMT::Apply⟩) → void
+        modifies found
+        decreases subject
+        case subject
+        when SMT::Apply
+          if subject.function == "seq.++" && !variable?(subject)
+            found[subject.to_s.freeze] = subject
+          end
+          subject.arguments.each { |argument| collect_joined(argument, found) }
+        when SMT::Quantifier
+          collect_joined(subject.body, found)
+        end
       end
 
       # The quantifier that says that the two sequences, of the sort `(Seq Value)`, have the same elements
@@ -294,12 +347,41 @@ module Parfe
           let arguments = subject.arguments
           let left = arguments[0]
           let right = arguments[1]
-          if subject.function == "=" && arguments.size == 2 && left && right && (comprehension?(left) || comprehension?(right)) && !variable?(subject)
+          if subject.function == "=" && arguments.size == 2 && left && right && (comprehension?(left) || comprehension?(right)) && !variable?(subject) && !own_elements?(left, right)
             found[subject.to_s.freeze] = [left, right]
           end
           arguments.each { |argument| collect_equalities(argument, found) }
         when SMT::Quantifier
           collect_equalities(subject.body, found)
+        end
+      end
+
+      # Whether the value is the elements of an array that a function reads, as a field of a `data`
+      private def field_elements?(subject :: SMT::Apply) → bool
+        let state = subject.arguments[0]
+        subject.function == "Array#elements" && state.is_a?(SMT::Apply) && state.arguments[0].is_a?(SMT::Apply)
+      end
+
+      # Whether the equality is what a query says of the elements of `(frozen.Array s)`, which are `s`
+      private def own_elements?(left :: SMT::term, right :: SMT::term) → bool
+        let state = left.is_a?(SMT::Apply) ? left.arguments[0] : nil
+        let array = state.is_a?(SMT::Apply) ? state.arguments[0] : nil
+        array.is_a?(SMT::Apply) && array.function == "frozen.Array" && array.arguments[0] == right
+      end
+
+      # The elements of the values `(frozen.Array s)` in the term
+      private def collect_contents(subject :: SMT::term, found :: Hash⟨frozen String, SMT::Apply⟩) → void
+        modifies found
+        decreases subject
+        case subject
+        when SMT::Apply
+          let elements = subject.arguments[0]
+          if subject.function == "frozen.Array" && elements.is_a?(SMT::Apply) && !variable?(subject)
+            found[elements.to_s.freeze] = elements
+          end
+          subject.arguments.each { |argument| collect_contents(argument, found) }
+        when SMT::Quantifier
+          collect_contents(subject.body, found)
         end
       end
 

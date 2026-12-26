@@ -269,9 +269,46 @@ module Parfe
           new AST::Spec::If(condition: condition, then_branch: then_branch, else_branch: else_branch, location: node.location)
         when AST::CallNode
           call(node)
+        when AST::ConstantReadNode, AST::ConstantPathNode
+          let path = constant(node)
+          path ? new AST::Spec::Constant(type: path, location: node.location) : nil
+        when AST::NewNode
+          created(node)
         else
           nil
         end
+      end
+
+      # The name of a class or a module, or nil of a constant of the value of an expression
+      private def constant(node :: AST::ConstantReadNode | AST::ConstantPathNode) → AST::Types::Name?
+        decreases node, 0
+        if node.is_a?(AST::ConstantReadNode)
+          return new AST::Types::Name(path: [node.name], absolute: false, arguments: [], location: node.location)
+        end
+        let parent = node.parent
+        unless parent
+          return new AST::Types::Name(path: [node.name], absolute: true, arguments: [], location: node.location)
+        end
+        let outer = parent.is_a?(AST::ConstantReadNode) || parent.is_a?(AST::ConstantPathNode) ? constant(parent) : nil
+        outer ? outer.with(path: outer.path + [node.name], location: node.location) : nil
+      end
+
+      # A value of a `data` that the code of a formula makes, with the values of its fields in their order
+      private def created(node :: AST::NewNode) → AST::Spec::Data?
+        decreases node, 0
+        let written = node.type
+        unless node.positional && written.is_a?(AST::Types::Name)
+          return nil
+        end
+        let arguments = new Array⟨AST::Spec::node⟩()
+        node.arguments.each do |argument_node|
+          let argument = expression(argument_node)
+          unless argument
+            return nil
+          end
+          arguments << argument
+        end
+        new AST::Spec::Data(type: written, arguments: arguments, location: node.location, created: true)
       end
 
       # `a && b` and `a || b`

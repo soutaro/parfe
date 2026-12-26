@@ -17,8 +17,9 @@ module Parfe
     # The operators of the formulas that are those of Ruby, by the methods that they call
     OPERATORS = { :"=" => :==, :"≠" => :!=, :< => :<, :"≤" => :<=, :> => :>, :"≥" => :>= } :: frozen Hash⟨Symbol, Symbol⟩
 
-    # The operators of two terms or two formulas that the Ruby computes, but the comparisons
-    JOINS = [:"∧", :"∨", :"⇒", :"⇔", :+, :-, :*, :/, :%] :: frozen Array⟨Symbol⟩
+    # The operators of two terms or two formulas that the Ruby computes, but the comparisons. The elements of an array
+    # and the members of a set are the array and the set: `xs->elements + [x]` is `xs + [x]`.
+    JOINS = [:"∧", :"∨", :"⇒", :"⇔", :+, :-, :*, :/, :%, :"∪", :"∩", :"⊆", :"∈", :"∉"] :: frozen Array⟨Symbol⟩
 
     attr_reader :obstacle
 
@@ -114,10 +115,10 @@ module Parfe
           call(nil, node.name, [], location)
         end
       when ::Parfe::AST::Spec::Call
-        if node.model
-          return unwritten(node)
-        end
         let receiver = node.receiver
+        if node.model
+          return receiver && node.name == :elements && node.arguments.empty? ? expression(receiver, locals) : unwritten(node)
+        end
         if receiver.nil?
           @names << node.name
         end
@@ -126,6 +127,14 @@ module Parfe
       when ::Parfe::AST::Spec::Data
         let arguments = node.arguments.map { |argument| expression(argument, locals) }
         new ::Parfe::AST::NewNode(type: node.type, arguments: arguments, block: nil, positional: true, location: location)
+      when ::Parfe::AST::Spec::Sequence
+        new ::Parfe::AST::ArrayNode(elements: node.elements.map { |element| expression(element, locals) }, location: location)
+      when ::Parfe::AST::Spec::Set
+        new ::Parfe::AST::SetNode(elements: node.elements.map { |element| expression(element, locals) }, location: location)
+      when ::Parfe::AST::Spec::EmptySet
+        new ::Parfe::AST::SetNode(elements: [], location: location)
+      when ::Parfe::AST::Spec::Comprehension
+        comprehension(node, locals)
       when ::Parfe::AST::Spec::Constant
         constant(node.type)
       when ::Parfe::AST::Spec::Literal
@@ -187,9 +196,37 @@ module Parfe
         new ::Parfe::AST::OrNode(left: call(left, :!, [], location), right: right, location: location)
       when :"⇔"
         call(left, :==, [right], location)
+      when :"∪"
+        call(left, :|, [right], location)
+      when :"∩"
+        call(left, :&, [right], location)
+      when :"⊆"
+        call(left, :subset?, [right], location)
+      when :"∈"
+        call(right, :include?, [left], location)
+      when :"∉"
+        call(call(right, :include?, [left], location), :!, [], location)
       else
         call(left, node.operator, [right], location)
       end
+    end
+
+    # `[t | x ∈ xs->elements]` is `xs.map { |x| t }`
+    private def comprehension(node :: AST::Spec::Comprehension, locals :: frozen Array⟨Symbol⟩) → AST::node
+      modifies @obstacle, @names
+      decreases node, 0
+      let binder = node.binder
+      let location = node.location
+      let parameter = new ::Parfe::AST::RequiredParameterNode(name: binder.name, name_location: binder.name_location, type: nil, location: binder.name_location)
+      let parameters = new ::Parfe::AST::ParametersNode(
+        requireds: [parameter], optionals: [], rest: nil, keywords: [], keyword_rest: nil, block: nil, location: binder.name_location
+      )
+      let domain = expression(binder.domain, locals)
+      let block = new ::Parfe::AST::BlockNode(parameters: parameters, body: statements(node.body, (locals + [binder.name]).freeze), location: location)
+      new ::Parfe::AST::CallNode(
+        receiver: domain, name: :map, name_location: location, type_arguments: [], type_arguments_location: nil, arguments: [],
+        block: block, safe_navigation: false, location: location
+      )
     end
 
     private def literal(node :: AST::Spec::Literal) → AST::node

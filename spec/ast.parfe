@@ -36,7 +36,7 @@ module Parfe
       | EnsuresNode | ModifiesNode | RaisesNode | DecreasesNode | DivergesNode | KeepsNode | TakesNode | LeavesNode | CallsNode
       | ModelNode | ModelValueNode | MeasureNode | RuleNode | MeasureParameterNode | LemmaNode | LemmaParameterNode
       | ProofLetNode | ProofIfNode | ProofCaseNode | ProofWhenNode | ShowNode | InvariantNode | ConstraintNode | AssertNode | CheckNode | DefinitionNode
-      | ElidedNode
+      | SetNode | ElidedNode
 
     # A target of a multiple assignment, or a parameter of a block, which can take a list too: `|a, (b, c)|`
     type target = LocalVariableTargetNode | MultiTargetNode | RequiredParameterNode
@@ -858,6 +858,10 @@ module Parfe
     # `names` are those that it calls without a receiver. `written` is the empty body of the method in an
     # implementation, which ends with `end`, and nil in a specification.
     data DefinitionNode(statements :: StatementsNode, names :: frozen Array⟨Symbol⟩, written :: StatementsNode?, location :: Location)
+    end
+
+    # A frozen `Set` of the elements, in the code of a `DefinitionNode`, as `{a, b}` and `∅` of its formula.
+    data SetNode(elements :: frozen Array⟨node⟩, location :: Location)
     end
 
     # The body of a method, or the proof of a lemma, in the declarations that the check of another body reads: it is
