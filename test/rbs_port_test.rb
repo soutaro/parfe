@@ -397,6 +397,89 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  # The members and the declarations take the keywords of the gem, and give its results
+  def test_declarations
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~OUTPUT, run_port(<<~'RUBY'))
+      true true false false
+      true false
+      true true
+      () -> bool true true
+      nil private true false
+      true false
+      ["MethodDefinition", "Include", "AttrReader", "Alias"] true true
+      ["_Each[T]", "singleton(Foo)"] [] Baz true
+      false true 1
+      Foo true true true
+      {"declaration":"module","name":"Inner","type_params":[],"members":[{"declaration":"constant","name":"X","type":{"class":"void","location":null},"location":null,"comment":null}],"self_types":[{"name":"_Each","args":[{"class":"variable","name":"T","location":null}],"location":null},{"singleton":true,"name":"Foo","location":null}],"annotations":[],"location":null,"comment":null}
+      true true FrozenError
+    OUTPUT
+      require "json"
+      require "rbs/ast/declarations"
+      include RBS
+      include AST
+
+      name = ->(string) { TypeName.parse(string) }
+      instance = ->(string, *args) { Types::ClassInstance.new(name: name.(string), args: args, location: nil) }
+      variable = Types::Variable.new(name: :T, location: nil)
+      void = Types::Bases::Void.new(location: nil)
+      method_type = MethodType.new(type_params: [], type: Types::Function.empty(variable), block: nil, location: nil)
+      comment = Comment.new(string: "Hello\n", location: nil)
+      pure = Annotation.new(string: "pure", location: nil)
+
+      # A member is equal to another whatever its comment, its annotations, and where it is written
+      overload = Members::MethodDefinition::Overload.new(method_type: method_type, annotations: [pure])
+      definition = Members::MethodDefinition.new(
+        name: :foo, kind: :singleton_instance, overloads: [overload], annotations: [pure], location: nil, comment: comment,
+        overloading: false, visibility: nil
+      )
+      puts "#{definition.instance?} #{definition.singleton?} #{definition.overloading?} #{definition.update(kind: :instance).singleton?}"
+      puts "#{definition == definition.update(comment: nil, annotations: [])} #{definition == definition.update(visibility: :private)}"
+      puts "#{comment == Comment.new(string: "Hello\n", location: nil)} #{pure.eql?(Annotation.new(string: "pure", location: 1))}"
+
+      # The types of a substitution are in the method type of an overload, and one that has none gives the overload
+      bool = Substitution.build([:T], [Types::Bases::Bool.new(location: nil)])
+      puts "#{overload.sub(bool).method_type} #{overload.sub(bool).annotations == [pure]} #{overload.sub(Substitution.new).equal?(overload)}"
+
+      reader = Members::AttrReader.new(name: :size, type: void, ivar_name: false, kind: :instance, annotations: [], location: nil, comment: nil)
+      mixin = Members::Include.new(name: name.("Comparable"), args: [], annotations: [], location: nil, comment: nil)
+      method_alias = Members::Alias.new(new_name: :bar, old_name: :foo, kind: :singleton, annotations: [], location: nil, comment: nil)
+      puts "#{reader.visibility.inspect} #{reader.update(visibility: :private).visibility} #{method_alias.singleton?} #{method_alias.instance?}"
+      puts "#{Members::Public.new(location: nil) == Members::Public.new(location: 1)} #{Members::Public.new(location: nil) == Members::Private.new(location: nil)}"
+
+      # A declaration gives its members, its declarations, and its mixins, also without a block
+      constant = Declarations::Constant.new(name: name.("X"), type: void, location: nil, comment: nil, annotations: nil)
+      inner = Declarations::Module.new(
+        name: name.("Inner"), type_params: [], members: [constant], annotations: [], location: nil, comment: nil,
+        self_types: [
+          Declarations::Module::Self.new(name: name.("_Each"), args: [variable], location: nil),
+          Declarations::Module::SingletonSelf.new(name: name.("Foo"), location: nil)
+        ]
+      )
+      klass = Declarations::Class.new(
+        name: name.("Foo"), type_params: [], super_class: Declarations::Class::Super.new(name: name.("Bar"), args: [], location: nil),
+        members: [definition, inner, mixin, reader, method_alias], annotations: [pure], location: nil, comment: comment
+      )
+      puts "#{klass.each_member.map { |member| member.class.name.split("::").last }} #{klass.each_decl.to_a == [inner]} #{klass.each_mixin.to_a == [mixin]}"
+      puts "#{inner.self_types.map(&:to_s)} #{constant.annotations} #{klass.update(name: name.("Baz")).name} #{klass == klass.update(comment: nil)}"
+      puts "#{klass == klass.update(members: [definition])} #{klass.hash == klass.update(location: 1).hash} #{{ klass => 1 }[klass.update(annotations: [])]}"
+
+      # `new` of an alias takes the old name as it is written where it is not given
+      class_alias = Declarations::ClassAlias.new(new_name: name.("A"), old_name: name.("Foo"), location: nil, comment: nil)
+      puts "#{class_alias.unresolved_old_name} #{class_alias.is_a?(Declarations::AliasDecl)} #{class_alias.is_a?(Declarations::Base)} #{definition.is_a?(Members::Base)}"
+      puts JSON.generate(inner)
+
+      # A declaration does not change after it is made
+      error = begin
+        klass.members << constant
+      rescue FrozenError => e
+        e.class
+      end
+      puts "#{klass.frozen?} #{klass.members.frozen?} #{error}"
+    RUBY
+  end
+
   private
 
   def run_parfe(command)

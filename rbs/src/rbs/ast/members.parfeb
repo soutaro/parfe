@@ -1,0 +1,310 @@
+# shareable_constant_value: literal
+
+module RBS
+  module AST
+    import Substitution::value
+
+    module Members
+      module Base
+      end
+
+      class MethodDefinition
+        class Overload
+          def ==(other)
+            case other
+            when Overload then other.method_type == method_type && other.annotations == annotations
+            else
+              false
+            end
+          end
+
+          def eql?(other)
+            self == other
+          end
+
+          def hash
+            method_type.hash ^ annotations.hash
+          end
+
+          def sub(s)
+            if s.empty?
+              assert substituted_method_type(method_type, method_type, value(s))
+                by same_method_type(method_type, value(s))
+              return self
+            end
+            new Overload(method_type: method_type.sub(s), annotations: annotations)
+          end
+        end
+
+        def ==(other)
+          case other
+          when MethodDefinition
+            other.name == name && other.kind == kind && other.overloads == overloads && other.overloading == overloading && other.visibility == visibility
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          name.hash ^ kind.hash ^ overloads.hash ^ overloading.hash ^ visibility.hash
+        end
+
+        def instance?
+          kind == :instance || kind == :singleton_instance
+        end
+
+        def singleton?
+          kind == :singleton || kind == :singleton_instance
+        end
+
+        def overloading?
+          overloading
+        end
+      end
+
+      module Var
+      end
+
+      class InstanceVariable
+        def ==(other)
+          case other
+          when InstanceVariable then other.name == name && other.type == self.type
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          name.hash ^ self.type.hash
+        end
+      end
+
+      class ClassInstanceVariable
+        def ==(other)
+          case other
+          when ClassInstanceVariable then other.name == name && other.type == self.type
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          name.hash ^ self.type.hash
+        end
+      end
+
+      class ClassVariable
+        def ==(other)
+          case other
+          when ClassVariable then other.name == name && other.type == self.type
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          name.hash ^ self.type.hash
+        end
+      end
+
+      module Mixin
+      end
+
+      class Include
+        def ==(other)
+          case other
+          when Include then other.name == name && other.args == args
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          name.hash ^ args.hash
+        end
+      end
+
+      class Extend
+        def ==(other)
+          case other
+          when Extend then other.name == name && other.args == args
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          name.hash ^ args.hash
+        end
+      end
+
+      class Prepend
+        def ==(other)
+          case other
+          when Prepend then other.name == name && other.args == args
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          name.hash ^ args.hash
+        end
+      end
+
+      module Attribute
+      end
+
+      class AttrReader
+        def ==(other)
+          case other
+          when AttrReader
+            other.name == name && other.type == self.type && other.ivar_name == ivar_name && other.kind == kind && other.visibility == visibility
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          name.hash ^ self.type.hash ^ ivar_name.hash ^ kind.hash ^ visibility.hash
+        end
+      end
+
+      class AttrAccessor
+        def ==(other)
+          case other
+          when AttrAccessor
+            other.name == name && other.type == self.type && other.ivar_name == ivar_name && other.kind == kind && other.visibility == visibility
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          name.hash ^ self.type.hash ^ ivar_name.hash ^ kind.hash ^ visibility.hash
+        end
+      end
+
+      class AttrWriter
+        def ==(other)
+          case other
+          when AttrWriter
+            other.name == name && other.type == self.type && other.ivar_name == ivar_name && other.kind == kind && other.visibility == visibility
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          name.hash ^ self.type.hash ^ ivar_name.hash ^ kind.hash ^ visibility.hash
+        end
+      end
+
+      module LocationOnly
+      end
+
+      class Public
+        def ==(other)
+          case other
+          when Public then true
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          Public.hash
+        end
+      end
+
+      class Private
+        def ==(other)
+          case other
+          when Private then true
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          Private.hash
+        end
+      end
+
+      class Alias
+        def ==(other)
+          case other
+          when Alias
+            other.new_name == new_name && other.old_name == old_name && other.kind == kind
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          new_name.hash ^ old_name.hash ^ kind.hash
+        end
+
+        def instance?
+          kind == :instance
+        end
+
+        def singleton?
+          kind == :singleton
+        end
+      end
+    end
+  end
+end

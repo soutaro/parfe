@@ -1,10 +1,16 @@
-# The classes of the gem that are not ported, of which the port knows the names only
+# The classes of the gem that the port names and does not have
 extern
   module RBS
     # A range of a buffer, which the parser of the extension of the gem makes
     class Location
       # The characters of the buffer from `start_pos` to `end_pos`
       def initialize(buffer :: Buffer, start_pos :: Integer, end_pos :: Integer) → void
+
+      def buffer → Buffer
+
+      def start_pos → Integer
+
+      def end_pos → Integer
     end
   end
 end

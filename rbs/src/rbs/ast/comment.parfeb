@@ -1,0 +1,50 @@
+# shareable_constant_value: literal
+
+module RBS
+  module AST
+    class Comment
+      var @string :: String?
+      let @location :: Location?
+
+      attr_reader :location
+
+      def initialize(string: nil, location:)
+        @string = string
+        @location = location
+      end
+
+      def string
+        @string ||= string_from_location
+      end
+
+      def ==(other)
+        case other
+        when Comment then other.string == string
+        else
+          false
+        end
+      end
+
+      def eql?(other)
+        self == other
+      end
+
+      def hash
+        Comment.hash ^ string.hash
+      end
+
+      private def string_from_location → String
+        let loc = @location || raise("Comment#string requires a location when no string is given")
+        let source = loc.buffer.top_buffer.content[loc.start_pos...loc.end_pos] || raise
+        text(source)
+      end
+
+      # The lines of a comment, each without the spaces before its `#`, the `#`, and a space after it
+      private def text(source :: view String) → fresh String
+        source.lines.map do |line|
+          line.lstrip.delete_prefix("#").delete_prefix(" ").sub(/\r?\n\z/, "") + "\n"
+        end.join
+      end
+    end
+  end
+end

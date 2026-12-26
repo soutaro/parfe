@@ -1,0 +1,328 @@
+module RBS
+  module AST
+    import Substitution::value
+
+    # What a class, a module, or an interface is written with, but for the declarations in it
+    module Members
+      type t =
+        MethodDefinition
+        | InstanceVariable
+        | ClassInstanceVariable
+        | ClassVariable
+        | Include
+        | Extend
+        | Prepend
+        | AttrReader
+        | AttrWriter
+        | AttrAccessor
+        | Public
+        | Private
+        | Alias
+
+      type visibility = :public | :private
+
+      # Each member is one
+      module Base
+      end
+
+      # The definition of a method, as `def self?.foo: () -> void | ...`
+      data MethodDefinition(
+        name :: Symbol,
+        kind :: MethodDefinition::kind,
+        overloads :: frozen Array⟨MethodDefinition::Overload⟩,
+        annotations :: frozen Array⟨Annotation⟩,
+        location :: Location?,
+        comment :: Comment?,
+        overloading :: bool,
+        visibility :: visibility?
+      )
+        mix Base
+
+        # Of the objects, of the class or the module itself, or of both, as `self?.`
+        type kind = :instance | :singleton | :singleton_instance
+
+        # One of the method types of a definition, with its annotations
+        data Overload(method_type :: MethodType, annotations :: frozen Array⟨Annotation⟩)
+          # Two overloads are equal where their method types and their annotations are
+          override def ==(other :: unknown) → bool
+
+          override def eql?(other :: unknown) → bool
+
+          override def hash → Integer
+
+          # The overload with the types of the substitution in its method type, for the type variables that are not
+          # the type parameters of the method type
+          def sub(s :: Substitution) → Overload
+            ensures result.annotations = annotations
+            ensures substituted_method_type(method_type, result.method_type, value(s))
+        end
+
+        # Two definitions are equal where their names, kinds, overloads, and visibilities are, and both are
+        # `overloading` or neither is: wherever they are written, and whatever their comments and annotations
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+
+        def instance? → bool ≜ kind = :instance ∨ kind = :singleton_instance
+
+        def singleton? → bool ≜ kind = :singleton ∨ kind = :singleton_instance
+
+        # Whether the definition adds its overloads to those of the method that is there, as `| ...` says
+        def overloading? → bool ≜ overloading
+      end
+
+      # A variable: its name and its type
+      module Var
+        self :: InstanceVariable | ClassInstanceVariable | ClassVariable
+      end
+
+      # An instance variable of the objects, as `@name: String`
+      data InstanceVariable(
+        name :: Symbol,
+        type :: Types::t,
+        location :: Location?,
+        comment :: Comment?
+      )
+        mix Base
+        mix Var
+
+        # Two of them are equal where their names and their types are
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+      end
+
+      # An instance variable of the class or the module itself, as `self.@count: Integer`
+      data ClassInstanceVariable(
+        name :: Symbol,
+        type :: Types::t,
+        location :: Location?,
+        comment :: Comment?
+      )
+        mix Base
+        mix Var
+
+        # Two of them are equal where their names and their types are
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+      end
+
+      # A class variable, as `@@count: Integer`
+      data ClassVariable(
+        name :: Symbol,
+        type :: Types::t,
+        location :: Location?,
+        comment :: Comment?
+      )
+        mix Base
+        mix Var
+
+        # Two of them are equal where their names and their types are
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+      end
+
+      # A module that is mixed in, with its type arguments
+      module Mixin
+        self :: Include | Extend | Prepend
+      end
+
+      # `include Foo[String]`
+      data Include(
+        name :: TypeName,
+        args :: frozen Array⟨Types::t⟩,
+        annotations :: frozen Array⟨Annotation⟩,
+        location :: Location?,
+        comment :: Comment?
+      )
+        mix Base
+        mix Mixin
+
+        # Two of them are equal where their names and their type arguments are
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+      end
+
+      # `extend Foo[String]`
+      data Extend(
+        name :: TypeName,
+        args :: frozen Array⟨Types::t⟩,
+        annotations :: frozen Array⟨Annotation⟩,
+        location :: Location?,
+        comment :: Comment?
+      )
+        mix Base
+        mix Mixin
+
+        # Two of them are equal where their names and their type arguments are
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+      end
+
+      # `prepend Foo[String]`
+      data Prepend(
+        name :: TypeName,
+        args :: frozen Array⟨Types::t⟩,
+        annotations :: frozen Array⟨Annotation⟩,
+        location :: Location?,
+        comment :: Comment?
+      )
+        mix Base
+        mix Mixin
+
+        # Two of them are equal where their names and their type arguments are
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+      end
+
+      # An attribute: its name, its type, and the instance variable that keeps it, which is nil where it has the name
+      # of the attribute, and false where there is none
+      module Attribute
+        self :: AttrReader | AttrAccessor | AttrWriter
+
+        type kind = :instance | :singleton
+      end
+
+      # `attr_reader name: String`
+      data AttrReader(
+        name :: Symbol,
+        type :: Types::t,
+        ivar_name :: Symbol | false | nil,
+        kind :: Attribute::kind,
+        annotations :: frozen Array⟨Annotation⟩,
+        location :: Location?,
+        comment :: Comment?,
+        visibility :: visibility?
+      )
+        mix Base
+        mix Attribute
+
+        # Two of them are equal where their names, types, instance variables, kinds, and visibilities are
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+      end
+
+      # `attr_accessor name: String`
+      data AttrAccessor(
+        name :: Symbol,
+        type :: Types::t,
+        ivar_name :: Symbol | false | nil,
+        kind :: Attribute::kind,
+        annotations :: frozen Array⟨Annotation⟩,
+        location :: Location?,
+        comment :: Comment?,
+        visibility :: visibility?
+      )
+        mix Base
+        mix Attribute
+
+        # Two of them are equal where their names, types, instance variables, kinds, and visibilities are
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+      end
+
+      # `attr_writer name: String`
+      data AttrWriter(
+        name :: Symbol,
+        type :: Types::t,
+        ivar_name :: Symbol | false | nil,
+        kind :: Attribute::kind,
+        annotations :: frozen Array⟨Annotation⟩,
+        location :: Location?,
+        comment :: Comment?,
+        visibility :: visibility?
+      )
+        mix Base
+        mix Attribute
+
+        # Two of them are equal where their names, types, instance variables, kinds, and visibilities are
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+      end
+
+      # A member that is written with no name
+      module LocationOnly
+        self :: Public | Private
+      end
+
+      # `public`, of the members after it
+      data Public(location :: Location?)
+        mix Base
+        mix LocationOnly
+
+        # Two of them are equal
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+      end
+
+      # `private`, of the members after it
+      data Private(location :: Location?)
+        mix Base
+        mix LocationOnly
+
+        # Two of them are equal
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+      end
+
+      # Another name of a method, as `alias self.foo self.bar`
+      data Alias(
+        new_name :: Symbol,
+        old_name :: Symbol,
+        kind :: Alias::kind,
+        annotations :: frozen Array⟨Annotation⟩,
+        location :: Location?,
+        comment :: Comment?
+      )
+        mix Base
+
+        type kind = :instance | :singleton
+
+        # Two of them are equal where their names and their kinds are
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+
+        def instance? → bool ≜ kind = :instance
+
+        def singleton? → bool ≜ kind = :singleton
+      end
+    end
+  end
+end

@@ -1,0 +1,23 @@
+module RBS
+  module AST
+    # The comment of a declaration or of a member
+    class Comment
+      def location → Location?
+
+      # A comment of the string, or of the lines of the location
+      def initialize(string: nil :: String?, location: :: Location?) → void
+        ensures self.location′ = location
+
+      # The text of the comment: the string that it is made of, or the lines of its location without their `#` and the
+      # space after it, which are read where they are first asked for, and kept
+      trusted def string → String
+
+      # Two comments are equal where their texts are
+      override def ==(other :: unknown) → bool
+
+      override def eql?(other :: unknown) → bool
+
+      override def hash → Integer
+    end
+  end
+end
