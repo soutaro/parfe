@@ -1,0 +1,240 @@
+# shareable_constant_value: literal
+
+module Parfe
+  # The body of a method that is written by its formula only, `def depth → Integer ≜ if self is Leaf then 1 else …`: the
+  # code that computes the formula, whose nodes are at the locations of the formula. The type checker checks it as the
+  # body of any method, and proves that it returns what the formula is, so nothing is trusted here.
+  #
+  # The Ruby does not have the models, the measures, the values of the specifications, as `seq⟨T⟩`, the quantifiers, and
+  # the sums. A name alone that is not a parameter or a `let` is a method of `self`, and the type checker reports one
+  # that is a model or a measure.
+  class FormulaBody
+    # The first part of the formula that no code computes
+    var @obstacle :: AST::Spec::node?
+    # The names that are called without a receiver
+    let @names :: own Array⟨Symbol⟩
+
+    # The operators of the formulas that are those of Ruby, by the methods that they call
+    OPERATORS = { :"=" => :==, :"≠" => :!=, :< => :<, :"≤" => :<=, :> => :>, :"≥" => :>= } :: frozen Hash⟨Symbol, Symbol⟩
+
+    # The operators of two terms or two formulas that the Ruby computes, but the comparisons
+    JOINS = [:"∧", :"∨", :"⇒", :"⇔", :+, :-, :*, :/, :%] :: frozen Array⟨Symbol⟩
+
+    attr_reader :obstacle
+
+    # The definition of a method with the parameters by the formula, or nil where no code computes it. `written` is the
+    # empty body that the method has in an implementation.
+    def self.define(parameters :: AST::ParametersNode?, formula :: AST::Spec::node, written :: AST::StatementsNode?) → AST::DefinitionNode?
+      let writer = new ::Parfe::FormulaBody()
+      let body = writer.statements(formula, ::Parfe::FormulaBody.parameter_names(parameters))
+      writer.obstacle ? nil : new ::Parfe::AST::DefinitionNode(statements: body, names: writer.names, written: written, location: formula.location)
+    end
+
+    # The part of the formula that no code computes, of a method that has no body for it
+    def self.obstacle(parameters :: AST::ParametersNode?, formula :: AST::Spec::node) → AST::Spec::node?
+      let writer = new ::Parfe::FormulaBody()
+      writer.statements(formula, ::Parfe::FormulaBody.parameter_names(parameters))
+      writer.obstacle
+    end
+
+    def self.parameter_names(parameters :: AST::ParametersNode?) → frozen Array⟨Symbol⟩
+      unless parameters
+        return []
+      end
+      let names = new Array⟨Symbol⟩()
+      parameters.requireds.each do |parameter|
+        if parameter.is_a?(::Parfe::AST::RequiredParameterNode)
+          names << parameter.name
+        end
+      end
+      parameters.optionals.each { |parameter| names << parameter.name }
+      parameters.keywords.each { |parameter| names << parameter.name }
+      names
+    end
+
+    def initialize → void
+      @obstacle = nil
+      @names = new Array()
+    end
+
+    def names → fresh Array⟨Symbol⟩
+      @names.uniq
+    end
+
+    # The code of a term that is the body of a method or a branch of `if`: `let` is a statement before it
+    def statements(node :: AST::Spec::node, locals :: frozen Array⟨Symbol⟩) → AST::StatementsNode
+      modifies @obstacle, @names
+      decreases node, 2
+      if node.is_a?(::Parfe::AST::Spec::Let)
+        declarations(node, locals)
+      else
+        new ::Parfe::AST::StatementsNode(body: [expression(node, locals)], location: node.location)
+      end
+    end
+
+    private def declarations(node :: AST::Spec::Let, locals :: frozen Array⟨Symbol⟩) → AST::StatementsNode
+      modifies @obstacle, @names
+      decreases node, 0
+      let declaration = new ::Parfe::AST::LocalVariableDeclarationNode(
+        kind: :let,
+        target: new ::Parfe::AST::LocalVariableTargetNode(name: node.name, location: node.name_location),
+        value: expression(node.value, locals),
+        location: node.location
+      ) :: AST::node
+      let rest = statements(node.body, (locals + [node.name]).freeze)
+      new ::Parfe::AST::StatementsNode(body: [declaration] + rest.body, location: node.location)
+    end
+
+    private def expression(node :: AST::Spec::node, locals :: frozen Array⟨Symbol⟩) → AST::node
+      modifies @obstacle, @names
+      decreases node, 1
+      let location = node.location
+      case node
+      when ::Parfe::AST::Spec::If
+        conditional(node, locals)
+      when ::Parfe::AST::Spec::Let
+        new ::Parfe::AST::ParenthesesNode(body: declarations(node, locals), location: location)
+      when ::Parfe::AST::Spec::Comparison
+        comparison(node, locals)
+      when ::Parfe::AST::Spec::Binary
+        binary(node, locals)
+      when ::Parfe::AST::Spec::Unary
+        call(expression(node.operand, locals), node.operator == :- ? :-@ : :!, [], location)
+      when ::Parfe::AST::Spec::Is
+        if node.type.arguments.empty?
+          call(expression(node.subject, locals), :is_a?, [constant(node.type)], location)
+        else
+          unwritten(node)
+        end
+      when ::Parfe::AST::Spec::Variable
+        if locals.include?(node.name)
+          new ::Parfe::AST::LocalVariableReadNode(name: node.name, location: location)
+        else
+          @names << node.name
+          call(nil, node.name, [], location)
+        end
+      when ::Parfe::AST::Spec::Call
+        if node.model
+          return unwritten(node)
+        end
+        let receiver = node.receiver
+        if receiver.nil?
+          @names << node.name
+        end
+        let called = receiver ? expression(receiver, locals) : nil
+        call(called, node.name, node.arguments.map { |argument| expression(argument, locals) }, location)
+      when ::Parfe::AST::Spec::Data
+        let arguments = node.arguments.map { |argument| expression(argument, locals) }
+        new ::Parfe::AST::NewNode(type: node.type, arguments: arguments, block: nil, positional: true, location: location)
+      when ::Parfe::AST::Spec::Constant
+        constant(node.type)
+      when ::Parfe::AST::Spec::Literal
+        literal(node)
+      when ::Parfe::AST::Spec::Nil
+        new ::Parfe::AST::NilNode(location: location)
+      when ::Parfe::AST::Spec::Self
+        new ::Parfe::AST::SelfNode(location: location)
+      else
+        unwritten(node)
+      end
+    end
+
+    private def conditional(node :: AST::Spec::If, locals :: frozen Array⟨Symbol⟩) → AST::IfNode
+      modifies @obstacle, @names
+      decreases node, 0
+      let condition = expression(node.condition, locals)
+      let branch = statements(node.then_branch, locals)
+      let other = node.else_branch
+      let subsequent =
+        if other.is_a?(::Parfe::AST::Spec::If)
+          conditional(other, locals)
+        else
+          new ::Parfe::AST::ElseNode(statements: statements(other, locals), location: other.location)
+        end
+      new ::Parfe::AST::IfNode(predicate: condition, statements: branch, subsequent: subsequent, location: node.location)
+    end
+
+    # `a ≤ b < c` is `a <= b && b < c`
+    private def comparison(node :: AST::Spec::Comparison, locals :: frozen Array⟨Symbol⟩) → AST::node
+      modifies @obstacle, @names
+      decreases node, 0
+      let operands = node.operands.map { |operand| expression(operand, locals) }
+      let compared = node.operators.each_with_index.map do |operator, index|
+        let name = ::Parfe::FormulaBody::OPERATORS[operator]
+        if name.nil?
+          @obstacle ||= node
+        end
+        call(operands.fetch(index), name || :==, [operands.fetch(index + 1)], node.location)
+      end
+      compared.drop(1).reduce(compared.fetch(0) :: AST::node) { |left, right| new ::Parfe::AST::AndNode(left: left, right: right, location: node.location) }
+    end
+
+    private def binary(node :: AST::Spec::Binary, locals :: frozen Array⟨Symbol⟩) → AST::node
+      modifies @obstacle, @names
+      decreases node, 0
+      unless ::Parfe::FormulaBody::JOINS.include?(node.operator)
+        return unwritten(node)
+      end
+      let left = expression(node.left, locals)
+      let right = expression(node.right, locals)
+      let location = node.location
+      case node.operator
+      when :"∧"
+        new ::Parfe::AST::AndNode(left: left, right: right, location: location)
+      when :"∨"
+        new ::Parfe::AST::OrNode(left: left, right: right, location: location)
+      when :"⇒"
+        new ::Parfe::AST::OrNode(left: call(left, :!, [], location), right: right, location: location)
+      when :"⇔"
+        call(left, :==, [right], location)
+      else
+        call(left, node.operator, [right], location)
+      end
+    end
+
+    private def literal(node :: AST::Spec::Literal) → AST::node
+      modifies @obstacle
+      let value = node.value
+      let location = node.location
+      case value
+      when Integer
+        new ::Parfe::AST::IntegerNode(value: value, location: location)
+      when Symbol
+        new ::Parfe::AST::SymbolNode(value: value, location: location)
+      when true
+        new ::Parfe::AST::TrueNode(location: location)
+      when false
+        new ::Parfe::AST::FalseNode(location: location)
+      else
+        # A literal of a text, which is not a string
+        unwritten(node)
+      end
+    end
+
+    private def constant(node :: AST::Types::Name) → AST::ConstantPathNode | AST::ConstantReadNode
+      let first = node.path.fetch(0)
+      let start =
+        if node.absolute
+          new ::Parfe::AST::ConstantPathNode(parent: nil, name: first, location: node.location)
+        else
+          new ::Parfe::AST::ConstantReadNode(name: first, location: node.location)
+        end
+      node.path.drop(1).reduce(start :: AST::ConstantPathNode | AST::ConstantReadNode) do |parent, name|
+        new ::Parfe::AST::ConstantPathNode(parent: parent, name: name, location: node.location)
+      end
+    end
+
+    private def call(receiver :: AST::node?, name :: Symbol, arguments :: frozen Array⟨AST::node⟩, location :: Location) → AST::CallNode
+      new ::Parfe::AST::CallNode(
+        receiver: receiver, name: name, name_location: location, type_arguments: [], type_arguments_location: nil, arguments: arguments,
+        block: nil, safe_navigation: false, location: location
+      )
+    end
+
+    private def unwritten(node :: AST::Spec::node) → AST::NilNode
+      modifies @obstacle
+      @obstacle ||= node
+      new ::Parfe::AST::NilNode(location: node.location)
+    end
+  end
+end

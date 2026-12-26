@@ -986,6 +986,22 @@ module Parfe
         @declared.keys
       end
 
+      # Why a method that no implementation has is not written by its formula, for the error, or nil of one that is
+      private def unwritten(node, path); path.freeze
+
+        formula = node.formula
+        unless formula
+          return "".freeze.dup
+        end
+        body = node.body
+        unless body.is_a?(::Parfe::AST::DefinitionNode)
+          obstacle = ::Parfe::FormulaBody.obstacle(node.parameters, formula)
+          return obstacle ? ", and the Ruby does not have `#{obstacle.location.text}` of its formula" : "".freeze.dup
+        end
+        name = body.names.find { |called| @declared[(path.first(path.size - 2) + [:model, called].freeze).freeze].is_a?(::Parfe::AST::ModelNode) }
+        name ? ", and the Ruby does not have the model `#{name}` of its formula" : nil
+      end
+
       # The methods of the specifications that are not implemented, but the abstract ones, and the models that no
       # instance variable is given to
       def missing
@@ -1004,7 +1020,10 @@ module Parfe
           path = paths.fetch(index)
           node = @declared[path]
           if node.is_a?(::Parfe::AST::DefNode) && !@found[path] && node.modifier != :abstract
-            methods << ::Parfe::Diagnostic.new(message: "`#{::Parfe::Linker::Names.method_name(path.first(path.size - 2), node)}` has no implementation", location: node.name_location)
+            reason = unwritten(node, path)
+            if reason
+              methods << ::Parfe::Diagnostic.new(message: "`#{::Parfe::Linker::Names.method_name(path.first(path.size - 2), node)}` has no implementation#{reason}", location: node.name_location)
+            end
           elsif node.is_a?(::Parfe::AST::ModelNode) && !@models[path]
             models << ::Parfe::Diagnostic.new(
               message: "the model `#{node.name}` of `#{path.first(path.size - 2).join("::".freeze)}` has no instance variable: write `model #{node.name} = @#{node.name}` in the implementation",

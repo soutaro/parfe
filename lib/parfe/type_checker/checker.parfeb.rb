@@ -1157,9 +1157,7 @@ module Parfe
           return
         end
         modifier = node.modifier
-        if node.singleton
-          error("`self.#{node.name}` is a method of the class, which does not have a formula yet", formula.location)
-        elsif !found.unchanging?
+        if !found.unchanging?
           error("`#{node.name}` has `modifies`, and a method with a formula changes nothing", formula.location)
         elsif modifier == :overridable || modifier == :abstract || modifier == :override
           error("`#{node.name}` is `#{modifier}`, and a method with a formula is one that no class overrides", formula.location)
@@ -1244,7 +1242,8 @@ module Parfe
 
         class_name = context.class_name
         definition = class_name ? @definitions.class_definition(class_name) : nil
-        method_body = node.body
+        written = node.body
+        method_body = written.is_a?(::Parfe::AST::DefinitionNode) ? written.statements : written
         unless definition && method_body
           return
         end
@@ -1297,14 +1296,20 @@ module Parfe
           raised: raised,
           frame: frame
         )
+        # The code of a formula has the errors of the formula, which are reported once
+        defining = written.is_a?(::Parfe::AST::DefinitionNode)
+        count = @diagnostics.size
         entered = enter(frame, default_values(node.parameters, method_type, locals, inner))
+        if defining && @diagnostics.size > count
+          return
+        end
         typed =
           if return_type.is_a?(::Parfe::TypeChecker::Types::Void)
             body_statements(method_body, entered, inner, nil)
           else
             body_statements(method_body, entered, inner, return_type)
           end
-        unless typed.type.is_a?(::Parfe::TypeChecker::Types::Bottom)
+        unless typed.type.is_a?(::Parfe::TypeChecker::Types::Bottom) || (defining && @diagnostics.size > count)
           check_exit(frame, typed.locals, typed.value, exit_location(node, method_body))
         end
         # A method declares the checked exceptions it raises
@@ -4043,8 +4048,21 @@ module Parfe
             left_type = given(left_type, :view)
           end
         end
-        returned = ::Parfe::TypeChecker::Typed.new(type: left_type, locals: left_locals, value: left.value || simple_value(node.left, locals))
+        returned = ::Parfe::TypeChecker::Typed.new(type: left_type, locals: left_locals, value: left.value || simple_value(node.left, locals) || only_value(left_type))
         branches(returned, right)
+      end
+
+      # The value of a type that has one only: `true` is what `a && b || c` returns where its left side is true
+      private def only_value(subject)
+        case subject
+        when ::Parfe::TypeChecker::Types::Nil
+          @verifier.nil_value
+        when ::Parfe::TypeChecker::Types::Literal
+          value = subject.value
+          value == true ? @verifier.true_value : (value == false ? @verifier.false_value : nil)
+        else
+          nil
+        end
       end
 
       # Without `nil` and `false`
@@ -4705,7 +4723,12 @@ module Parfe
           end
         end
         unless missing.empty?
-          report_missing_method(missing, name, receiver_type, name_location)
+          absent = receiver.nil? ? unwritten_name(name, receiver_type, context) : nil
+          if absent
+            error(absent, name_location)
+          else
+            report_missing_method(missing, name, receiver_type, name_location)
+          end
         end
         if !missing.empty? || found.empty?
           return ::Parfe::TypeChecker::Typed.new(type: invalid, locals: synthesize_arguments(arguments, block, locals, context))
@@ -4891,6 +4914,24 @@ module Parfe
         end
         element = ::Parfe::TypeChecker::Types.union(members(method_type.return_type).reject { |member| member.is_a?(::Parfe::TypeChecker::Types::Nil) })
         bind_receiver(read_arguments(foreign ? ::Parfe::TypeChecker::Types.read(element) : element, seen_arguments(found.mapping, receiver_type, foreign), [].freeze), receiver_type)
+      end
+
+      # The error of a name of the formula that a method is written by, which only the specifications have
+      private def unwritten_name(name, receiver_type, context)
+
+        frame = context.frame
+        unless frame && frame.node.body.is_a?(::Parfe::AST::DefinitionNode)
+          return nil
+        end
+        kind =
+          if @verifier.model_accessor(receiver_type, name)
+            "a model".freeze
+          elsif @definitions.resolve_measure(name, context.scopes)
+            "a measure".freeze
+          else
+            nil
+          end
+        kind ? "`#{name}` is #{kind}, which the Ruby does not have: write the body of `#{frame.node.name}` in the implementation" : nil
       end
 
       # One error for the members of the receiver without the method
@@ -5966,13 +6007,14 @@ module Parfe
         unless resolved_instance && definition
           return ::Parfe::TypeChecker::Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
         end
+        arguments = node.positional && definition.kind == :data ? named_fields(node, definition) : node.arguments
         if definition.kind == :module || definition.kind == :interface
           error("`#{resolved_instance}` is a #{definition.kind}, which has no instances", type_node.location)
-          return ::Parfe::TypeChecker::Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
+          return ::Parfe::TypeChecker::Typed.new(type: invalid, locals: synthesize_arguments(arguments, node.block, locals, context))
         end
         if resolved_instance.name == [:Ractor].freeze
           error("a Ractor is created by `ractor […] { … }`, whose body sees only the variables that it lists".freeze, type_node.location)
-          return ::Parfe::TypeChecker::Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
+          return ::Parfe::TypeChecker::Typed.new(type: invalid, locals: synthesize_arguments(arguments, node.block, locals, context))
         end
         if definition.private_new && context.class_name != definition.name
           error("`#{resolved_instance}` has `private new`, and is created only in its methods", type_node.location)
@@ -6003,12 +6045,12 @@ module Parfe
           undeclared = undeclared_initialize(receiver)
           if undeclared
             error("`#{undeclared.join("::".freeze)}` does not declare `initialize`, which `new` calls: declare it in `extern`", type_node.location)
-            return ::Parfe::TypeChecker::Typed.new(type: receiver.with(ownership: :fresh), locals: synthesize_arguments(node.arguments, node.block, locals, context))
+            return ::Parfe::TypeChecker::Typed.new(type: receiver.with(ownership: :fresh), locals: synthesize_arguments(arguments, node.block, locals, context))
           end
           # A class without `initialize` has the one of `BasicObject`, which takes no arguments
           parameters = ::Parfe::TypeChecker::Parameters.new(requireds: [].freeze, optionals: [].freeze, rest: nil, required_keywords: {}.freeze, optional_keywords: {}.freeze, keyword_rest: nil)
           implicit = ::Parfe::TypeChecker::MethodType.new(type_parameters: inferring, parameters: parameters, block: nil, return_type: created, raises: [].freeze)
-          called = check_arguments(:new, implicit, {}.freeze, receiver, node.arguments, nil, node.block, type_node.location, node.location, locals, context, expected, true, true)
+          called = check_arguments(:new, implicit, {}.freeze, receiver, arguments, nil, node.block, type_node.location, node.location, locals, context, expected, true, true)
           called_type = called.type
           created_type = called_type.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? called_type.with(ownership: :fresh) : called_type
           name = @values.fresh("new".freeze, created_type)
@@ -6022,13 +6064,26 @@ module Parfe
         # The block runs while `initialize` does
         during = node.block ? during_call([[receiver, found.method].freeze].freeze, nil, nil, locals, context).with(keeps: creation_reads_self?(found.method, context)) : nil
         called = check_arguments(
-          :new, constructor, found.mapping, receiver, node.arguments, nil, node.block, type_node.location, node.location, locals,
+          :new, constructor, found.mapping, receiver, arguments, nil, node.block, type_node.location, node.location, locals,
           during ? context.with(during: during) : context, expected, true, true, freezing: freezing_method?(found.method)
         )
         new_object(
-          found.method, definition, node.arguments, called.values, ::Parfe::TypeChecker::Typed.new(type: called.type, locals: called.locals), called.entry, type_node.location, locals, context,
+          found.method, definition, arguments, called.values, ::Parfe::TypeChecker::Typed.new(type: called.type, locals: called.locals), called.entry, type_node.location, locals, context,
           dispatch: type_node.is_a?(::Parfe::AST::Types::Self), call: node.location
         )
+      end
+
+      # The values of the fields of a `data` in their order, as the keywords that `new` takes
+      private def named_fields(node, definition)
+        fields = definition.fields
+        # The formula has the error of another number of them
+        if node.arguments.size != fields.size || fields.empty?
+          return (node.arguments).freeze
+        end
+        elements = node.arguments.zip(fields).filter_map do |argument, field|
+          field ? ::Parfe::AST::AssocNode.new(key: ::Parfe::AST::SymbolNode.new(value: field.name, location: argument.location), value: argument, location: argument.location) : nil
+        end
+        [::Parfe::AST::KeywordHashNode.new(elements: elements, location: node.location)].freeze
       end
 
       # `ractor [n, xs] { ... }` runs its body in another Ractor, which shares no object with this one: Ruby gives it a
@@ -7195,7 +7250,8 @@ module Parfe
       private def entry_fields(definition, node, self_type)
         empty = ::Parfe::TypeChecker::Locals.empty(@values)
         if node.singleton
-          return empty
+          # `self` is the class, whose methods with formulas the contracts call
+          return empty.with(owner: definition.name)
         end
         receiver = @values.fresh("self".freeze, self_type)
         @values.declare_entry(receiver)
@@ -8126,7 +8182,7 @@ module Parfe
         receiver_classes = members(receiver_type).select { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) }
         only_class = receiver_classes.map { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? member.with(ownership: nil) : member }.uniq.size == 1 ? receiver_classes[0] : nil
         object_type = only_class.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? only_class : ::Parfe::TypeChecker::Types::ClassInstance.new(name: method.owner, arguments: [].freeze)
-        bound = ::Parfe::TypeChecker::Bound.new(term: object, type: object_type)
+        bound = ::Parfe::TypeChecker::Bound.new(term: object, type: method.singleton ? ::Parfe::TypeChecker::Types::ClassSingleton.new(name: method.owner) : object_type)
         parameters = parameter_bounds(method, arguments, before, values)
         if known
           check_requires(method, bound, parameters, entry, location)
@@ -8868,8 +8924,10 @@ module Parfe
         candidates.each do |candidate|
           diagnostics = [].freeze
           clause = decreases_clause(candidate.node)
+          # The calls of a method that is written by its formula are those of the formula, which is checked itself
+          checked = frame.node.body.is_a?(::Parfe::AST::DefinitionNode) && @verifier.formulas_call_each_other?(frame.method, candidate)
           # A method that says `decreases trusted` is taken to end, and so are the calls of it
-          if decreasing && clause && !clause.trusted && clause.terms.size == decreasing.terms.size && candidate.type_context
+          if decreasing && clause && !clause.trusted && clause.terms.size == decreasing.terms.size && candidate.type_context && !checked
             owner = @definitions.class_definition(candidate.owner)
             # A method of a class that inherits the class of the receiver reads its object as one of its own class
             object = owner && !candidate.singleton && !(method && candidate.node.equal?(method.node)) ? receiver.with(type: owner.self_type) : receiver
@@ -9665,6 +9723,10 @@ module Parfe
           unless clause && !clause.trusted && !diverges?(method)
             next
           end
+          # What the calls in the formula of the method make smaller, whatever its body calls
+          if @verifier.formula_calls_itself?(method)
+            next
+          end
           # It calls itself only through methods that are taken to end
           identity = ::Parfe::TypeChecker::MethodCalls.identity(method)
           group = all_grouped.find { |members| members.any? { |member| ::Parfe::TypeChecker::MethodCalls.identity(member) == identity } }
@@ -10442,10 +10504,13 @@ module Parfe
         end
       end
 
-      # `self` of the state, whose instance variables `@x` are
+      # `self` of the state, whose instance variables `@x` are, or the class in a method of the class
       private def receiver_bound(locals)
         receiver = locals.receiver
         owner = locals.owner
+        if owner && receiver.nil?
+          return @verifier.class_object(owner)
+        end
         definition = owner ? @definitions.class_definition(owner) : nil
         # `self` of a class with type parameters is of the class with them, so that a model of `T` is read as `T`
         self_type = definition ? definition.self_type : nil

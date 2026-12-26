@@ -1586,6 +1586,7 @@ module Parfe
         else
           text(value.to_s)
         end
+      when ::Parfe::AST::Spec::Constant then type_doc(node.type, false)
       when ::Parfe::AST::Spec::Nil then text("nil".freeze)
       when ::Parfe::AST::Spec::Self then text("self".freeze)
       when ::Parfe::AST::Spec::Result then text("result".freeze)
@@ -1744,7 +1745,16 @@ module Parfe
       first = contract[0]
       body = node.body
       case body
-      when nil
+      when nil, ::Parfe::AST::DefinitionNode
+        # A method that is written by its formula has the comments of its empty body, and `end`, in an implementation
+        written = body ? body.written : nil
+        if written
+          limit = node.location.end_pos
+          header_doc = concat(header_doc, header_comment(header_line, first ? first.location.start_pos : first_position(written, limit)))
+          items = ::Array.new()
+          contract_end = contract_lines(items, contract, clause_width(contract), nil, limit)
+          return body_with_end(header_doc, lines_end(items, limit, contract_end))
+        end
         if first.nil?
           return header_doc
         end

@@ -140,7 +140,8 @@ module Parfe
 
 
 
-    # Whether the specifications declare a method at the path that an implementation has to have
+    # Whether the specifications declare a method at the path that an implementation has to have: one that is not
+    # abstract, and is not written by its formula
 
 
 

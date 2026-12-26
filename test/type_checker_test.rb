@@ -357,7 +357,7 @@ class TypeCheckerTest < Minitest::Test
   def test_formulas_common_to_a_union
     assert_errors(
       [
-        "26:8: the invariant `hard ⇔ ∃ part ∈ parts->elements. part.hard` of `Concat` does not hold of the value that `new` makes, when hard = false",
+        "26:8: the invariant `hard ⇔ ∃ part ∈ parts->elements. part.hard` of `Concat` does not hold of the value that `new` makes, when hard = true",
         "36:4: the postcondition `result ⇔ ¬d.hard` of `negated` does not hold, when result = true, d.hard = true",
         "51:25: `wide` of `doc` is not a reader, a field of `data`, or a method with a formula",
         "52:6: `wide` is not a method of `Text`"
@@ -12553,10 +12553,12 @@ class TypeCheckerTest < Minitest::Test
         "17:25: `count` is `Integer`, which is not a condition: compare it, as `count ≠ nil`",
         "21:27: `nothing` returns nothing, and a method with a formula returns what it is",
         "29:40: `limit` is `overridable`, and a method with a formula is one that no class overrides",
-        "33:32: `self.zero` is a method of the class, which does not have a formula yet",
-        "38:42: the formula of `depth` calls `depth`, which is not supported yet",
-        "46:28: the formula of `left` calls `left`, which is not supported yet",
-        "42:27: the formula of `right` calls `right`, which is not supported yet",
+        "38:6: `Account#depth` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "39:4: `depth` does not return `depth(n)`",
+        "42:6: `Account#left` calls itself through `Account#right`: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "43:4: `left` does not return `right`, when result = 1, right = 3",
+        "46:6: `Account#right` calls itself through `Account#left`: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "47:4: `right` does not return `left`, when result = 1, left = 3",
         "51:27: `result` is only in `ensures`",
         "55:28: `′` is only in `ensures`",
         "77:36: `area` is `abstract`, and a method with a formula is one that no class overrides",
@@ -12605,7 +12607,7 @@ class TypeCheckerTest < Minitest::Test
             0
           end
 
-          # A formula does not call its method
+          # A formula calls its method with `decreases`
           def depth(n :: Integer) → Integer ≜ depth(n)
             n
           end
@@ -12664,6 +12666,397 @@ class TypeCheckerTest < Minitest::Test
             requires account.zero = 0
             requires account.total = 0
             0
+          end
+        end
+      PARFE
+    )
+  end
+
+  # A method with a formula that calls itself is a function of the queries, as a measure is, of the class that has it
+  def test_methods_with_formulas_that_call_themselves
+    assert_errors(
+      [
+        "38:67: `decreases n` of `past` does not decrease at the call `past(n - 1)`, when n = -1",
+        "40:4: `past` does not return `if n = 0 then 0 else past(n - 1) + n`, when result = 0, n = -14097, past(n - 1) = -4591",
+        "43:32: `self` is not an object of a class here",
+        "56:4: the postcondition `result = 7` of `misread` does not hold, when result = 6",
+        "77:6: the proof of `flat` does not show `t.depth = 0`, when t.depth = -708",
+        "80:18: `nothing` is not a method of `Num` with a formula"
+      ],
+      <<~PARFE
+        type tree = Leaf | Pair
+
+        data Leaf(n :: Integer)
+          def depth → Integer ≜ 0
+            0
+          end
+        end
+
+        data Pair(left :: tree, right :: tree)
+          def depth → Integer ≜ (if left.depth > right.depth then left.depth else right.depth) + 1
+            decreases self
+            let l = left.depth
+            let r = right.depth
+            (l > r ? l : r) + 1
+          end
+        end
+
+        module Num
+          def self.sum(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum(n - 1) + n
+            decreases n
+            var total = 0
+            var i = 0
+            while i < n
+              invariant 0 ≤ i ∧ total = sum(i) ∧ (n < 0 ⇒ i = 0) ∧ (n ≥ 0 ⇒ i ≤ n)
+              decreases n - i
+              i += 1
+              total += i
+            end
+            assert n ≤ 0 ∨ i = n
+            total
+          end
+
+          def self.twice(n :: Integer) → Integer ≜ self.sum(n) + Num.sum(n)
+            ensures result = 2 * sum(n)
+            2 * Num.sum(n)
+          end
+
+          def self.past(n :: Integer) → Integer ≜ if n = 0 then 0 else past(n - 1) + n
+            decreases n
+            n <= 0 ? 0 : past(n - 1) + n
+          end
+
+          def self.this → Integer ≜ self
+            0
+          end
+        end
+
+        class Reader
+          def read → Integer
+            ensures result = 6
+            Num.sum(3)
+          end
+
+          def misread → Integer
+            ensures result = 7
+            Num.sum(3)
+          end
+        end
+
+        lemma two: Pair(Leaf(1), Pair(Leaf(2), Leaf(3))).depth = 2
+        end
+
+        lemma nonnegative: ∀ t :: tree. t.depth ≥ 0
+          decreases t
+          case t
+          when Leaf(n)
+            show t.depth = 0
+          when Pair(l, r)
+            assert l.depth ≥ 0 by nonnegative(l)
+            show t.depth ≥ 0
+          end
+        end
+
+        lemma six: Num.sum(3) = 6 ∧ Num.twice(3) = 12
+        end
+
+        lemma flat: ∀ t :: tree. t.depth = 0
+        end
+
+        lemma absent: Num.nothing(1) = 1
+        end
+      PARFE
+    )
+  end
+
+  # A method with a formula and a measure do not call each other
+  def test_methods_and_measures_that_call_each_other
+    assert_errors(
+      [
+        "8:24: the formula of `Box#f` calls a measure that calls `Box#f`, and a method and a measure do not call each other",
+        "9:4: `f` does not return `m(1, self)`, when result = 0, m(1, self) = 8366",
+        "15:2: cannot prove `false`"
+      ],
+      <<~PARFE
+        measure m(n :: Integer, b :: Box) → Integer ≜ if n > 0 then m(n - 1, b) else b.f + 1
+          decreases n
+
+        class Box
+          def initialize → void
+          end
+
+          def f → Integer ≜ m(1, self)
+            0
+          end
+        end
+
+        lemma bad: ∀ b :: Box. m(0, b) = 0
+          let x = m(1, b)
+          show false
+        end
+      PARFE
+    )
+  end
+
+  # A value of a `data` that a formula, a measure, or a least function gives has the invariants of the `data`
+  def test_invariants_of_values_written_in_formulas
+    assert_errors(
+      [
+        "5:79: the invariant `low ≤ high` of `Span` does not hold of `Span(1, 0)` in the term of `reversed`, when n = -8855",
+        "11:44: the invariant `low ≤ high` of `Span` does not hold of `Span(n, n - 1)` in the term of `wrong`, when n = 0",
+        "38:29: the invariant `outer = nil ⇔ last = nil` of `Path` does not hold of `Path(outer, nil)` in the term of `cut`"
+      ],
+      <<~PARFE
+        data Span(low :: Integer, high :: Integer)
+          invariant low ≤ high
+        end
+
+        measure reversed(n :: Integer) → Span ≜ if n > 0 then reversed(n - 1) else Span(1, 0)
+          decreases n
+
+        measure from(n :: Integer, m :: Integer) → Span ≜ if n ≤ m then Span(n, m) else Span(m, n)
+
+        module Spans
+          def self.wrong(n :: Integer) → Span ≜ Span(n, n - 1)
+            raise "no span"
+          end
+
+          def self.right(n :: Integer, m :: Integer) → Span ≜ if n ≤ m then Span(n, m) else Span(m, n)
+            n <= m ? new Span(low: n, high: m) : new Span(low: m, high: n)
+          end
+        end
+
+        lemma ordered: ∀ s :: Span. s.low ≤ s.high
+        end
+
+        lemma impossible: 1 = 2
+          assert reversed(0).low ≤ reversed(0).high by ordered(reversed(0))
+          show false
+        end
+
+        data Path(outer :: Path?, last :: Symbol?)
+          invariant outer = nil ⇔ last = nil
+        end
+
+        # A rule derives nothing where the call in its value has no value
+        least function moved(p :: Path) → Path?
+          | moved(Path(nil, nil)) = Path(Path(nil, nil), :root)
+          | outer ≠ nil ∧ last ≠ nil ⟹ moved(Path(outer, last)) = Path(moved(outer), last)
+
+        least function cut(p :: Path) → Path?
+          | cut(Path(outer, last)) = Path(outer, nil)
+      PARFE
+    )
+  end
+
+  # A value of a `data` or a `model data` without fields is a constant of the queries
+  def test_values_without_fields_in_formulas
+    assert_errors(
+      [
+        "13:6: the proof of `wrong` does not show `kind(1) = vtop()`"
+      ],
+      <<~PARFE
+        model data vtop()
+
+        model data vty(n :: Integer)
+
+        data Top()
+        end
+
+        measure kind(n :: Integer) → vtop | vty ≜ if n > 0 then vty(n) else vtop()
+
+        lemma tops: kind(0) = vtop() ∧ kind(1) ≠ vtop() ∧ Top() = Top()
+        end
+
+        lemma wrong: kind(1) = vtop()
+        end
+      PARFE
+    )
+  end
+
+  # A method with a formula and no body is written by the formula, whose code is checked as the body is
+  def test_methods_written_by_their_formulas
+    assert_errors(
+      [
+        "52:11: `Trees.endless` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "55:67: `decreases n` of `past` does not decrease at the call `past(n - 1)`, when n = -1",
+        "59:47: the invariant `low ≤ high` of `Span` does not hold of `Span(n, n - 1)` in the term of `reversed`, when n = 0",
+        "62:45: `total` is a measure, which the Ruby does not have: write the body of `weight` in the implementation",
+        "65:49: the precondition `n > 0` of `positive` does not hold, when n = 0",
+        "72:56: `same?` does not return `a = b`, when result = true",
+        "75:49: `nothing` is not a measure",
+        "78:43: `left` of `tree` is not a reader, a field of `data`, or a method with a formula",
+        "81:47: `n = 1` is not supported in contracts yet",
+        "89:4: the postcondition `Trees.sum(3) = 7` of `use` does not hold, when Trees.sum(3) = 6",
+        "102:30: `count` is a model, which the Ruby does not have: write the body of `doubled` in the implementation",
+        "107:30: `count` is a model, which the Ruby does not have: write the body of `tripled` in the implementation",
+        "122:6: the proof of `mirror_same` does not show `Trees.mirror(t) = t`"
+      ],
+      <<~PARFE
+        type tree = Leaf | Pair
+
+        data Leaf(n :: Integer)
+        end
+
+        data Pair(left :: tree, right :: tree)
+        end
+
+        data Span(low :: Integer, high :: Integer)
+          invariant low ≤ high
+        end
+
+        data Box⟨T⟩(value :: T)
+        end
+
+        measure total(t :: tree) → Integer ≜ if t is Leaf then t.n else total(t.left) + total(t.right)
+          decreases t
+
+        module Trees
+          def self.depth(t :: tree) → Integer ≜
+              if t is Leaf then 1 else let l = depth(t.left) in let r = Trees.depth(t.right) in if l > r then l + 1 else r + 1
+            decreases t
+          end
+
+          def self.mirror(t :: tree) → tree ≜ if t is Leaf then t else Pair(mirror(t.right), mirror(t.left))
+            decreases t
+          end
+
+          # Two definitions that call each other
+          def self.even?(n :: Integer) → bool ≜ if n ≤ 0 then n = 0 else odd?(n - 1)
+            decreases n
+          end
+
+          def self.odd?(n :: Integer) → bool ≜ if n ≤ 0 then false else even?(n - 1)
+            decreases n
+          end
+
+          # Another body than the formula, which is proved
+          def self.sum(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum(n - 1) + n
+            decreases n
+            n <= 0 ? 0 : n + sum(n - 1)
+          end
+
+          def self.span(n :: Integer) → Span ≜ Span(n, n + 1)
+          end
+
+          def self.box(n :: Integer) → Box⟨Integer⟩ ≜ Box⟨Integer⟩(n)
+          end
+
+          # The errors
+
+          def self.endless(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else endless(n - 1) + n
+          end
+
+          def self.past(n :: Integer) → Integer ≜ if n = 0 then 0 else past(n - 1) + n
+            decreases n
+          end
+
+          def self.reversed(n :: Integer) → Span ≜ Span(n, n - 1)
+          end
+
+          def self.weight(t :: tree) → Integer ≜ total(t)
+          end
+
+          def self.needing(n :: Integer) → Integer ≜ positive(n)
+          end
+
+          def self.positive(n :: Integer) → Integer ≜ n
+            requires n > 0
+          end
+
+          def self.same?(a :: String, b :: String) → bool ≜ a = b
+          end
+
+          def self.unknown(n :: Integer) → Integer ≜ nothing(n)
+          end
+
+          def self.named(t :: tree) → bool ≜ t.left = t
+          end
+
+          def self.wrong(n :: Integer) → Integer ≜ n = 1
+          end
+
+          def self.use(t :: tree) → tree
+            ensures sum(3) = 6 ∧ Trees.even?(4) ∧ ¬even?(3)
+            ensures Trees.sum(3) = 7
+            ensures result = t
+            assert Trees.mirror(Trees.mirror(t)) = t by mirror_twice(t)
+            mirror(mirror(t))
+          end
+        end
+
+        class Counter
+          model count :: Integer
+          let @count :: Integer
+          model count = @count
+
+          def initialize(count :: Integer) → void
+            @count = count
+          end
+
+          def doubled → Integer ≜ count * 2
+          end
+        end
+
+        class Child < Counter
+          def tripled → Integer ≜ count * 3
+          end
+        end
+
+        lemma mirror_twice: ∀ t :: tree. Trees.mirror(Trees.mirror(t)) = t
+          decreases t
+          if t is Leaf
+            show Trees.mirror(Trees.mirror(t)) = t
+          else
+            assert Trees.mirror(Trees.mirror(t.left)) = t.left by mirror_twice(t.left)
+            assert Trees.mirror(Trees.mirror(t.right)) = t.right by mirror_twice(t.right)
+            show Trees.mirror(Trees.mirror(t)) = t
+          end
+        end
+
+        lemma mirror_same: ∀ t :: tree. Trees.mirror(t) = t
+        end
+      PARFE
+    )
+  end
+
+  # `x is C` narrows `x` to the other classes where it is false
+  def test_classes_left_out_by_a_condition
+    assert_errors(
+      [
+        "17:71: `radius` of `Circle | Dot` is not a reader, a field of `data`, or a method with a formula"
+      ],
+      <<~PARFE
+        type shape = Square | Circle | Dot
+
+        data Square(side :: Integer)
+        end
+
+        data Circle(radius :: Integer)
+        end
+
+        data Dot()
+        end
+
+        measure size(s :: shape) → Integer ≜
+            if s is Square then s.side else if s is Dot then 0 else s.radius
+
+        measure round(s :: shape) → Integer ≜ if ¬(s is Square) ∧ ¬(s is Dot) then s.radius else 0
+
+        measure early(s :: shape) → Integer ≜ if s is Square then 0 else s.radius
+
+        module Shapes
+          self :: Square | Circle
+
+          def extent → Integer ≜ if self is Square then self.side else self.radius
+          end
+        end
+
+        module Finder
+          # Where the method returns `s`, which is a `Square`, the `else` reads it as one
+          def self.found(s :: Square, given :: bool) → Square | nil
+            ensures if result is Square then size(s) = result.side else early(s) = 0 ∧ s.side = s.side
+            given ? s : nil
           end
         end
       PARFE
@@ -21225,7 +21618,7 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "53:4: the postcondition `result->elements = [entry.amount + 1 | entry ∈ entries]` of `wrong` does not hold",
-        "59:4: the postcondition `amounts′ = [entry.amount] + amounts` of `wrong_add` does not hold, when entry.amount = 17",
+        "59:4: the postcondition `amounts′ = [entry.amount] + amounts` of `wrong_add` does not hold, when entry.amount = 18",
         "123:4: cannot prove `[x + 1 | x ∈ s] = [x + 2 | x ∈ s]`",
         "124:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s] + [5]`",
         "125:4: cannot prove `[x + 1 | x ∈ [1, 2]] = [3, 2]`",

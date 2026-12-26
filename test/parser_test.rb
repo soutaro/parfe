@@ -1337,10 +1337,10 @@ end")[1][:contract][0]
   requires unit = ::Unit()
 end")[1][:contract][0]
     )
-    assert_syntax_error "a constant in a formula is a `data` with its fields, as `LIMIT(…)`", "def add(a :: Integer) → void
+    assert_syntax_error "a constant in a formula is a `data` with its fields, as `LIMIT(…)`, or a class whose method is called, as `LIMIT.name(…)`", "def add(a :: Integer) → void
   requires a < LIMIT
 end"
-    assert_syntax_error "a constant in a formula is a `data` with its fields, as `Ledger::Entry(…)`", "def add(a :: Entry) → void
+    assert_syntax_error "a constant in a formula is a `data` with its fields, as `Ledger::Entry(…)`, or a class whose method is called, as `Ledger::Entry.name(…)`", "def add(a :: Entry) → void
   requires a = Ledger::Entry (1)
 end"
   end
@@ -1601,7 +1601,7 @@ end")
 end")
     assert_equal compare(spec_var(:amount), :"≤", spec_var(:balance)), covers[1][:formula]
     assert_equal [[:RequiresNode, { formula: compare(spec_var(:amount), :>, spec_int(0)) }]], covers[1][:contract]
-    # A specification has the formula, and the implementation the body
+    # A specification has the formula, and the code that computes it, where an implementation has no other body
     declared = ::Parfe::Parser.parse(::Parfe::Source.from_string("class Account
   def balance → Integer ≜ signed_sum(entries)
 
@@ -1610,7 +1610,10 @@ end", name: "account.parfe"), specification: true).program.statements.body.map {
     assert_equal(
       [
         [:DefNode, {
-          name: :balance, return_type: named(:Integer), formula: [:Call, { name: :signed_sum, arguments: [spec_var(:entries)] }]
+          name: :balance, return_type: named(:Integer), formula: [:Call, { name: :signed_sum, arguments: [spec_var(:entries)] }],
+          body: [:DefinitionNode, {
+            statements: [:StatementsNode, { body: [call(:signed_sum, arguments: [call(:entries)])] }], names: [:signed_sum, :entries]
+          }]
         }],
         [:DefNode, { name: :size, return_type: named(:Integer) }]
       ],
@@ -1624,6 +1627,45 @@ end"
   def empty? → bool ≜ size = 0
 end"
     )
+  end
+
+  # The body of a method that is written by its formula is the code that computes it
+  def test_method_written_by_its_formula
+    body = ->(formula) do
+      node = statement("def m(a :: Integer, b :: tree) → bool ≜ #{formula}\nend")
+      node[1][:body][1][:statements][1][:body]
+    end
+    assert_equal [lvar(:a)], body.("a")
+    assert_equal [call(:c, receiver: lvar(:b))], body.("b.c")
+    assert_equal [call(:c)], body.("c")
+    assert_equal [call(:c, receiver: [:SelfNode], arguments: [[:IntegerNode, { value: 1 }]])], body.("self.c(1)")
+    assert_equal [call(:is_a?, receiver: lvar(:b), arguments: [[:ConstantReadNode, { name: :Leaf }]])], body.("b is Leaf")
+    assert_equal(
+      [[:AndNode, {
+        left: call(:<=, receiver: [:IntegerNode, { value: 0 }], arguments: [lvar(:a)]),
+        right: call(:<, receiver: lvar(:a), arguments: [[:IntegerNode, { value: 9 }]])
+      }]],
+      body.("0 ≤ a < 9")
+    )
+    assert_equal(
+      [[:OrNode, { left: call(:!, receiver: call(:==, receiver: lvar(:a), arguments: [[:NilNode]])), right: [:TrueNode] }]],
+      body.("a = nil ⇒ true")
+    )
+    assert_equal(
+      [[:NewNode, { type: named(:Span), arguments: [lvar(:a), call(:-@, receiver: lvar(:a))], positional: true }]],
+      body.("Span(a, -a)")
+    )
+    # `let` is a statement, in the place of a value too
+    declared = [:LocalVariableDeclarationNode, { kind: :let, target: [:LocalVariableTargetNode, { name: :c }], value: lvar(:a) }]
+    assert_equal [declared, lvar(:c)], body.("let c = a in c")
+    assert_equal(
+      [call(:+, receiver: [:ParenthesesNode, { body: [:StatementsNode, { body: [declared, lvar(:c)] }] }], arguments: [call(:c)])],
+      body.("(let c = a in c) + c")
+    )
+    # What the Ruby does not have is not written, and an empty body is left as it is
+    ["∀ x ∈ xs. x = 1", "xs->elements = ys", "a ∈ {1}", "\"a\" = a", "[a] = a", "(Σ x ∈ xs. x) = 1"].each do |formula|
+      assert_equal [:StatementsNode], statement("def m(a :: Integer) → bool ≜ #{formula}\nend")[1][:body], formula
+    end
   end
 
   def test_class_constraint
