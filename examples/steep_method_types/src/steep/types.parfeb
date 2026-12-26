@@ -1,0 +1,34 @@
+module Steep
+  module Type
+    def self.of(name)
+      let names = new Set⟨Symbol⟩
+      names << name
+      new Classes(names: names)
+    end
+
+    def self.union(s, t)
+      if s.is_a?(Classes) && t.is_a?(Classes)
+        new Classes(names: s.names | t.names)
+      else
+        new Top
+      end
+    end
+
+    def self.intersection(s, t)
+      return t unless s.is_a?(Classes)
+      return s unless t.is_a?(Classes)
+      new Classes(names: s.names & t.names)
+    end
+
+    def self.join(s, t)
+      return t if s.nil?
+      return s if t.nil?
+      union(s, t)
+    end
+
+    def self.meet(s, t)
+      return nil if s.nil? || t.nil?
+      intersection(s, t)
+    end
+  end
+end

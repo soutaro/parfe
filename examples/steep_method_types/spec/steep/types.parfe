@@ -1,0 +1,58 @@
+module Steep
+  # The type of every object, `top`
+  data Top()
+  end
+
+  # The type of the objects of some classes, by their names: `Integer | String` is of two, and `bot` of none
+  data Classes(names :: frozen Set⟨Symbol⟩)
+  end
+
+  type ty = Top | Classes
+
+  # An object of the class `x` is of the type
+  measure has(t :: ty, x :: Symbol) → bool ≜ t is Top ∨ t is Classes ∧ x ∈ t.names->elements
+
+  # `s <: t`: every object of `s` is of `t`
+  measure below(s :: ty, t :: ty) → bool ≜
+    t is Top ∨ s is Classes ∧ t is Classes ∧ s.names->elements ⊆ t.names->elements
+
+  # `r` is `s | t`
+  measure either(s :: ty, t :: ty, r :: ty) → bool ≜
+    if s is Classes ∧ t is Classes
+      then r is Classes ∧ r.names->elements = s.names->elements ∪ t.names->elements
+      else r is Top
+
+  # `r` is `s & t`
+  measure both(s :: ty, t :: ty, r :: ty) → bool ≜
+    if s is Classes ∧ t is Classes
+      then r is Classes ∧ r.names->elements = s.names->elements ∩ t.names->elements
+      else if s is Classes
+        then r is Classes ∧ r.names->elements = s.names->elements
+        else if t is Classes then r is Classes ∧ r.names->elements = t.names->elements else r is Top
+
+  # `r` is the union of the types that are there: that of two parameters, one of which can be left out
+  measure joined(s :: ty?, t :: ty?, r :: ty?) → bool ≜
+    if s = nil then r = t else if t = nil then r = s else r ≠ nil ∧ either(s, t, r)
+
+  # `r` is the intersection of two types, or nil where one is not there
+  measure met(s :: ty?, t :: ty?, r :: ty?) → bool ≜
+    if s = nil ∨ t = nil then r = nil else r ≠ nil ∧ both(s, t, r)
+
+  module Type
+    # The type of the objects of the class
+    def self.of(name :: Symbol) → Classes
+      ensures result.names->elements = {name}
+
+    def self.union(s :: ty, t :: ty) → ty
+      ensures either(s, t, result)
+
+    def self.intersection(s :: ty, t :: ty) → ty
+      ensures both(s, t, result)
+
+    def self.join(s :: ty?, t :: ty?) → ty?
+      ensures joined(s, t, result)
+
+    def self.meet(s :: ty?, t :: ty?) → ty?
+      ensures met(s, t, result)
+  end
+end

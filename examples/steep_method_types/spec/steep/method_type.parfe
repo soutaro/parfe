@@ -1,0 +1,233 @@
+import Steep::Params::{params_accepts, params_covers, params_united, params_intersected}
+import Steep::Params::params_apart
+
+# The types of the methods of Ruby, as Steep has them, with their unions, their intersections, and the types of two
+# overloads that it checks a body with
+module Steep
+  # The parameters and the type of the result: `(Integer) -> String`
+  data Function(params :: Params, return_type :: ty)
+  end
+
+  # The block of a method: `{ (Integer) [self: String] -> Symbol }`, or `?{ … }` of one that can be left out. The block
+  # runs with an object of `self_type` as `self`, and with the `self` of where it is written where `self_type` is nil.
+  data Block(type :: Function, optional :: bool, self_type :: ty?)
+  end
+
+  # A call of a method: the positional arguments, objects of the classes `args`, the keywords `names`, and a block or
+  # none
+  model data call(args :: seq⟨Symbol⟩, names :: map⟨Symbol, Symbol⟩, block :: bool)
+
+  # `(Integer) { (String) -> Symbol } -> Float`
+  #
+  # `|`, `&`, and `+` give a type of two, which says of a method:
+  #
+  #            the calls that it takes   what it returns    what it gives its block   there is one
+  #   a | b    those of both             that of either     that of either            where a call is of both
+  #   a & b    those of either           that of both       that of both              where a block is given as both
+  #   a + b    those of either           that of either     that of either            always
+  #
+  # The three methods come first, with the lemmas that say what their results are good for, then `subtype` and
+  # `accepts`, which the lemmas are written with, and then the measures that say how each result is made of the parts
+  # of the two types.
+  data MethodType(type :: Function, block :: Block?)
+    # `a | b` is the least type of which `a` and `b` are subtypes: the type of `x.m` where `x` is an object of one of two
+    # classes. It is nil where no type is above both.
+    def |(other :: MethodType) → MethodType?
+      ensures result = nil ⇔ no_union(self, other)
+      ensures result ≠ nil ⇒ united(self, other, result)
+
+    lemma union_above: ∀ a, b, r :: MethodType.
+      ¬no_union(a, b) ∧ united(a, b, r) ⇒ subtype(a, r) ∧ subtype(b, r)
+
+    lemma union_least: ∀ a, b, r, u :: MethodType.
+      united(a, b, r) ∧ subtype(a, u) ∧ subtype(b, u) ⇒ subtype(r, u)
+
+    lemma no_union_above: ∀ a, b, u :: MethodType. no_union(a, b) ∧ subtype(a, u) ⇒ ¬subtype(b, u)
+
+    # `a & b` is the greatest type that is a subtype of `a` and of `b`. It is nil where no type is below both.
+    def &(other :: MethodType) → MethodType?
+      ensures result = nil ⇔ no_intersection(self, other)
+      ensures result ≠ nil ⇒ intersected(self, other, result)
+
+    lemma intersection_below: ∀ a, b, r :: MethodType.
+      ¬no_intersection(a, b) ∧ intersected(a, b, r) ⇒ subtype(r, a) ∧ subtype(r, b)
+
+    lemma intersection_greatest: ∀ a, b, r, l :: MethodType.
+      intersected(a, b, r) ∧ subtype(l, a) ∧ subtype(l, b) ⇒ subtype(l, r)
+
+    lemma no_intersection_below: ∀ a, b, l :: MethodType.
+      no_intersection(a, b) ∧ subtype(l, a) ⇒ ¬subtype(l, b)
+
+    # `a + b` is the type that Steep checks the body of a `def` with, where the method has the overloads `a` and `b`.
+    # There is always one. The body takes the calls of `a` and of `b`, and it returns, and gives its block, what one of
+    # the two says, which can be the other one than that of the call: a body whose result depends on the overload of the
+    # call is not checked without checking it once for each.
+    def +(other :: MethodType) → MethodType
+      ensures overloaded(self, other, result)
+
+    lemma overload_accepts: ∀ a, b, r :: MethodType, c :: call.
+      overloaded(a, b, r) ∧ (accepts(a, c) ∨ accepts(b, c)) ⇒ accepts(r, c)
+
+    lemma overload_returns: ∀ a, b, r :: MethodType, x :: Symbol.
+      overloaded(a, b, r) ⇒
+        (has(r.type.return_type, x) ⇔ has(a.type.return_type, x) ∨ has(b.type.return_type, x))
+
+    lemma overload_yields: ∀ a, b, r :: MethodType, args :: seq⟨Symbol⟩,
+        names :: map⟨Symbol, Symbol⟩.
+      overloaded(a, b, r) ∧
+      a.block ≠ nil ∧
+      b.block ≠ nil ∧
+      (params_accepts(a.block.type.params, args, names) ∨
+        params_accepts(b.block.type.params, args, names)) ⇒
+        r.block ≠ nil ∧ params_accepts(r.block.type.params, args, names)
+
+    # `a <: b`: a method of the type `a` is one of the type `b`, as Steep says it, by the parts of the two types
+    measure subtype(a :: MethodType, b :: MethodType) → bool ≜
+      function_below(a.type, b.type) ∧ block_below(a.block, b.block)
+
+    # `f <: g`
+    measure function_below(f :: Function, g :: Function) → bool ≜
+      params_covers(f.params, g.params) ∧ below(f.return_type, g.return_type)
+
+    # A method with the block `a` is one with the block `b`: it is called with a block where `b` says, and calls it as `b`
+    # says
+    measure block_below(a :: Block?, b :: Block?) → bool ≜
+      if b = nil
+        then a = nil ∨ a.optional
+        else a ≠ nil ∧
+          (b.optional ⇒ a.optional) ∧
+          function_below(b.type, a.type) ∧
+          self_below(a.self_type, b.self_type)
+
+    # `s <: t` of the `self` of a block
+    measure self_below(s :: ty?, t :: ty?) → bool ≜
+      if s = nil then t = nil ∨ t is Top else t ≠ nil ∧ below(s, t)
+
+    # The method takes the call
+    measure accepts(m :: MethodType, c :: call) → bool ≜
+      params_accepts(m.type.params, c.args, c.names) ∧
+        (if c.block then m.block ≠ nil else m.block = nil ∨ m.block.optional)
+
+    # The method can call the block with the arguments, and with an object of the class `receiver` as `self`, or with the
+    # `self` of where the block is written, nil
+    measure yields(b :: Block, args :: seq⟨Symbol⟩, names :: map⟨Symbol, Symbol⟩, receiver :: Symbol?) → bool ≜
+      params_accepts(b.type.params, args, names) ∧
+        (if receiver = nil
+          then b.self_type = nil ∨ b.self_type is Top
+          else b.self_type ≠ nil ∧ has(b.self_type, receiver))
+
+    # What `a <: b` is good for: a method of the type `a` takes the calls of `b`, returns what `b` says, calls the block
+    # as `b` says, and takes what a block of `b` returns
+    lemma subtype_accepts: ∀ a, b :: MethodType, c :: call.
+      subtype(a, b) ∧ accepts(b, c) ⇒ accepts(a, c)
+
+    lemma subtype_returns: ∀ a, b :: MethodType, x :: Symbol.
+      subtype(a, b) ∧ has(a.type.return_type, x) ⇒ has(b.type.return_type, x)
+
+    lemma subtype_yields: ∀ a, b :: MethodType, args :: seq⟨Symbol⟩, names :: map⟨Symbol, Symbol⟩,
+        receiver :: Symbol?.
+      subtype(a, b) ∧ a.block ≠ nil ∧ b.block ≠ nil ∧ yields(a.block, args, names, receiver) ⇒
+        yields(b.block, args, names, receiver)
+
+    lemma subtype_takes: ∀ a, b :: MethodType, x :: Symbol.
+      subtype(a, b) ∧ a.block ≠ nil ∧ b.block ≠ nil ∧ has(b.block.type.return_type, x) ⇒
+        has(a.block.type.return_type, x)
+
+    # What follows of the calls: those of `a | b` are those of both, and there is no `a | b` where no call is of both
+    lemma union_accepts: ∀ a, b, r :: MethodType, c :: call.
+      ¬no_union(a, b) ∧ united(a, b, r) ⇒ (accepts(r, c) ⇔ accepts(a, c) ∧ accepts(b, c))
+
+    lemma no_union_calls: ∀ a, b :: MethodType, c :: call.
+      no_union(a, b) ∧ accepts(a, c) ⇒ ¬accepts(b, c)
+
+    # What follows of `a + b`: it is neither `a | b` nor `a & b`. Where one of the two has no block, it is a subtype of
+    # each only where the other returns nothing more, and there is one also where no type is a subtype of both
+    lemma overload_below: ∀ a, b, r :: MethodType.
+      overloaded(a, b, r) ∧ (a.block = nil ∨ b.block = nil) ⇒
+        (subtype(r, a) ⇔ below(b.type.return_type, a.type.return_type)) ∧
+        (subtype(r, b) ⇔ below(a.type.return_type, b.type.return_type))
+
+    lemma overload_of_none: ∀ a, b, r :: MethodType.
+      overloaded(a, b, r) ∧ no_intersection(a, b) ⇒ ¬(subtype(r, a) ∧ subtype(r, b))
+
+    # How the results are made.
+    #
+    # `r` is `a | b`: the parameters are contravariant, so those of `a | b` are the intersection of the parameters
+    measure united(a :: MethodType, b :: MethodType, r :: MethodType) → bool ≜
+      params_intersected(a.type.params, b.type.params, r.type.params) ∧
+        either(a.type.return_type, b.type.return_type, r.type.return_type) ∧
+        united_blocks(a.block, b.block, r.block)
+
+    # A call of both has no block where one does not take it, and has one where one needs it
+    measure united_blocks(a :: Block?, b :: Block?, r :: Block?) → bool ≜
+      if a = nil ∨ b = nil
+        then r = nil
+        else r ≠ nil ∧
+          (r.optional ⇔ a.optional ∧ b.optional) ∧
+          params_united(a.type.params, b.type.params, r.type.params) ∧
+          both(a.type.return_type, b.type.return_type, r.type.return_type) ∧
+          (if a.self_type = nil ∧ b.self_type = nil
+            then r.self_type = nil
+            else if a.self_type = nil ∨ b.self_type = nil
+              then r.self_type is Top
+              else r.self_type ≠ nil ∧ either(a.self_type, b.self_type, r.self_type))
+
+    # One needs an argument or a block that the other does not take
+    measure no_union(a :: MethodType, b :: MethodType) → bool ≜
+      params_apart(a.type.params, b.type.params) ∨
+        a.block = nil ∧ b.block ≠ nil ∧ ¬b.block.optional ∨
+        b.block = nil ∧ a.block ≠ nil ∧ ¬a.block.optional
+
+    # `r` is `a & b`
+    measure intersected(a :: MethodType, b :: MethodType, r :: MethodType) → bool ≜
+      params_united(a.type.params, b.type.params, r.type.params) ∧
+        both(a.type.return_type, b.type.return_type, r.type.return_type) ∧
+        intersected_blocks(a.block, b.block, r.block)
+
+    # A call has a block or none where one of the two says so
+    measure intersected_blocks(a :: Block?, b :: Block?, r :: Block?) → bool ≜
+      if a = nil
+        then if b = nil then r = nil else optional_of(b, r)
+        else if b = nil
+          then optional_of(a, r)
+          else r ≠ nil ∧
+            (r.optional ⇔ a.optional ∨ b.optional) ∧
+            params_intersected(a.type.params, b.type.params, r.type.params) ∧
+            either(a.type.return_type, b.type.return_type, r.type.return_type) ∧
+            (if a.self_type = nil ∨ b.self_type = nil
+              then r.self_type = nil
+              else r.self_type ≠ nil ∧ both(a.self_type, b.self_type, r.self_type))
+
+    # `r` is `b`, and can be left out
+    measure optional_of(b :: Block, r :: Block?) → bool ≜
+      r ≠ nil ∧ r.optional ∧ r.type = b.type ∧ r.self_type = b.self_type
+
+    # No block is called as the blocks of both are: one is given an argument that the other is not, or one is given an
+    # object as `self` and the other is not
+    measure no_intersection(a :: MethodType, b :: MethodType) → bool ≜
+      a.block ≠ nil ∧
+        b.block ≠ nil ∧
+        (params_apart(a.block.type.params, b.block.type.params) ∨
+          a.block.self_type = nil ∧ b.block.self_type is Classes ∨
+          b.block.self_type = nil ∧ a.block.self_type is Classes)
+
+    # `r` is `a + b`: the parameters of `a & b`, and the result of `a | b`
+    measure overloaded(a :: MethodType, b :: MethodType, r :: MethodType) → bool ≜
+      params_united(a.type.params, b.type.params, r.type.params) ∧
+        either(a.type.return_type, b.type.return_type, r.type.return_type) ∧
+        overloaded_blocks(a.block, b.block, r.block)
+
+    # The body is given a block where one of the two says so, and can call it as either says: with the arguments and
+    # the `self` of one of them
+    measure overloaded_blocks(a :: Block?, b :: Block?, r :: Block?) → bool ≜
+      if a = nil
+        then if b = nil then r = nil else optional_of(b, r)
+        else if b = nil
+          then optional_of(a, r)
+          else r ≠ nil ∧
+            (r.optional ⇔ a.optional ∨ b.optional) ∧
+            params_united(a.type.params, b.type.params, r.type.params) ∧
+            either(a.type.return_type, b.type.return_type, r.type.return_type) ∧
+            joined(a.self_type, b.self_type, r.self_type)
+  end
+end

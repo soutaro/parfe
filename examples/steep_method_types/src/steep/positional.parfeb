@@ -1,0 +1,155 @@
+module Steep
+  module Positional
+    lemma positional_covers_itself(p)
+      decreases p
+      if p is Required ∨ p is Optional
+        show positional_covers(p, p) by positional_covers_itself(p.tail)
+      else
+        show positional_covers(p, p)
+      end
+    end
+
+    lemma positional_covers_accepts(p, q, args, i)
+      decreases args.size - i
+      if i < args.size
+        assert positional_accepts(after(p), args, i + 1)
+          by positional_covers_accepts(after(p), after(q), args, i + 1)
+        show positional_accepts(p, args, i)
+      else
+        show positional_accepts(p, args, i)
+      end
+    end
+
+    lemma positional_union_covers(p, q, r)
+      decreases p, q
+      if p is Required ∨ p is Optional ∨ q is Required ∨ q is Optional
+        assert positional_covers(after(r), after(p)) ∧ positional_covers(after(r), after(q))
+          by positional_union_covers(after(p), after(q), after(r))
+        show positional_covers(r, p) ∧ positional_covers(r, q)
+      else
+        show positional_covers(r, p) ∧ positional_covers(r, q)
+      end
+    end
+
+    lemma positional_union_least(p, q, r, u)
+      decreases p, q, u
+      if p is Rest ∧ q is Rest ∧ u is Rest ∨ (p = nil ∨ p is Rest) ∧ q = nil ∨ p = nil ∧ q is Rest
+        show positional_covers(u, r)
+      else
+        assert positional_covers(after(u), after(r))
+          by positional_union_least(after(p), after(q), after(r), after(u))
+        show positional_covers(u, r)
+      end
+    end
+
+    lemma positional_intersection_covered(p, q, r)
+      decreases p, q
+      if p = nil ∨ q = nil ∨ p is Rest ∧ q is Rest
+        show positional_covers(p, r) ∧ positional_covers(q, r)
+      else
+        assert positional_covers(after(p), after(r)) ∧ positional_covers(after(q), after(r))
+          by positional_intersection_covered(after(p), after(q), after(r))
+        show positional_covers(p, r) ∧ positional_covers(q, r)
+      end
+    end
+
+    lemma positional_intersection_greatest(p, q, r, l)
+      decreases p, q, l
+      if p = nil ∨ q = nil ∨ l = nil ∨ p is Rest ∧ q is Rest ∧ l is Rest
+        show positional_covers(r, l)
+      else
+        assert positional_covers(after(r), after(l))
+          by positional_intersection_greatest(after(p), after(q), after(r), after(l))
+        show positional_covers(r, l)
+      end
+    end
+
+    lemma positional_intersection_accepts(p, q, r, args, i)
+      decreases args.size - i
+      if i < args.size ∧ p ≠ nil ∧ q ≠ nil
+        assert positional_accepts(after(r), args, i + 1) ⇔
+          positional_accepts(after(p), args, i + 1) ∧ positional_accepts(after(q), args, i + 1)
+          by positional_intersection_accepts(after(p), after(q), after(r), args, i + 1)
+        show positional_accepts(r, args, i) ⇔
+          positional_accepts(p, args, i) ∧ positional_accepts(q, args, i)
+      else
+        show positional_accepts(r, args, i) ⇔
+          positional_accepts(p, args, i) ∧ positional_accepts(q, args, i)
+      end
+    end
+
+    lemma positional_apart_none(p, q, l)
+      decreases p, q
+      if p ≠ nil ∧ q ≠ nil
+        assert ¬positional_covers(after(q), after(l))
+          by positional_apart_none(after(p), after(q), after(l))
+        show ¬positional_covers(q, l)
+      else
+        show ¬positional_covers(q, l)
+      end
+    end
+
+    lemma positional_apart_calls(p, q, args, i)
+      decreases p, q
+      if p ≠ nil ∧ q ≠ nil
+        let k = (if i < args.size then i + 1 else i)
+        assert ¬positional_accepts(after(q), args, k)
+          by positional_apart_calls(after(p), after(q), args, k)
+        show ¬positional_accepts(q, args, i)
+      else
+        show ¬positional_accepts(q, args, i)
+      end
+    end
+
+    # The parameters after the first argument
+    private def self.rest(p :: positional) → positional
+      ensures result = after(p)
+      if p.is_a?(Required) || p.is_a?(Optional)
+        p.tail
+      else
+        p
+      end
+    end
+
+    def self.union(p, q)
+      decreases p, q
+      if p.nil?
+        return nil if q.nil?
+        return q if q.is_a?(Rest)
+        return new Optional(type: q.type, tail: union(nil, q.tail))
+      end
+      if q.nil?
+        return p if p.is_a?(Rest)
+        return new Optional(type: p.type, tail: union(p.tail, nil))
+      end
+      let ty = Type.union(p.type, q.type)
+      return new Rest(type: ty) if p.is_a?(Rest) && q.is_a?(Rest)
+      let tail = union(rest(p), rest(q))
+      if p.is_a?(Required) && q.is_a?(Required)
+        new Required(type: ty, tail: tail)
+      else
+        new Optional(type: ty, tail: tail)
+      end
+    end
+
+    def self.intersection(p, q)
+      decreases p, q
+      if p.nil?
+        raise new Apart("too few parameters") if q.is_a?(Required)
+        return nil
+      end
+      if q.nil?
+        raise new Apart("too few parameters") if p.is_a?(Required)
+        return nil
+      end
+      let ty = Type.intersection(p.type, q.type)
+      return new Rest(type: ty) if p.is_a?(Rest) && q.is_a?(Rest)
+      let tail = intersection(rest(p), rest(q))
+      if p.is_a?(Required) || q.is_a?(Required)
+        new Required(type: ty, tail: tail)
+      else
+        new Optional(type: ty, tail: tail)
+      end
+    end
+  end
+end

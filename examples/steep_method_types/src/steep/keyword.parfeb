@@ -1,0 +1,186 @@
+module Steep
+  class Keywords
+    # What the loop of `|` keeps of the keywords of its table
+    measure all_united(p :: Keywords, q :: Keywords, table :: map⟨Symbol, Keyword⟩) → bool ≜
+      ∀ x ∈ table. keywords_united_at(p, q, x, table[x])
+
+    lemma all_united_next: ∀ p, q :: Keywords, table :: map⟨Symbol, Keyword⟩, x :: Symbol,
+        k :: Keyword.
+      all_united(p, q, table) ∧ keywords_united_at(p, q, x, k) ⇒ all_united(p, q, table + {x => k})
+    end
+
+    # What the loop of `&` keeps of the keywords of its table
+    measure all_intersected(p :: Keywords, q :: Keywords, table :: map⟨Symbol, Keyword⟩) → bool ≜
+      ∀ x ∈ table. keywords_intersected_at(p, q, x, table[x])
+
+    lemma all_intersected_next: ∀ p, q :: Keywords, table :: map⟨Symbol, Keyword⟩, x :: Symbol,
+        k :: Keyword.
+      all_intersected(p, q, table) ∧ keywords_intersected_at(p, q, x, k) ⇒
+        all_intersected(p, q, table + {x => k})
+    end
+
+    def takes(x)
+      let keyword = list[x]
+      if keyword
+        keyword.type
+      else
+        rest
+      end
+    end
+
+    def needs?(x)
+      let keyword = list[x]
+      if keyword
+        !keyword.optional
+      else
+        false
+      end
+    end
+
+    # What `|` has of the keyword, or nil where neither has it
+    private def union_at(other :: Keywords, x :: Symbol) → Keyword?
+      ensures x ∈ list->entries ∨ x ∈ other.list->entries ⇒ result ≠ nil
+      ensures result ≠ nil ⇒ keywords_united_at(self, other, x, result)
+      let p = list[x]
+      let q = other.list[x]
+      return nil unless p || q
+      let ty = Type.join(takes(x), other.takes(x))
+      ty && new Keyword(type: ty, optional: !(needs?(x) && other.needs?(x)))
+    end
+
+    # What `|` has of the keywords that `self` has
+    private def union_table(other :: Keywords) → fresh Hash⟨Symbol, Keyword⟩
+      ensures ∀ x ∈ list->entries. x ∈ result->entries
+      ensures all_united(self, other, result->entries)
+      let table = new Hash⟨Symbol, Keyword⟩
+      let keys = list.keys
+      var i = 0
+      while i < keys.size
+        invariant 0 ≤ i ≤ keys.size
+        invariant ∀ j ∈ 0...i.
+          keys->elements[j] ∈ list->entries ⇒ keys->elements[j] ∈ table->entries
+        invariant all_united(self, other, table->entries)
+        decreases keys.size - i
+        let x = keys.fetch(i)
+        let keyword = union_at(other, x)
+        if keyword
+          assert all_united(self, other, table->entries + {x => keyword})
+            by all_united_next(self, other, table->entries, x, keyword)
+          table[x] = keyword
+        end
+        i += 1
+      end
+      table
+    end
+
+    def |(other)
+      let table = union_table(other)
+      let keys = other.list.keys
+      var i = 0
+      while i < keys.size
+        invariant 0 ≤ i ≤ keys.size
+        invariant ∀ x ∈ list->entries. x ∈ table->entries
+        invariant ∀ j ∈ 0...i.
+          keys->elements[j] ∈ other.list->entries ⇒ keys->elements[j] ∈ table->entries
+        invariant all_united(self, other, table->entries)
+        decreases keys.size - i
+        let x = keys.fetch(i)
+        let keyword = union_at(other, x)
+        if keyword
+          assert all_united(self, other, table->entries + {x => keyword})
+            by all_united_next(self, other, table->entries, x, keyword)
+          table[x] = keyword
+        end
+        i += 1
+      end
+      new Keywords(list: table, rest: Type.join(rest, other.rest))
+    end
+
+    # What `&` has of the keyword, or nil where one does not take it
+    private def intersection_at(other :: Keywords, x :: Symbol) → Keyword?
+      ensures (x ∈ list->entries ∨ x ∈ other.list->entries) ∧
+        takes(x) ≠ nil ∧
+        other.takes(x) ≠ nil ⇒
+        result ≠ nil
+      ensures result ≠ nil ⇒ keywords_intersected_at(self, other, x, result)
+      let p = list[x]
+      let q = other.list[x]
+      return nil unless p || q
+      let ty = Type.meet(takes(x), other.takes(x))
+      ty && new Keyword(type: ty, optional: !(needs?(x) || other.needs?(x)))
+    end
+
+    # `q` does not take a keyword that `p` needs
+    private def missing?(p :: Keywords, q :: Keywords) → bool
+      ensures result ⇔ (∃ x ∈ p.list->entries. p.needs?(x) ∧ q.takes(x) = nil)
+      let keys = p.list.keys
+      var i = 0
+      while i < keys.size
+        invariant 0 ≤ i ≤ keys.size
+        invariant ∀ j ∈ 0...i. ¬(p.needs?(keys->elements[j]) ∧ q.takes(keys->elements[j]) = nil)
+        decreases keys.size - i
+        let x = keys.fetch(i)
+        return true if p.needs?(x) && q.takes(x).nil?
+        i += 1
+      end
+      false
+    end
+
+    # What `&` has of the keywords that `self` has
+    private def intersection_table(other :: Keywords) → fresh Hash⟨Symbol, Keyword⟩
+      ensures ∀ x ∈ list->entries. other.takes(x) ≠ nil ⇒ x ∈ result->entries
+      ensures all_intersected(self, other, result->entries)
+      let table = new Hash⟨Symbol, Keyword⟩
+      let keys = list.keys
+      var i = 0
+      while i < keys.size
+        invariant 0 ≤ i ≤ keys.size
+        invariant ∀ j ∈ 0...i.
+          keys->elements[j] ∈ list->entries ∧ other.takes(keys->elements[j]) ≠ nil ⇒
+            keys->elements[j] ∈ table->entries
+        invariant all_intersected(self, other, table->entries)
+        decreases keys.size - i
+        let x = keys.fetch(i)
+        let keyword = intersection_at(other, x)
+        if keyword
+          assert all_intersected(self, other, table->entries + {x => keyword})
+            by all_intersected_next(self, other, table->entries, x, keyword)
+          table[x] = keyword
+        end
+        i += 1
+      end
+      table
+    end
+
+    # `self & other`, where neither needs a keyword that the other does not take
+    private def meet(other :: Keywords) → Keywords
+      ensures keywords_intersected(self, other, result)
+      let table = intersection_table(other)
+      let keys = other.list.keys
+      var i = 0
+      while i < keys.size
+        invariant 0 ≤ i ≤ keys.size
+        invariant ∀ x ∈ list->entries. other.takes(x) ≠ nil ⇒ x ∈ table->entries
+        invariant ∀ j ∈ 0...i.
+          keys->elements[j] ∈ other.list->entries ∧ takes(keys->elements[j]) ≠ nil ⇒
+            keys->elements[j] ∈ table->entries
+        invariant all_intersected(self, other, table->entries)
+        decreases keys.size - i
+        let x = keys.fetch(i)
+        let keyword = intersection_at(other, x)
+        if keyword
+          assert all_intersected(self, other, table->entries + {x => keyword})
+            by all_intersected_next(self, other, table->entries, x, keyword)
+          table[x] = keyword
+        end
+        i += 1
+      end
+      new Keywords(list: table, rest: Type.meet(rest, other.rest))
+    end
+
+    def &(other)
+      return nil if missing?(self, other) || missing?(other, self)
+      meet(other)
+    end
+  end
+end

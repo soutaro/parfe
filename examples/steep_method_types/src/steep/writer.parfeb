@@ -1,0 +1,51 @@
+module Steep
+  # Writes the types as RBS does: `(Integer, ?String, *Symbol, key: Float) { () -> bot } -> top`
+  module Writer
+    def self.method_type(m :: MethodType) → String
+      let block = m.block
+      let written = block ? " #{block(block)}" : ""
+      "#{params(m.type.params)}#{written} -> #{ty(m.type.return_type)}"
+    end
+
+    private def self.block(b :: Block) → String
+      let self_type = b.self_type
+      let bound = self_type ? " [self: #{ty(self_type)}]" : ""
+      let mark = b.optional ? "?" : ""
+      "#{mark}{ #{params(b.type.params)}#{bound} -> #{ty(b.type.return_type)} }"
+    end
+
+    private def self.params(params :: Params) → String
+      let parts = positional(params.positional)
+      params.keywords.list.each do |name, keyword|
+        let mark = keyword.optional ? "?" : ""
+        parts << "#{mark}#{name}: #{ty(keyword.type)}"
+      end
+      let rest = params.keywords.rest
+      parts << "**#{ty(rest)}" if rest
+      "(#{parts.join(", ")})"
+    end
+
+    private def self.positional(p :: positional) → fresh Array⟨String⟩
+      decreases p
+      return new Array⟨String⟩ if p.nil?
+      let written = ty(p.type)
+      case p
+      when Required then ([written] :: frozen Array⟨String⟩) + positional(p.tail)
+      when Optional then (["?#{written}"] :: frozen Array⟨String⟩) + positional(p.tail)
+      when Rest then (["*#{written}"] :: frozen Array⟨String⟩).dup
+      end
+    end
+
+    private def self.ty(t :: ty) → String
+      return "top".dup unless t.is_a?(Classes)
+      return "bot".dup if t.names.empty?
+      let names = t.names.to_a.map { |name| name.to_s }.sort
+      let written = names.join(" | ")
+      if names.size > 1
+        "(#{written})"
+      else
+        written
+      end
+    end
+  end
+end
