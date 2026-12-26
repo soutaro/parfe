@@ -3686,6 +3686,13 @@ module Parfe
       when :symbol
         advance(:type)
         new ::Parfe::AST::Types::Literal(value: token.value.delete_prefix(":").to_sym, location: token.location)
+      when :symbol_begin
+        let symbol = parse_symbol_literal
+        switch_mode(:type)
+        unless symbol.is_a?(::Parfe::AST::SymbolNode)
+          raise new ::Parfe::SyntaxError("a symbol literal type cannot have interpolation", symbol.location)
+        end
+        new ::Parfe::AST::Types::Literal(value: symbol.value, location: symbol.location)
       when :string_begin
         let string = parse_string_literal
         switch_mode(:type)
@@ -5295,6 +5302,13 @@ module Parfe
       when :symbol
         advance(:spec)
         new ::Parfe::AST::Spec::Literal(value: token.value.delete_prefix(":").to_sym, location: token.location)
+      when :symbol_begin
+        let symbol = parse_symbol_literal
+        switch_mode(:spec)
+        unless symbol.is_a?(::Parfe::AST::SymbolNode)
+          raise new ::Parfe::SyntaxError("symbols in specifications cannot be interpolated", symbol.location)
+        end
+        new ::Parfe::AST::Spec::Literal(value: symbol.value, location: symbol.location)
       when :string_begin
         let string = parse_string_literal
         switch_mode(:spec)

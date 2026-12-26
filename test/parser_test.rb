@@ -674,6 +674,11 @@ class ParserTest < Minitest::Test
       ] }],
       type
     )
+    assert_equal(
+      [:Union, { types: [[:Literal, { value: :"a b" }], [:Literal, { value: :c }], [:Literal, { value: :"d-e" }]] }],
+      statement("type t = :\"a b\" | :c | :'d-e'")[1][:type]
+    )
+    assert_syntax_error "a symbol literal type cannot have interpolation", "type t = :\"a\#{b}\" | :c"
   end
 
   def test_differences_of_types
@@ -1473,6 +1478,13 @@ end")[1][:body][1][:body][0]
     assert_equal [:Call, { name: :sorted, arguments: [spec_var(:xs), binary(:"∧", spec_var(:a), spec_var(:b))] }], formula("sorted(xs, a ∧ b)")
     assert_equal [:Post, { subject: [:Call, { receiver: spec_ivar(:@items), name: :size }] }], formula("@items.size'")
     assert_equal [:Literal, { value: :paid }], formula(":paid")
+    assert_equal [:Literal, { value: :"bigdecimal-math" }], formula(':"bigdecimal-math"')
+    assert_equal [:Literal, { value: :"a b" }], formula(":'a b'")
+    assert_equal [:Literal, { value: :"" }], formula(':""')
+    assert_equal(
+      binary(:"∨", compare(spec_var(:x), :"=", [:Literal, { value: :"a b" }]), compare(spec_var(:x), :"=", [:Literal, { value: :c }])),
+      formula('x = :"a b" ∨ x = :c')
+    )
     assert_equal [:Literal, { value: "a" }], formula('"a"')
     assert_equal false, parse("assert false").program.statements.body[0].formula.value
     assert_equal [:Self], formula("self")
@@ -1571,6 +1583,7 @@ end"
     assert_syntax_error "expected `]`, but found `|`", "assert [x, y | x ∈ s] = s"
     assert_syntax_error "floating-point numbers are not supported in specifications", "assert x = 1.5"
     assert_syntax_error "strings in specifications cannot be interpolated", "assert x = \"a\#{b}\""
+    assert_syntax_error "symbols in specifications cannot be interpolated", "assert x = :\"a\#{b}\""
     assert_syntax_error "`result` is only in specifications", "result"
     assert_syntax_error "expected a formula, but found `ensures`", "def foo → void\n  requires x ∧\n  ensures y\nend"
   end
