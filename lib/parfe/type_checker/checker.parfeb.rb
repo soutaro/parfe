@@ -1547,6 +1547,11 @@ module Parfe
             literal = frozen_literal_value(node, created(typed, "array".freeze, literal_size(node.elements), elements))
             return check_typed(literal, expected, node.location, literal: :Array)
           end
+        when ::Parfe::AST::SetNode
+          element = collection_argument(expected, :Set, 0)
+          if element
+            return check_typed(set_node(node, element, locals, context), expected, node.location)
+          end
         when ::Parfe::AST::HashNode
           found = record_type(expected)
           if found
@@ -2022,6 +2027,8 @@ module Parfe
         when ::Parfe::AST::HashNode
           typed, entries = hash_node(node, nil, nil, locals, context, nil)
           frozen_literal_value(node, created(typed, "hash".freeze, node.elements.empty? ? 0 : nil, nil, entries))
+        when ::Parfe::AST::SetNode
+          set_node(node, nil, locals, context)
         when ::Parfe::AST::KeywordHashNode
           keywords, _keyword_entries = hash_node(::Parfe::AST::HashNode.new(elements: node.elements, location: node.location), nil, nil, locals, context, nil)
           keywords
@@ -2366,6 +2373,31 @@ module Parfe
           return [::Parfe::TypeChecker::Typed.new(type: ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Array].freeze, arguments: [unknown_type].freeze), locals: current), elements].freeze
         end
         [::Parfe::TypeChecker::Typed.new(type: ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Array].freeze, arguments: [::Parfe::TypeChecker::Types.union(types)].freeze), locals: current), elements].freeze
+      end
+
+      # A frozen set of the values that the code of a formula writes, with its members
+      private def set_node(node, element, locals, context)
+
+        current = locals
+        types = ::Array.new()
+        values = ::Array.new()
+        node.elements.each do |element_node|
+          typed = element ? check(element_node, element, current, context) : synthesize(element_node, current, context)
+          check_implicit_call(:hash, typed, element_node.location, typed.locals, context)
+          check_implicit_call(:eql?, typed, element_node.location, typed.locals, context)
+          current = typed.locals
+          types << read_element(widen(typed.type))
+          values << (typed.value || @verifier.fresh("member".freeze, typed.type))
+        end
+        # The empty set is one of any type
+        member = element || (types.empty? ? ::Parfe::TypeChecker::Types::Bottom.new() : ::Parfe::TypeChecker::Types.union(types))
+        created_type = ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Set].freeze, arguments: [member].freeze, ownership: :frozen)
+        object = @verifier.fresh("set".freeze, created_type)
+        reader = hashed_by_identity?(member) ? @verifier.model_accessor(created_type, :elements) : nil
+        if reader
+          current = current.assume(::Parfe::TypeChecker::SMT.equality(reader.read(current, object), @verifier.set_value(values)))
+        end
+        ::Parfe::TypeChecker::Typed.new(type: created_type, locals: current, value: object)
       end
 
       # The hash of a literal, and the pairs of the values of its keys and of its values, which are nil where one of
@@ -4442,12 +4474,18 @@ module Parfe
         left && right ? ::Parfe::TypeChecker::SMT.equality(left, right) : nil
       end
 
-      # The elements of an array of integers and symbols, or nil of another value. The elements of an array that is
+      # The elements of an array of integers and symbols, or of an array or a set of values whose `==` is `=` where it is
+      # frozen, or nil of another value. The elements of an array that is
       # frozen, which do not change, are not those of a state, so an array that can be frozen or not is another value.
       private def plain_sequence(array, subject, locals)
 
         types = members(subject)
         frozen_types = types.select { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.ownership == :frozen }
+        whole = types[0]
+        if whole && types.size == 1 && content_equal?(whole, [].freeze)
+          elements = @verifier.model_accessor(whole, :elements)
+          return elements ? elements.read(locals, array) : nil
+        end
         if types.any? { |member| ::Parfe::TypeChecker::Types.plain_elements(member).nil? } || (!frozen_types.empty? && frozen_types.size < types.size)
           return nil
         end
@@ -4529,7 +4567,7 @@ module Parfe
       # string as a key, and finds an array or a string by its contents, so the entries of a hash of them are not known.
       private def hashed_by_identity?(subject)
         members(subject).all? do |member|
-          integer?(member) || identity_compared?(member) || (equality_of(member) == :identity && !own_hashing?(member))
+          member.is_a?(::Parfe::TypeChecker::Types::Bottom) || integer?(member) || identity_compared?(member) || (equality_of(member) == :identity && !own_hashing?(member))
         end
       end
 
@@ -4615,13 +4653,24 @@ module Parfe
         members(subject).all? do |member|
           case member
           when ::Parfe::TypeChecker::Types::ClassInstance
-            member.name == [:Integer].freeze || identity_compared?(member) || class_equality(member.name, seen) == :identity
+            member.name == [:Integer].freeze || identity_compared?(member) || content_equal?(member, seen) || class_equality(member.name, seen) == :identity
           when ::Parfe::TypeChecker::Types::Literal
             member.value.is_a?(::Integer) || identity_compared?(member)
           else
-            identity_compared?(member)
+            member.is_a?(::Parfe::TypeChecker::Types::Bottom) || identity_compared?(member)
           end
         end
+      end
+
+      # Whether the value of the type is a frozen array or a frozen set of values whose `==` is `=`, so its own is too, as
+      # the proofs read it as the value of its elements
+      private def content_equal?(member, seen)
+
+        unless member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && @verifier.content_member?(member)
+          return false
+        end
+        element = member.arguments[0]
+        !element.nil? && field_equal?(element, seen) && (member.name == [:Array].freeze || members(element).none? { |found| own_hashing?(found) })
       end
 
       # The class of a constant, without reporting errors
@@ -6339,7 +6388,7 @@ module Parfe
             value = element.is_a?(::Parfe::AST::AssocNode) ? (key.is_a?(::Parfe::AST::SymbolNode) ? values[key.value] : nil) || simple_value(element.value, before) : nil
             field = key.is_a?(::Parfe::AST::SymbolNode) ? @verifier.accessor(bound.type, key.value) : nil
             if field && value
-              current = current.assume(::Parfe::TypeChecker::SMT.equality(current.read(field.family, object), value))
+              current = current.assume(::Parfe::TypeChecker::SMT.equality(current.read(field.family, object), field_contents(definition, key, value)))
             end
           end
           # A field that `new` does not give has its default value, or nil
@@ -6355,7 +6404,7 @@ module Parfe
                   end
                 field = @verifier.accessor(bound.type, data_field.name)
                 if field && value
-                  current = current.assume(::Parfe::TypeChecker::SMT.equality(current.read(field.family, object), value))
+                  current = current.assume(::Parfe::TypeChecker::SMT.equality(current.read(field.family, object), @verifier.contents(value, data_field.type)))
                 end
               end
             end
@@ -6379,6 +6428,14 @@ module Parfe
           end
         end
         ::Parfe::TypeChecker::Typed.new(type: typed.type, locals: current, value: object)
+      end
+
+      # The value that the field of the `data` of the keyword has where `new` or `with` is given the value: that of the
+      # elements of a frozen array or a frozen set
+      private def field_contents(definition, key, value)
+
+        field = key.is_a?(::Parfe::AST::SymbolNode) ? definition.fields.find { |found| found.name == key.value } : nil
+        field ? @verifier.contents(value, field.type) : value
       end
 
       # Whether `new` runs code that can read `self` with the invariants of its class: an `initialize` of the program,
@@ -7816,7 +7873,7 @@ module Parfe
             given = elements.any? { |element| element.is_a?(::Parfe::AST::AssocNode) && element.key.is_a?(::Parfe::AST::SymbolNode) && element.key.value == data_field.name }
             value = given ? values[data_field.name] : current.read(field.family, receiver)
             if value
-              current = current.assume(::Parfe::TypeChecker::SMT.equality(current.read(field.family, object), value))
+              current = current.assume(::Parfe::TypeChecker::SMT.equality(current.read(field.family, object), @verifier.contents(value, data_field.type)))
             end
           end
         end

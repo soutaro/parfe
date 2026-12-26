@@ -100,6 +100,62 @@ class BuilderTest < Minitest::Test
     end
   end
 
+  # The arrays and the sets that a definition writes are those that the Ruby gives
+  def test_arrays_and_sets_written_by_formulas
+    files = {
+      "parfe.yml" => "spec:\n  source: spec\nbody:\n  source: src\n  output: build\n",
+      "spec/types.parfe" => <<~PARFE,
+        type ty = Classes | Top
+
+        data Classes(names :: frozen Set⟨Symbol⟩)
+        end
+
+        data Top()
+        end
+
+        data Parameters(required :: frozen Array⟨ty⟩, rest :: ty)
+        end
+
+        module Types
+          def self.union(a :: ty, b :: ty) → ty ≜
+              if a is Top ∨ b is Top then Top() else Classes(a.names->elements ∪ b.names->elements)
+
+          def self.optional(p :: Parameters) → Parameters ≜
+              Parameters([union(t, Classes({:nil})) | t ∈ p.required->elements] + [p.rest], Classes(∅))
+
+          def self.accepts?(a :: ty, b :: ty) → bool ≜
+              b is Top ∨ (a is Classes ∧ a.names->elements ⊆ b.names->elements)
+        end
+      PARFE
+      "src/types.parfeb" => ""
+    }
+    build(files) do |project, result|
+      assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+      script = <<~RUBY
+        a = Classes.new(names: Set[:a])
+        b = Classes.new(names: Set[:b])
+        p Types.union(a, b) == Types.union(b, a), Types.union(a, b), Types.union(a, Top.new)
+        p Types.accepts?(a, Types.union(a, b)), Types.accepts?(Types.union(a, b), a)
+        optional = Types.optional(Parameters.new(required: [a, Top.new], rest: b))
+        p optional, optional.required.frozen?, optional.rest.names.frozen?
+      RUBY
+      classes = ->(*names) { "#<data Classes names=#{Set.new(names).inspect}>" }
+      assert_equal(
+        <<~OUTPUT,
+          true
+          #{classes.(:a, :b)}
+          #<data Top>
+          true
+          false
+          #<data Parameters required=[#{classes.(:a, :nil)}, #<data Top>, #{classes.(:b)}], rest=#{classes.()}>
+          true
+          true
+        OUTPUT
+        run_ruby(project, script)
+      )
+    end
+  end
+
   def test_misplaced_files
     files = {
       "parfe.yml" => "spec:\n  source: spec\nbody:\n  source: src\n  output: build\n",

@@ -1662,10 +1662,52 @@ end"
       [call(:+, receiver: [:ParenthesesNode, { body: [:StatementsNode, { body: [declared, lvar(:c)] }] }], arguments: [call(:c)])],
       body.("(let c = a in c) + c")
     )
+    # The sequences and the sets are the arrays and the sets that have their elements
+    one = [:IntegerNode, { value: 1 }]
+    assert_equal(
+      [[:NewNode, {
+        type: named(:Row),
+        arguments: [call(:+, receiver: call(:items, receiver: lvar(:b)), arguments: [[:ArrayNode, { elements: [lvar(:a)] }]])],
+        positional: true
+      }]],
+      body.("Row(b.items->elements + [a])")
+    )
+    assert_equal(
+      [[:NewNode, {
+        type: named(:Names), arguments: [call(:|, receiver: [:SetNode, { elements: [lvar(:a), one] }], arguments: [[:SetNode]])], positional: true
+      }]],
+      body.("Names({a, 1} ∪ ∅)")
+    )
+    assert_equal [call(:!, receiver: call(:include?, receiver: call(:c), arguments: [lvar(:a)]))], body.("a ∉ c->elements")
+    assert_equal(
+      [call(:subset?, receiver: call(:&, receiver: call(:c), arguments: [call(:d)]), arguments: [call(:e)])],
+      body.("c->elements ∩ d->elements ⊆ e->elements")
+    )
+    mapped = [:BlockNode, {
+      parameters: [:ParametersNode, { requireds: [[:RequiredParameterNode, { name: :x }]] }],
+      body: [:StatementsNode, { body: [call(:+, receiver: lvar(:x), arguments: [lvar(:a)])] }]
+    }]
+    assert_equal(
+      [call(:==, receiver: call(:map, receiver: call(:c), block: mapped), arguments: [call(:d)])],
+      body.("[x + a | x ∈ c->elements] = d->elements")
+    )
     # What the Ruby does not have is not written, and an empty body is left as it is
-    ["∀ x ∈ xs. x = 1", "xs->elements = ys", "a ∈ {1}", "\"a\" = a", "[a] = a", "(Σ x ∈ xs. x) = 1"].each do |formula|
+    ["∀ x ∈ xs. x = 1", "xs->keys = ys", "\"a\" = a", "xs->elements ⊑ ys", "(Σ x ∈ xs. x) = 1"].each do |formula|
       assert_equal [:StatementsNode], statement("def m(a :: Integer) → bool ≜ #{formula}\nend")[1][:body], formula
     end
+  end
+
+  # `union` and `inter` are operators between two terms, and names before `(` elsewhere
+  def test_calls_named_as_operators
+    union = [:Call, { name: :union, arguments: [spec_var(:s), spec_var(:t)] }]
+    assert_equal union, formula("union(s, t)")
+    assert_equal binary(:"∪", spec_var(:s), union), formula("s union union(s, t)")
+    assert_equal binary(:"∪", spec_var(:s), spec_var(:t)), formula("s union (t)")
+    assert_equal [:Call, { name: :inter }], formula("inter()")
+    assert_equal [:Call, { receiver: spec_var(:s), name: :union, arguments: [spec_var(:t)] }], formula("s.union(t)")
+    assert_syntax_error "expected a method name, but found `∪`", "def m → bool ≜ s.∪(t)\nend"
+    assert_syntax_error "expected a formula, but found `union`", "def m → bool ≜ union ∧ true\nend"
+    assert_syntax_error "expected a formula, but found `∪`", "def m → bool ≜ ∪(s, t)\nend"
   end
 
   def test_class_constraint

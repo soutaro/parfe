@@ -116,8 +116,8 @@ module Parfe
       end
 
       # `Entry(:deposit, amount, memo)`: the value of the `data` with the fields, in the order of its declaration. `type`
-      # is the `Types::Name` of the `data`.
-      data Data(type :: Types::Name, arguments :: frozen Array⟨node⟩, location :: Location)
+      # is the `Types::Name` of the `data`. `created` is of a value that the code of a block makes with `new`.
+      data Data(type :: Types::Name, arguments :: frozen Array⟨node⟩, location :: Location, created = false :: bool)
       end
 
       # `Type` of `Type.union(s, t)`: the class or the module whose method with a formula is called. `type` is its name,

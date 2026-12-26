@@ -201,6 +201,8 @@ module Parfe
 
 
 
+      # Whether a class of the program inherits the class, of those that are asked
+
 
 
 
@@ -244,6 +246,9 @@ module Parfe
       ORDERED_KEYS = "Hash#keys".freeze
 
       # The functions of the sets and of the maps, which a query defines with the arrays
+      # The classes whose frozen objects are values of their elements in the proofs
+      VALUED = [[:Array].freeze, [:Set].freeze].freeze
+
       SET_FUNCTIONS = ["set.union".freeze, "set.inter".freeze, "set.minus".freeze, "set.subset".freeze, "map.keys".freeze, "map.without".freeze, "seq.minus".freeze].freeze
 
       def initialize(definitions, subtyping, values, diagnostics, solver)
@@ -275,6 +280,7 @@ module Parfe
         # The groups of the methods with formulas that call each other, by the names of the methods, and the methods that
         # the formula of each calls
         @method_groups = ::Hash.new()
+        @extended = ::Parfe::Shared::Table.new()
         @probed = ::Hash.new()
         # What the formula that is read to find the methods that it calls has called, or nil
         @probing = nil
@@ -504,6 +510,244 @@ module Parfe
           family = version ? @values.family(version.family) : nil
           family ? family.mutable : false
         end
+      end
+
+      # --- Frozen arrays and sets as values
+      #
+      # A frozen array or a frozen set does not change, so a program tells two of them with the same elements apart by
+      # `equal?` only. The proofs do not, as they do not tell two values of a `data` with the same fields apart: in the
+      # field of a `data`, one is the value `(frozen.Array s)` or `(frozen.Set s)` of its elements, whatever object
+      # `new` is given, and `=` of two frozen arrays or sets compares their elements. So `Classes({a} ∪ p.names->elements)`
+      # of `data Classes(names :: frozen Set⟨Symbol⟩)` is the value that `new Classes(names: …)` makes of a set of those
+      # members. An object of a class that inherits `Array` or `Set` can have more than its elements, so where a class
+      # of the program does, nothing of this holds.
+
+      # Whether the value of the type, a member of a union, is a frozen array or a frozen set
+      def content_member?(member)
+        member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && frozen_ownership?(member.ownership) && ::Parfe::TypeChecker::Verifier::VALUED.include?(member.name) && !extended?(member.name)
+      end
+
+      # Whether a class of the program inherits the class
+      private def extended?(path); path.freeze
+        known = @extended[path]
+        unless known.nil?
+          return known
+        end
+        found = @definitions.class_definitions.any? do |definition|
+          definition.name != path && definition.kind == :class && @subtyping.ancestors(definition.self_type).any? { |ancestor| ancestor.name == path }
+        end
+        @extended[path] = found
+        found
+      end
+
+      # The value of the type where the frozen arrays and the frozen sets are the values of their elements
+      def contents(value, subject)
+
+        all = members(subject)
+        found = all.select { |member| content_member?(member) }
+        if found.empty? || value == nil_value
+          return value
+        end
+        if value.is_a?(::Parfe::TypeChecker::SMT::Apply) && value.function.start_with?("frozen.".freeze)
+          return value
+        end
+        found.reduce(value) do |otherwise, member|
+          read = member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? content_of(value, member) : nil
+          if read.nil? || !member.is_a?(::Parfe::TypeChecker::Types::ClassInstance)
+            otherwise
+          elsif all.size == 1
+            read
+          else
+            ::Parfe::TypeChecker::SMT.condition(instance_of(member.name, value), read, otherwise)
+          end
+        end
+      end
+
+      private def content_of(value, member)
+
+        keys = @hash_keys.size
+        reader = model_accessor(member.with(ownership: :frozen), :elements)
+        # What `Set` says of its members is known of some only, and that two sets have the same ones is so of all
+        @hash_keys.slice!(keys, @hash_keys.size - keys)
+        reader ? ::Parfe::TypeChecker::SMT.apply("frozen.#{member.name.join("::".freeze)}", [reader.read(::Parfe::TypeChecker::Locals.empty(@values), value)].freeze) : nil
+      end
+
+      # The value of a formula as a place of the type takes it: a sequence or a set, where the type is a frozen array or
+      # a frozen set of its elements, is the value of them
+      private def coerced(bound, expected)
+        sequence = element_type(bound.type)
+        elements = sequence || set_members(bound.type)
+        unless elements
+          return bound
+        end
+        name = ((sequence ? [:Array].freeze : [:Set].freeze)).freeze
+        taking = members(expected).find do |member|
+          member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.name == name && content_member?(member) && @subtyping.subtype?(elements, member.arguments[0] || ::Parfe::TypeChecker::Types::Unknown.new())
+        end
+        taking.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.apply("frozen.#{name.join("::".freeze)}", [bound.term].freeze), type: taking.with(ownership: :frozen)) : bound
+      end
+
+      # The arguments of a measure or of a method that calls itself, which a query reads as a function of them: a frozen
+      # array or a frozen set is the value of its elements, so what the measure says of an array is said of a field that
+      # `new` is given the array for. A field of a `data` is that value.
+      private def argument_values(variables)
+
+        found = ::Hash.new()
+        variables.each do |name, bound|
+          term = bound.term
+          field = term.is_a?(::Parfe::TypeChecker::SMT::Apply) && term.arguments.size == 1 && content_field?(term.function)
+          found[name] = field ? bound : bound.with(term: contents(term, bound.type))
+        end
+        found
+      end
+
+      # What a query says of the frozen arrays and the frozen sets that are values of their elements, where it has one:
+      # the elements of each, and that one that a field of a `data` has is one too, of the fields that the query
+      # compares with such a value or gives one, as the others are many in a query of large trees
+      private def content_facts(assertions)
+
+        facts = ::Array.new()
+        used = ::Hash.new()
+        assertions.each { |assertion| ::Parfe::TypeChecker::SMT.functions(assertion, used) }
+        unless used.keys.any? { |name| name.start_with?("frozen.".freeze) }
+          return facts
+        end
+        applications = ::Array.new()
+        written = ::Hash.new()
+        assertions.each do |assertion|
+          collect_contents(assertion, applications)
+          collect_written(assertion, written)
+        end
+        compared = ::Hash.new()
+        places = written.dup.freeze
+        places.each_key do |function, index|
+          if function.start_with?("data.".freeze)
+            field = data_fields(data_path(function).freeze)[index]
+            if field
+              compared[field.family] = true
+            end
+          end
+        end
+        assertions.each { |assertion| collect_compared(assertion, places, compared) }
+        # The fields that the assertions say the elements of, as those of a new value
+        given = ::Hash.new()
+        assertions.each do |assertion|
+          field = assertion.is_a?(::Parfe::TypeChecker::SMT::Apply) && assertion.function == "=".freeze ? assertion.arguments[0] : nil
+          value = assertion.is_a?(::Parfe::TypeChecker::SMT::Apply) ? assertion.arguments[1] : nil
+          if field && value.is_a?(::Parfe::TypeChecker::SMT::Apply) && value.function.start_with?("frozen.".freeze)
+            given[field.to_s.freeze] = true
+          end
+        end
+        applications.uniq.freeze.each do |application|
+          if application.function.start_with?("frozen.".freeze)
+            name = application.function.delete_prefix("frozen.".freeze).to_sym
+            member = ::Parfe::TypeChecker::Types::ClassInstance.new(name: [name].freeze, arguments: [::Parfe::TypeChecker::Types::Unknown.new()].freeze, ownership: :frozen)
+            read = content_of(application, member)
+            if read.is_a?(::Parfe::TypeChecker::SMT::Apply)
+              facts << ::Parfe::TypeChecker::SMT.equality(read.arguments.fetch(0), application.arguments.fetch(0))
+              facts << instance_of([name].freeze, application)
+            end
+          elsif compared.key?(family_of(application.function)) && !given.key?(application.to_s)
+            family = @values.family(application.function)
+            version = @values.version(application.function)
+            declared = family ? family.type : (version ? version.type : nil)
+            whole = declared ? contents(application, declared) : application
+            unless whole == application
+              facts << ::Parfe::TypeChecker::SMT.equality(application, whole)
+            end
+          end
+        end
+        facts
+      end
+
+      # The fields of the values of `data`, and the values of elements, in the term, without the variables of quantifiers
+      private def collect_contents(subject, found)
+
+
+        case subject
+        when ::Parfe::TypeChecker::SMT::Apply
+          if !::Parfe::TypeChecker::SMT.bound?(subject) && (subject.function.start_with?("frozen.".freeze) || (subject.arguments.size == 1 && content_field?(subject.function)))
+            found << subject
+          end
+          subject.arguments.each { |argument| collect_contents(argument, found) }
+        when ::Parfe::TypeChecker::SMT::Quantifier
+          low = subject.low
+          high = subject.high
+          set = subject.set
+          if low
+            collect_contents(low, found)
+          end
+          if high
+            collect_contents(high, found)
+          end
+          if set
+            collect_contents(set, found)
+          end
+          collect_contents(subject.body, found)
+        when ::Parfe::TypeChecker::SMT::Sum
+          collect_contents(subject.sequence, found)
+          collect_contents(subject.body, found)
+        end
+      end
+
+      # The name of the family of the functions that read a field, which each state has one of
+      private def family_of(function); function.freeze
+        version = @values.version(function)
+        version ? (version.family).freeze : (function).freeze
+      end
+
+      # The places of the functions, by the indexes of their arguments, that take a value of elements in the term
+      private def collect_written(subject, found)
+
+
+        case subject
+        when ::Parfe::TypeChecker::SMT::Apply
+          other = subject.function == "=".freeze
+          subject.arguments.each_with_index do |argument, index|
+            if content_value?(argument)
+              found[[subject.function, other ? 0 : index].freeze] = true
+            end
+          end
+          subject.arguments.each { |argument| collect_written(argument, found) }
+        when ::Parfe::TypeChecker::SMT::Quantifier
+          collect_written(subject.body, found)
+        when ::Parfe::TypeChecker::SMT::Sum
+          collect_written(subject.body, found)
+        end
+      end
+
+      # The fields that the term compares with a value of elements, or gives to a function where it takes one
+      private def collect_compared(subject, places, found); places.freeze
+
+
+        case subject
+        when ::Parfe::TypeChecker::SMT::Apply
+          valued = subject.function == "=".freeze && subject.arguments.any? { |argument| content_value?(argument) }
+          subject.arguments.each_with_index do |argument, index|
+            if argument.is_a?(::Parfe::TypeChecker::SMT::Apply) && argument.arguments.size == 1 && (subject.function == "=".freeze ? valued : places.key?([subject.function, index].freeze))
+              found[family_of(argument.function)] = true
+            end
+          end
+          subject.arguments.each { |argument| collect_compared(argument, places, found) }
+        when ::Parfe::TypeChecker::SMT::Quantifier
+          collect_compared(subject.body, places, found)
+        when ::Parfe::TypeChecker::SMT::Sum
+          collect_compared(subject.body, places, found)
+        end
+      end
+
+      # Whether the term is a value of elements, or one of two values that has one
+      private def content_value?(subject)
+
+        subject.is_a?(::Parfe::TypeChecker::SMT::Apply) && (subject.function.start_with?("frozen.".freeze) || (subject.function == "ite".freeze && subject.arguments.any? { |argument| content_value?(argument) }))
+      end
+
+      # Whether the function reads a field of a `data`
+      private def content_field?(function); function.freeze
+        version = @values.version(function)
+        family = @values.family(version ? version.family : function)
+        path, _, _field = function.rpartition(".".freeze)
+        family ? !family.mutable && !path.empty? && data_path?(path.delete_prefix("::".freeze).split("::".freeze).map { |part| part.to_sym }) : false
       end
 
       # Whether a value of the ownership is frozen: `frozen`, and `freezing` of a place that freezes what it takes, as
@@ -1093,13 +1337,13 @@ module Parfe
               return nil
             end
             @compared << [left.type, right.type].freeze
-            relations << ::Parfe::TypeChecker::SMT.equality(left.term, right.term)
+            relations << (from_block?(node, scope) ? ::Parfe::TypeChecker::SMT.equality(left.term, right.term) : value_equality(left, right))
           when :"≠"
             unless compared_texts?(left, right, node.operands.fetch(index), node.operands.fetch(index + 1))
               return nil
             end
             @compared << [left.type, right.type].freeze
-            relations << ::Parfe::TypeChecker::SMT.negation(::Parfe::TypeChecker::SMT.equality(left.term, right.term))
+            relations << ::Parfe::TypeChecker::SMT.negation(from_block?(node, scope) ? ::Parfe::TypeChecker::SMT.equality(left.term, right.term) : value_equality(left, right))
           else
             left_number = integer_number(left, node.operands.fetch(index))
             right_number = integer_number(right, node.operands.fetch(index + 1))
@@ -1117,6 +1361,21 @@ module Parfe
           end
         end
         ::Parfe::TypeChecker::SMT.conjunction(relations)
+      end
+
+      # Whether the comparison is of what a block gives, as `result->elements[i] = blk(elements[i])` of a method of
+      # `extern`, which says that the two are one object
+      private def from_block?(node, scope)
+        node.operands.any? { |operand| operand.is_a?(::Parfe::AST::Spec::Call) && !block_function(operand, scope).nil? }
+      end
+
+      # `=` of the two, which compares two frozen arrays or two frozen sets by their elements
+      private def value_equality(left, right)
+
+        if members(left.type).any? { |member| content_member?(member) } && members(right.type).any? { |member| content_member?(member) }
+          return ::Parfe::TypeChecker::SMT.equality(contents(left.term, left.type), contents(right.term, right.type))
+        end
+        ::Parfe::TypeChecker::SMT.equality(left.term, right.term)
       end
 
       # The number of an integer, of the sort `Int`: `x + 1`, `2 * x`, `x / 2`, `x % 2`, and `-x`. A multiplication
@@ -1449,7 +1708,7 @@ module Parfe
           when ::Parfe::AST::Spec::Comprehension
             comprehension(node, scope, labels)
           when ::Parfe::AST::Spec::Data
-            data_value(node.type, node.arguments, node.location, scope, labels)
+            data_value(node.type, node.arguments, node.location, node.created, scope, labels)
           when ::Parfe::AST::Spec::Sum
             added = summation(node, node.binders, scope, labels)
             unless added
@@ -1555,7 +1814,7 @@ module Parfe
           end
           written = @definitions.written_type(node, scope.type_context.scopes)
           if written
-            return data_value(written, node.arguments, node.location, scope, labels)
+            return data_value(written, node.arguments, node.location, false, scope, labels)
           end
           measure_definition = @definitions.resolve_measure(node.name, scope.type_context.scopes)
           unless measure_definition
@@ -2401,6 +2660,11 @@ module Parfe
         ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.set(array), type: set_type(::Parfe::TypeChecker::Types.union(types)))
       end
 
+      # The set of the values
+      def set_value(terms)
+        ::Parfe::TypeChecker::SMT.set(terms.reduce(::Parfe::TypeChecker::SMT.empty_set) { |array, term| ::Parfe::TypeChecker::SMT.apply("store".freeze, [array, term, ::Parfe::TypeChecker::SMT.truth].freeze) })
+      end
+
       # The members of the set, of a set or of the keys of a map, with their type, or nil after reporting an error
       private def members_of(bound, operand)
 
@@ -2928,11 +3192,12 @@ module Parfe
         variables = ::Hash.new()
         parameters.each_with_index do |parameter, index|
           argument = arguments.fetch(index)
-          bound = value(argument, scope, labels)
-          unless bound
+          written = value(argument, scope, labels)
+          unless written
             return nil
           end
           declared = @definitions.resolve(parameter.type, context)
+          bound = coerced(written, declared)
           given = given_type(bound, declared, scope)
           unless given
             error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter.name}` of `#{name}` is `#{declared}`#{unproved_note(bound, declared)}", argument.location)
@@ -2944,7 +3209,7 @@ module Parfe
         # write in each place of the parameter
         group = @measure_calls.group(definition) || (definition.node.rules ? [definition].freeze : nil)
         if group
-          called = recursive_call(definition, group, variables, scope.state)
+          called = recursive_call(definition, group, argument_values(variables), scope.state)
           deriving = @deriving.last
           if called && deriving && deriving.include?(definition.name)
             return called.with(type: ::Parfe::TypeChecker::Types.union(members(called.type).reject { |member| member.is_a?(::Parfe::TypeChecker::Types::Nil) }))
@@ -4792,8 +5057,9 @@ module Parfe
         result_node = ::Parfe::AST::Spec::Result.new(location: term.location)
         if @subtyping.subtype?(return_type, ::Parfe::TypeChecker::Types::Bool.new())
           ::Parfe::AST::Spec::Binary.new(operator: :"⇔", left: result_node, right: term, location: term.location)
-        elsif array_elements(return_type)
-          # The formula of a method that returns an `Array` is the sequence of the elements of the array
+        elsif elements_type(return_type)
+          # The formula of a method that returns an `Array` or a `Set` is the sequence of the elements of the array, or
+          # the set of the members
           elements = ::Parfe::AST::Spec::Call.new(receiver: result_node, name: :elements, name_location: term.location, arguments: [].freeze, location: term.location, model: true)
           ::Parfe::AST::Spec::Comparison.new(operands: [elements, term].freeze, operators: [:"="].freeze, location: term.location)
         else
@@ -4801,21 +5067,22 @@ module Parfe
         end
       end
 
-      # The type of the elements of an `Array`, whose method with a formula says the sequence of them, or nil
-      private def array_elements(subject)
+      # The type of the sequence of the elements of an `Array`, or of the set of the members of a `Set`, which the formula
+      # of a method that returns one is, or nil
+      private def elements_type(subject)
         found = members(subject)
         member = found[0]
-        if found.size == 1 && member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.name == [:Array].freeze
-          return member.arguments[0] || ::Parfe::TypeChecker::Types::Unknown.new()
+        if found.size == 1 && member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && ::Parfe::TypeChecker::Verifier::VALUED.include?(member.name)
+          elements = member.arguments[0] || ::Parfe::TypeChecker::Types::Unknown.new()
+          return member.name == [:Array].freeze ? sequence_type(elements) : set_type(elements)
         end
         nil
       end
 
       # The type that the formula of a method is of: the type that the method returns, and for an `Array` the sequence of
-      # its elements
+      # its elements, and for a `Set` the set of its members
       private def formula_type(return_type)
-        elements = array_elements(return_type)
-        elements ? sequence_type(elements) : return_type
+        elements_type(return_type) || return_type
       end
 
       # Reports the errors of the formula of a method, with the names at its entry: it is a value of the type that the
@@ -5279,11 +5546,12 @@ module Parfe
         variables = ::Hash.new()
         names.each_with_index do |parameter, index|
           argument = arguments.fetch(index)
-          bound = value(argument, scope, labels)
-          unless bound
+          written_bound = value(argument, scope, labels)
+          unless written_bound
             return nil
           end
           expected = ::Parfe::TypeChecker::Types.substitute(declared.parameters.requireds.fetch(index), mapping)
+          bound = coerced(written_bound, expected)
           given = given_type(bound, expected, scope)
           unless given
             error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter}` of `#{name}` is `#{expected}`#{unproved_note(bound, expected)}", argument.location)
@@ -5308,8 +5576,9 @@ module Parfe
         declared = method.overloads.fetch(0)
         mapping = @subtyping.mapping(defined.definition.type_parameters, defined.ancestor.arguments)
         return_type = ::Parfe::TypeChecker::Types.substitute(declared.return_type, mapping)
-        # The call of a method that returns an `Array` is the sequence of its elements, which the program does not have
-        if array_elements(return_type)
+        # The call of a method that returns an `Array` or a `Set` is the sequence of its elements or the set of its
+        # members, which the program does not have
+        if elements_type(return_type)
           @ghost_reads += 1
         end
         probe = @probing
@@ -5319,7 +5588,7 @@ module Parfe
         group = method_group(defined)
         if group
           collect_call(defined, object, variables, state, location)
-          return recursive_method_call(defined, group, object, variables, state, return_type)
+          return recursive_method_call(defined, group, object, argument_values(variables), state, return_type)
         end
         if @defining.include?(defined.key)
           error("the formula of `#{name}` calls `#{name}`, which is not supported yet", location)
@@ -5353,10 +5622,13 @@ module Parfe
         bound && @subtyping.subtype?(bound.type, formula_type(return_type)) ? bound.with(type: formula_type(return_type)) : bound
       end
 
-      # What the formula of a method that returns an `Array` is, for the error of one that is not
+      # What the formula of a method that returns an `Array` or a `Set` is, for the error of one that is not
       private def sequence_hint(return_type)
-        elements = array_elements(return_type)
-        elements ? ": the formula of a method that returns an `Array` is the sequence of its elements, `#{sequence_type(elements)}`" : "".freeze
+        elements = elements_type(return_type)
+        unless elements
+          return "".freeze
+        end
+        elements.name == [:seq].freeze ? ": the formula of a method that returns an `Array` is the sequence of its elements, `#{elements}`" : ": the formula of a method that returns a `Set` is the set of its members, `#{elements}`"
       end
 
       # --- Values of `data`
@@ -5378,8 +5650,9 @@ module Parfe
         end).freeze
       end
 
-      # The value of the `data` of the type `written` with the fields `arguments`, at the location
-      private def data_value(written, arguments, location, scope, labels); arguments.freeze
+      # The value of the `data` of the type `written` with the fields `arguments`, at the location. The code makes the
+      # value with `new` where it is `by_code`, and a formula writes it elsewhere, which the program does not have.
+      private def data_value(written, arguments, location, by_code, scope, labels); arguments.freeze
 
         name = written.path.join("::".freeze)
         created = @definitions.resolve(written, scope.type_context)
@@ -5419,7 +5692,9 @@ module Parfe
           error("`#{name}` has #{fields.size} #{fields.size == 1 ? "field".freeze : "fields".freeze}: #{listed}", location)
           return nil
         end
-        @ghost_reads += 1
+        unless by_code
+          @ghost_reads += 1
+        end
         terms = ::Array.new()
         fields.each_with_index do |field, index|
           argument = arguments.fetch(index)
@@ -5427,16 +5702,17 @@ module Parfe
             error("the field `#{field.name}` of `#{name}` is #{field.visibility}", argument.location)
             return nil
           end
-          bound = value(argument, scope, labels)
-          unless bound
+          written_bound = value(argument, scope, labels)
+          unless written_bound
             return nil
           end
           expected = ::Parfe::TypeChecker::Types.substitute(field.type, mapping)
+          bound = coerced(written_bound, expected)
           unless scope.called || given?(bound, expected)
             error("`#{argument.location.text}` is `#{bound.type}`, and the field `#{field.name}` of `#{name}` is `#{expected}`#{unproved_note(bound, expected)}", argument.location)
             return nil
           end
-          terms << bound.term
+          terms << contents(bound.term, expected)
         end
         written_term = ::Parfe::TypeChecker::SMT.apply("data.#{path.join("::".freeze)}", terms)
         collecting = @collecting
@@ -5742,14 +6018,15 @@ module Parfe
         # The measures that call themselves are functions, with what they are of the calls of the query, except those
         # of a group whose calls are proved to end
         recursion = @recursions.expand(given + quantified_refinements(given), @ending, shallow ? 1 : ::Parfe::TypeChecker::Recursions::ROUNDS, goal)
-        stated = recursion.assertions + ::Parfe::TypeChecker::Removals.facts(recursion.assertions)
+        contained = recursion.assertions + content_facts(recursion.assertions)
+        stated = contained + ::Parfe::TypeChecker::Removals.facts(contained)
         # The comprehensions are functions of their sequences, with what they are of the sequences of the query, which
         # is written with quantifiers
         described = @maps.describe(stated)
         described.elements.each { |element, element_type| @elements[element] = element_type }
         # What a quantifier writes for an element has what the measures that call themselves are of its calls too
         unfolding = ::Parfe::TypeChecker::Recursions::Unfolding.new(recursions: @recursions, ending: @ending.dup, defined: recursion.defined)
-        quantified = quantifiers.expand(stated + described.facts + same_sequences(@maps.equalities(stated)), recursion.left ? nil : unfolding)
+        quantified = quantifiers.expand(stated + described.facts + same_sequences(@maps.equalities(stated, shallow)), recursion.left ? nil : unfolding)
         joins = ::Parfe::TypeChecker::Joins.new()
         assertions = sums.expand(quantified + joins.facts(quantified))
         shown = wanted.map { |term| sums.replace(term) }.freeze
@@ -6071,6 +6348,11 @@ module Parfe
         end
         if functions.key?(::Parfe::TypeChecker::Removals::FUNCTION)
           commands << "(declare-fun #{::Parfe::TypeChecker::Removals::FUNCTION} ((Seq Value) (Array Value Bool)) (Seq Value))"
+        end
+        functions.each_key do |name|
+          if name.start_with?("frozen.".freeze)
+            commands << "(declare-fun #{::Parfe::TypeChecker::SMT.quote(name)} (Value) Value)"
+          end
         end
         if functions.key?("int.text".freeze)
           # The digits of an integer, as `to_s` writes them: `str.from_int` is of the numbers that are not negative
@@ -6617,13 +6899,13 @@ module Parfe
             facts.concat(whole_facts(::Parfe::TypeChecker::SMT.named(name), declared, nil, fields, state))
           end
         end
-        applications.uniq.each do |application|
+        applications.uniq.freeze.each do |application|
           version = application.is_a?(::Parfe::TypeChecker::SMT::Apply) ? @values.version(application.function) : nil
           if version
             facts.concat(whole_facts(application, version.type, nil, fields, state))
           end
         end
-        elements.uniq.each do |element|
+        elements.uniq.freeze.each do |element|
           element_type = @elements[element.to_s]
           sequence = element.arguments[0]
           index = element.arguments[1]
@@ -6637,6 +6919,7 @@ module Parfe
 
       # The value of the type is the value of its `data` with its fields, when it is of one of `fields`, by their paths
       private def whole_facts(term, declared, condition, fields, state)
+
         all = members(declared)
         all.filter_map do |member|
           base = member
@@ -6648,7 +6931,7 @@ module Parfe
           unless base.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && listed
             next nil
           end
-          whole = ::Parfe::TypeChecker::SMT.apply("data.#{base.name.join("::".freeze)}", listed.map { |field| state.read(field.family, term) })
+          whole = ::Parfe::TypeChecker::SMT.apply("data.#{base.name.join("::".freeze)}", listed.map { |field| contents(state.read(field.family, term), field.type) })
           premises = ::Array.new()
           if condition
             premises << condition

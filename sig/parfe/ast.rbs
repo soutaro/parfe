@@ -133,6 +133,7 @@ module Parfe
       | AssertNode
       | CheckNode
       | DefinitionNode
+      | SetNode
       | ElidedNode
 
     # A target of a multiple assignment, or a parameter of a block, which can take a list too: `|a, (b, c)|`
@@ -2225,6 +2226,16 @@ module Parfe
         ?written: StatementsNode?,
         ?location: Location
       ) -> self
+    end
+
+    # A frozen `Set` of the elements, in the code of a `DefinitionNode`, as `{a, b}` and `∅` of its formula.
+    class SetNode < Data
+      attr_reader elements: Array[node]
+      attr_reader location: Location
+
+      def self.new: (elements: Array[node], location: Location) -> SetNode
+
+      def with: (?elements: Array[node], ?location: Location) -> self
     end
 
     # The body of a method, or the proof of a lemma, in the declarations that the check of another body reads: it is

@@ -188,11 +188,64 @@ module Parfe
       end
 
       # The equalities of the assertions with a comprehension, as pairs of the two values, which are sequences where
-      # they are equal
-      def equalities(assertions)
+      # they are equal. Two frozen arrays are compared by their elements, one of which is a comprehension, but an array
+      # that a field has, which the assertions say the elements of only, is not where it is `shallow`.
+      def equalities(assertions, shallow)
         found = ::Hash.new()
-        assertions.each { |assertion| collect_equalities(assertion, found) }
+        contents = ::Hash.new()
+        assertions.each do |assertion|
+          collect_equalities(assertion, found)
+          collect_contents(assertion, contents)
+        end
+        values = contents.values.freeze
+        values.each_with_index do |left, index|
+          values.drop(index + 1).each do |right|
+            if (comprehension?(left) || comprehension?(right)) && !(shallow && (field_elements?(left) || field_elements?(right)))
+              found["#{left} #{right}".freeze] = [left, right].freeze
+            end
+          end
+        end
+        pair_parts(assertions, found)
         found.values
+      end
+
+      # The parts of the sequences that are written as others joined, in the same place of as many: two such sequences
+      # are equal where those are, which Z3 finds sooner than that they have the same elements, as `s + [x]` is
+      # `[line(e) | e ∈ entries] + [x]` where `s` is the lines
+      private def pair_parts(assertions, found)
+
+        joined = ::Hash.new()
+        assertions.each { |assertion| collect_joined(assertion, joined) }
+        written = joined.values.freeze
+        written.each do |described|
+          if described.arguments.any? { |part| part.is_a?(::Parfe::TypeChecker::SMT::Apply) && @named.key?(part.function) }
+            written.each do |other|
+              if other.arguments.size == described.arguments.size
+                described.arguments.each_with_index do |part, index|
+                  opposite = other.arguments.fetch(index)
+                  if part.is_a?(::Parfe::TypeChecker::SMT::Apply) && @named.key?(part.function) && opposite.is_a?(::Parfe::TypeChecker::SMT::Apply) && opposite.function == "seq.of".freeze
+                    found["#{part} #{opposite}".freeze] = [opposite.arguments.fetch(0), ::Parfe::TypeChecker::SMT.sequence(part)].freeze
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+
+      # The sequences that are written as others joined in the term
+      private def collect_joined(subject, found)
+
+
+        case subject
+        when ::Parfe::TypeChecker::SMT::Apply
+          if subject.function == "seq.++".freeze && !variable?(subject)
+            found[subject.to_s.freeze] = subject
+          end
+          subject.arguments.each { |argument| collect_joined(argument, found) }
+        when ::Parfe::TypeChecker::SMT::Quantifier
+          collect_joined(subject.body, found)
+        end
       end
 
       # The quantifier that says that the two sequences, of the sort `(Seq Value)`, have the same elements
@@ -294,12 +347,41 @@ module Parfe
           arguments = subject.arguments
           left = arguments[0]
           right = arguments[1]
-          if subject.function == "=".freeze && arguments.size == 2 && left && right && (comprehension?(left) || comprehension?(right)) && !variable?(subject)
+          if subject.function == "=".freeze && arguments.size == 2 && left && right && (comprehension?(left) || comprehension?(right)) && !variable?(subject) && !own_elements?(left, right)
             found[subject.to_s.freeze] = [left, right].freeze
           end
           arguments.each { |argument| collect_equalities(argument, found) }
         when ::Parfe::TypeChecker::SMT::Quantifier
           collect_equalities(subject.body, found)
+        end
+      end
+
+      # Whether the value is the elements of an array that a function reads, as a field of a `data`
+      private def field_elements?(subject)
+        state = subject.arguments[0]
+        subject.function == "Array#elements".freeze && state.is_a?(::Parfe::TypeChecker::SMT::Apply) && state.arguments[0].is_a?(::Parfe::TypeChecker::SMT::Apply)
+      end
+
+      # Whether the equality is what a query says of the elements of `(frozen.Array s)`, which are `s`
+      private def own_elements?(left, right)
+        state = left.is_a?(::Parfe::TypeChecker::SMT::Apply) ? left.arguments[0] : nil
+        array = state.is_a?(::Parfe::TypeChecker::SMT::Apply) ? state.arguments[0] : nil
+        array.is_a?(::Parfe::TypeChecker::SMT::Apply) && array.function == "frozen.Array".freeze && array.arguments[0] == right
+      end
+
+      # The elements of the values `(frozen.Array s)` in the term
+      private def collect_contents(subject, found)
+
+
+        case subject
+        when ::Parfe::TypeChecker::SMT::Apply
+          elements = subject.arguments[0]
+          if subject.function == "frozen.Array".freeze && elements.is_a?(::Parfe::TypeChecker::SMT::Apply) && !variable?(subject)
+            found[elements.to_s.freeze] = elements
+          end
+          subject.arguments.each { |argument| collect_contents(argument, found) }
+        when ::Parfe::TypeChecker::SMT::Quantifier
+          collect_contents(subject.body, found)
         end
       end
 
