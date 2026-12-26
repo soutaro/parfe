@@ -11,6 +11,16 @@ extern
       def start_pos → Integer
 
       def end_pos → Integer
+
+      # The line where it starts, from 1, and the column there, from 0
+      def start_line → Integer
+
+      def start_column → Integer
+
+      def end_line → Integer
+
+      # Its characters
+      def source → String
     end
   end
 end

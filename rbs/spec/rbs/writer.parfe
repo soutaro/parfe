@@ -1,0 +1,121 @@
+module RBS
+  # Writes directives, declarations, and members as the lines of a file of signatures. A writer keeps the lines that
+  # it writes, in their order, until they are taken: `lib/rbs/writer.rb` gives each to the output where it is written
+  class Writer
+    # What a file has
+    type content = AST::Directives::t | AST::Declarations::t
+
+    # What a class or a module has
+    type member = AST::Members::t | AST::Declarations::t
+
+    type attribute =
+      AST::Members::AttrReader
+      | AST::Members::AttrAccessor
+      | AST::Members::AttrWriter
+
+    # The lines that are written and not taken yet, without their ends
+    model lines :: seq⟨String⟩
+
+    # The indentations of the lines that are written next, the outermost first
+    model margins :: seq⟨frozen String⟩
+
+    # Whether a declaration with a location is written as the text of its location
+    model preserving :: bool
+
+    # The first `n` of the indentations, joined
+    measure margin(indents :: seq⟨frozen String⟩, n :: Integer) → text ≜
+      if n ≤ 0 then "" else margin(indents, n - 1) + indents[n - 1]->text
+      decreases n
+
+    def indentation → frozen Array⟨frozen String⟩
+
+    def initialize → void
+      ensures lines′ = [] ∧ margins′ = [] ∧ ¬preserving′
+
+    def preserve? → bool ≜ preserving
+
+    def preserve!(preserve: true :: bool) → Writer
+      modifies preserving
+      ensures  preserving′ = preserve
+
+    # Runs the block with an indentation more, of `size` spaces
+    def indent(size = 2 :: Integer, &blk :: λ() → void) → void
+      requires size ≥ 0
+      modifies margins
+      blk leaves ensures margins′ = margins
+      ensures  margins′ = margins
+
+    # The indentations joined, which each line that is not empty begins with
+    def prefix → fresh String
+      ensures result->text = margin(margins, margins.size)
+
+    # Writes a line: the indentations and the string, or an empty line of an empty string
+    def put(string = "" :: view String) → void
+      modifies lines
+      ensures  lines.size′ = lines.size + 1 ∧ lines ⊑ lines′
+      ensures  let line = (lines′)[lines.size] in
+        line->text′ = (if string->text = ""
+          then ""
+          else margin(margins, margins.size) + string->text)
+
+    # Takes the first of the lines that are written, or nil where there is none
+    def take → String?
+      modifies lines
+      ensures  lines = [] ⇒ result = nil ∧ lines′ = []
+      ensures  lines ≠ [] ⇒ result = lines[0] ∧ lines′ = lines.last(lines.size - 1)
+
+    # `%a{...}`, with the first of the brackets `{}`, `()`, `[]`, `<>`, and `||` whose end the string does not have
+    def format_annotation(annotation :: AST::Annotation) → fresh String
+
+    def write_annotation(annotations :: view Array⟨AST::Annotation⟩) → void
+      modifies lines
+
+    # The lines of the comment, each after `# `, or `#` alone of an empty line
+    def write_comment(comment :: AST::Comment?) → void
+      modifies lines
+
+    # The directives of the file, and then its declarations, with an empty line between two of them: where both have
+    # locations, only where an empty line is between them there
+    def write(contents :: view Array⟨content⟩) → void
+      modifies lines, margins
+      ensures  margins′ = margins
+
+    def write_use_directive(dir :: AST::Directives::Use) → void
+      modifies lines
+
+    def write_decl(decl :: AST::Declarations::t) → void
+      modifies lines, margins
+      ensures  margins′ = margins
+
+    # `Foo[T, U]`
+    def name_and_params(name :: TypeName, params :: view Array⟨AST::TypeParam⟩) → fresh String
+
+    # `Foo[String, Integer]`
+    def name_and_args(name :: TypeName, args :: view Array⟨Types::t⟩) → fresh String
+
+    # The lines of the source, without the spaces at their ends, and those after the first without their first
+    # `leading_spaces` spaces, or without all of fewer
+    def put_lines(source :: view String, leading_spaces: :: Integer) → void
+      modifies lines
+
+    def write_member(member :: member) → void
+      modifies lines, margins
+      ensures  margins′ = margins
+
+    # The name as a signature writes it: in backquotes where it is not a name of a method or an operator
+    def method_name(name :: Symbol) → view String
+
+    # Writes the text of the location where the writer preserves it and there is one, and runs the block where not
+    def write_loc_source(located :: member, &blk :: λ() → void) → void
+      modifies lines
+
+    def write_def(member :: AST::Members::MethodDefinition) → void
+      modifies lines
+
+    def attribute(kind :: :accessor | :reader | :writer, member :: attribute) → fresh String
+
+    # Writes an empty line where the two are not known to follow each other in their file
+    def preserve_empty_line(prev :: member?, decl :: member) → void
+      modifies lines
+  end
+end
