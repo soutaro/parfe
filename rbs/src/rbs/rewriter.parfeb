@@ -1,0 +1,190 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Rewriter
+    # A sequence is its first elements and the others, joined
+    lemma parts: ∀ s :: seq⟨Rewrite⟩, n :: Integer.
+      0 ≤ n ≤ s.size ⇒ s.first(n) + s.last(s.size - n) = s
+    end
+
+    let @buffer :: Buffer
+    var @rewrites :: frozen Array⟨Rewrite⟩
+
+    model rewrites = @rewrites
+
+    attr_reader :buffer
+
+    def initialize(buffer)
+      raise "Rewriter only supports toplevel buffers" if buffer.parent
+
+      @buffer = buffer
+      @rewrites = [] :: frozen Array⟨Rewrite⟩
+    end
+
+    def rewrite(location, string)
+      put(location.start_pos, location.end_pos, string)
+      self
+    end
+
+    def add_comment(*locations, content:)
+      let earliest = earliest_location(locations)
+      let insert_pos = earliest.start_pos
+      let indent = " " * earliest.start_column
+      let formatted = format_comment(content, indent)
+      put(insert_pos, insert_pos, "#{formatted}\n#{indent}")
+      self
+    end
+
+    def replace_comment(comment, content:)
+      let location = comment.location
+      raise "Comment must have a location" unless location
+
+      let indent = " " * location.start_column
+      rewrite(location, format_comment(content, indent))
+    end
+
+    def delete_comment(comment)
+      let location = comment.location
+      raise "Comment must have a location" unless location
+
+      let content = @buffer.content
+      let line_start = location.start_pos - location.start_column
+      var line_end = location.end_pos
+      line_end += 1 if content[line_end] == "\r"
+      line_end += 1 if content[line_end] == "\n"
+      put(line_start, line_end, "".dup)
+      self
+    end
+
+    def string
+      let content = @buffer.content
+      let rewrites = @rewrites
+      var tail = "".dup
+      var pos = content.size
+      var i = rewrites.size
+      while i > 0
+        invariant 0 ≤ i ≤ rewrites.size ∧ 0 ≤ pos ≤ content.size
+        invariant patched(content->text, rewrites->elements, rewrites.size) = patched(
+          content->text.first(pos),
+          rewrites->elements,
+          i
+        ) + tail->text
+        decreases i
+
+        let rewrite = rewrites.fetch(i - 1)
+        if rewrite.end_pos > pos
+          raise new RangeError("#{rewrite.start_pos}...#{rewrite.end_pos} out of range")
+        end
+
+        # The text between the rewrite and the one after it, and the text before it, which is that of the content
+        let rest = content.slice(rewrite.end_pos, pos - rewrite.end_pos) || raise
+        assert content->text.first(pos).first(rewrite.start_pos) = content->text.first(
+          rewrite.start_pos
+        )
+        tail = rewrite.string + rest + tail
+        pos = rewrite.start_pos
+        i -= 1
+      end
+
+      let head = content.slice(0, pos) || raise
+      head + tail
+    end
+
+    # Writes the string in the place of the characters from `start_pos` to `end_pos`
+    private def put(start_pos :: Integer, end_pos :: Integer, string :: String) → void
+      modifies @rewrites
+      ensures  added(rewrites, rewrites′, Rewrite(start_pos, end_pos, string))
+
+      unless 0 <= start_pos && start_pos <= end_pos
+        raise new RangeError("#{start_pos}...#{end_pos} out of range")
+      end
+
+      let rewrites = @rewrites
+      let at = following(start_pos)
+      if at < rewrites.size
+        let existing = rewrites.fetch(at)
+        if existing.start_pos < end_pos
+          let existing_location = new Location(@buffer, existing.start_pos, existing.end_pos)
+          raise "Overlapping rewrites: #{existing_location} and #{new Location(
+              @buffer,
+              start_pos,
+              end_pos
+            )}"
+        end
+      end
+
+      @rewrites = inserted(new Rewrite(start_pos: start_pos, end_pos: end_pos, string: string), at)
+    end
+
+    # The first of the locations that starts where none of them starts before
+    private def earliest_location(locations :: view Array⟨Location⟩) → Location
+      ensures result->start_pos = earliest(locations->elements, locations.size)
+
+      let first = locations.first
+      raise "At least one location is required" unless first
+
+      var earliest = first
+      var i = 1
+      while i < locations.size
+        invariant 1 ≤ i ≤ locations.size
+        invariant earliest->start_pos = earliest(locations->elements, i)
+        decreases locations.size - i
+
+        let location = locations.fetch(i)
+        earliest = location if location.start_pos < earliest.start_pos
+        i += 1
+      end
+      earliest
+    end
+
+    # The lines of the content as those of a comment, with the indentation before each but the first
+    private def format_comment(content :: view String, indent :: view String) → fresh String
+      let lines = content.lines.map do |line|
+        let text = line.chomp
+        if text.empty?
+          "#"
+        else
+          "# #{text}"
+        end
+      end
+      lines.join("\n#{indent}")
+    end
+
+    # The number of the rewrites before the first that ends after the position
+    private def following(pos :: Integer) → Integer
+      ensures 0 ≤ result ≤ rewrites.size
+      ensures result > 0 ⇒ rewrites[result - 1].end_pos ≤ pos
+      ensures result < rewrites.size ⇒ pos < rewrites[result].end_pos
+
+      let rewrites = @rewrites
+      var count = rewrites.size
+      while count > 0 && pos < rewrites.fetch(count - 1).end_pos
+        invariant 0 ≤ count ≤ rewrites.size
+        invariant count < rewrites.size ⇒ pos < rewrites->elements[count].end_pos
+        decreases count
+
+        count -= 1
+      end
+      count
+    end
+
+    # The rewrites with the rewrite before the one at the index
+    private def inserted(rewrite :: Rewrite, at :: Integer) → fresh Array⟨Rewrite⟩
+      requires 0 ≤ at ≤ rewrites.size
+      ensures  result->elements = rewrites.first(at) + [rewrite] + rewrites.last(rewrites.size - at)
+      ensures  result.size = rewrites.size + 1
+      ensures  ∀ j ∈ 0...at. result->elements[j] = rewrites[j]
+      ensures  result->elements[at] = rewrite
+      ensures  ∀ j ∈ at...rewrites.size. result->elements[j + 1] = rewrites[j]
+
+      let rewrites = @rewrites
+      let before = rewrites.first(at)
+      let after = rewrites.last(rewrites.size - at)
+      assert before->elements + after->elements = rewrites->elements
+        by parts(rewrites->elements, at)
+      assert ∀ j ∈ 0...at. before->elements[j] = (before->elements + after->elements)[j]
+      assert ∀ j ∈ 0...after.size. after->elements[j] = (before->elements + after->elements)[at + j]
+      before + [rewrite] + after
+    end
+  end
+end
