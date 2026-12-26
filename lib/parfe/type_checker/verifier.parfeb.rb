@@ -5613,7 +5613,7 @@ module Parfe
                 observation = ::Parfe::TypeChecker::Bound.new(term: observed.read(state, object), type: observed.type)
                 scope = ::Parfe::TypeChecker::SpecScope.new(variables: {}.freeze, receiver: receiver, state: state, post: nil, result: observation, type_context: type_context, narrowed: {}.freeze, called: true)
                 node.contract.each do |clause|
-                  if clause.is_a?(::Parfe::AST::EnsuresNode)
+                  if clause.is_a?(::Parfe::AST::EnsuresNode) && clause.variables.empty?
                     count = @diagnostics.size
                     term = formula(clause.formula, scope, ::Parfe::Shared::Table.new())
                     if @diagnostics.size > count

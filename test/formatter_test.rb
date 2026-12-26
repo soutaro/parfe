@@ -1233,6 +1233,44 @@ class FormatterTest < Minitest::Test
     PARFE
   end
 
+  # `∀` of a postcondition is written as that of a lemma: a long one breaks after the variables, and then after `⇒`
+  # and `∧`
+  def test_universal_postconditions
+    assert_format(<<~PARFE, <<~INPUT)
+      data Span(low :: Integer, high :: Integer)
+        def join(other :: Span) → Span
+          requires low ≤ high
+          ensures  within(self, result) ∧ within(other, result)
+          ensures  ∀ u :: Span. within(self, u) ∧ within(other, u) ⇒ within(result, u)
+          ensures  ∀ x :: Integer ∈ [low, high]. result.low ≤ x
+        end
+
+        def longer(other :: Span) → Span
+          ensures ∀ upper_bound, another_bound :: Span, count :: Integer.
+            within(self, upper_bound) ∧
+            within(other, upper_bound) ∧
+            within(upper_bound, another_bound) ∧
+            count > 0 ⇒
+              within(result, upper_bound) ∧ within(result, another_bound)
+        end
+      end
+    PARFE
+      data Span(low :: Integer, high :: Integer)
+        def join(other :: Span) → Span
+          requires low ≤ high
+          ensures within(self, result) ∧ within(other, result)
+          ensures ∀ u :: Span.
+            within(self, u) ∧ within(other, u) ⇒ within(result, u)
+          ensures ∀ x :: Integer ∈ [low, high]. result.low ≤ x
+        end
+
+        def longer(other :: Span) → Span
+          ensures ∀ upper_bound, another_bound :: Span, count :: Integer. within(self, upper_bound) ∧ within(other, upper_bound) ∧ within(upper_bound, another_bound) ∧ count > 0 ⇒ within(result, upper_bound) ∧ within(result, another_bound)
+        end
+      end
+    INPUT
+  end
+
   def test_statements_of_lemmas
     assert_format(<<~PARFE, <<~INPUT)
       lemma parsed: ∀ s :: seq⟨Integer⟩. decoded(parse(s, 0)) = s

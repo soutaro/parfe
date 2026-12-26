@@ -1719,14 +1719,24 @@ module Parfe
       def with: (?formula: Spec::node, ?location: Location) -> self
     end
 
-    # `ensures result = @balance′`
+    # `ensures result = @balance′`, and `ensures ∀ u :: Entry. φ`, whose `variables` are of every value of their types,
+    # as those of a lemma
     class EnsuresNode < Data
       attr_reader formula: Spec::node
+      attr_reader variables: Array[LemmaParameterNode]
       attr_reader location: Location
 
-      def self.new: (formula: Spec::node, location: Location) -> EnsuresNode
+      def self.new: (
+        formula: Spec::node,
+        ?variables: Array[LemmaParameterNode],
+        location: Location
+      ) -> EnsuresNode
 
-      def with: (?formula: Spec::node, ?location: Location) -> self
+      def with: (
+        ?formula: Spec::node,
+        ?variables: Array[LemmaParameterNode],
+        ?location: Location
+      ) -> self
     end
 
     # `modifies @balance, from.@balance, xs, state, cart.state`. `targets` are `Spec::InstanceVariable`s,

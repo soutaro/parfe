@@ -5613,7 +5613,7 @@ module Parfe
                 let observation = new Bound(term: observed.read(state, object), type: observed.type)
                 let scope = new SpecScope(variables: {}, receiver: receiver, state: state, post: nil, result: observation, type_context: type_context, narrowed: {}, called: true)
                 node.contract.each do |clause|
-                  if clause.is_a?(AST::EnsuresNode)
+                  if clause.is_a?(AST::EnsuresNode) && clause.variables.empty?
                     let count = @diagnostics.size
                     let term = formula(clause.formula, scope, new Shared::Table⟨frozen String, SMT::term⟩())
                     if @diagnostics.size > count

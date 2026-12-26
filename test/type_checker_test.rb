@@ -30355,4 +30355,118 @@ class TypeCheckerTest < Minitest::Test
       PARFE
     )
   end
+
+  # `ensures ∀ u :: T. φ` is a postcondition of every value of the type: the body proves it of a value that it does not
+  # know, which its formulas name, and a call knows it of the values of the type that it has before it, the object,
+  # the arguments, and the variables. The type is of values that do not change, and the method is one that no class
+  # overrides, with a body.
+  def test_universal_postconditions
+    assert_errors(
+      [
+        "10:4: the postcondition `within(self, u) ∧ within(other, u) ⇒ within(result, u)` of `lower` does not hold, when within(self, u) = true, within(other, u) = true, within(result, u) = false",
+        "22:4: the postcondition `t ≠ result` of `tree` does not hold",
+        "26:16: `other` is a parameter of `kept`",
+        "28:16: `u` is `Span` in another postcondition of `kept`",
+        "29:21: a call knows the postcondition of the values of the type that it has: write the condition of `m` on the left of `⇒`",
+        "30:27: `counter` is `Counter`, whose objects can change: a variable of `∀` of a postcondition is of the values that do not change, as those of a `data` whose fields are such values",
+        "30:45: `spans` is `Array⟨Span⟩`, whose objects can change: a variable of `∀` of a postcondition is of the values that do not change, as those of a `data` whose fields are such values",
+        "31:4: the postcondition `within(self, other)` of `kept` does not hold, when within(self, other) = false",
+        "59:4: `same` is `overridable`, and `∀` of a postcondition is of a method that no class overrides",
+        "82:4: cannot prove `within(a, c) ∧ within(b, c) ⇒ within(j, c)`, when within(a, c) = true, within(b, c) = true, within(j, c) = false",
+        "87:4: cannot prove `t ≠ t`",
+        "47:4: `joined` is `abstract`, and `∀` of a postcondition is of a method that no class overrides"
+      ],
+      <<~PARFE
+        data Span(low :: Integer, high :: Integer)
+          def join(other :: Span) → Span
+            ensures within(self, result) ∧ within(other, result)
+            ensures ∀ u :: Span. within(self, u) ∧ within(other, u) ⇒ within(result, u)
+            new Span(low: low < other.low ? low : other.low, high: high > other.high ? high : other.high)
+          end
+
+          def lower(other :: Span) → Span
+            ensures ∀ u :: Span. within(self, u) ∧ within(other, u) ⇒ within(result, u)
+            new Span(low: low - 1, high: high > other.high ? high : other.high)
+          end
+
+          def named(other :: Span) → Span
+            ensures ∀ u :: Span. within(self, u) ∧ within(other, u) ⇒ within(result, u)
+            let r = new Span(low: low < other.low ? low : other.low, high: high > other.high ? high : other.high)
+            assert (within(self, u) ∧ within(other, u) ⇒ within(r, u)) by joined(self, other, r, u)
+            r
+          end
+
+          def tree(other :: Span) → Tree
+            ensures ∀ t :: Tree. t ≠ result
+            new Tree(spans: [self, other].map { |span| span })
+          end
+
+          def kept(other :: Span) → Span
+            ensures ∀ other :: Span. within(self, other)
+            ensures ∀ u :: Span, n :: Integer. within(self, u) ∧ n > 0 ⇒ within(result, u)
+            ensures ∀ u :: Integer. u = u
+            ensures ∀ m :: Integer where m > 0. m ≥ 1
+            ensures ∀ counter :: Counter, spans :: Array⟨Span⟩, trees :: frozen Array⟨Tree⟩. within(self, result)
+            self
+          end
+        end
+
+        data Tree(spans :: frozen Array⟨Span⟩)
+        end
+
+        measure within(a :: Span, b :: Span) → bool ≜ b.low ≤ a.low ∧ a.high ≤ b.high
+
+        lemma joined: ∀ a, b, r, u :: Span.
+          r.low = (if a.low < b.low then a.low else b.low) ∧ r.high = (if a.high > b.high then a.high else b.high) ⇒
+          (within(a, u) ∧ within(b, u) ⇒ within(r, u))
+        end
+
+        interface Joining
+          abstract def joined(a :: Span) → Span
+            ensures ∀ u :: Span. within(a, u) ⇒ within(result, u)
+        end
+
+        class Counter
+          var @count :: Integer
+          attr_reader :count
+
+          def initialize → void
+            @count = 0
+          end
+
+          overridable def same(a :: Span) → Span
+            ensures ∀ u :: Span. within(a, u) ⇒ within(result, u)
+            a
+          end
+
+          def count_join(a :: Span, b :: Span) → Span
+            modifies @count
+            ensures ∀ u :: Span. within(a, u) ∧ within(b, u) ⇒ within(result, u)
+            @count += 1
+            a.join(b)
+          end
+
+          def use(a :: Span, b :: Span, c :: Span) → void
+            modifies @count
+            requires within(a, c) ∧ within(b, c)
+            let j = a.join(b)
+            assert within(j, c)
+            let k = count_join(a, b)
+            assert within(k, c)
+          end
+
+          def after(a :: Span, b :: Span) → void
+            let j = a.join(b)
+            let c = new Span(low: -100, high: 100)
+            assert within(a, c) ∧ within(b, c) ⇒ within(j, c)
+          end
+
+          def result_of(a :: Span, b :: Span) → void
+            let t = a.tree(b)
+            assert t ≠ t
+          end
+        end
+      PARFE
+    )
+  end
 end

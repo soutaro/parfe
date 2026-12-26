@@ -39,6 +39,8 @@ module Parfe
     # - `values` names the new values.
     # - `began` is of the state where a method began as the formulas of the state where it leaves read it, and nil of
     #   another state.
+    # - `ghosts` are the variables of `∀` of the postconditions of the method, values that the body does not know, which
+    #   only its formulas read.
     data Locals(
       variables :: frozen Hash⟨Symbol, Local⟩,
       heap :: frozen Hash⟨frozen String, frozen String⟩,
@@ -51,7 +53,8 @@ module Parfe
       lent = [] :: frozen Array⟨Symbol⟩,
       written = [] :: frozen Array⟨[frozen String, SMT::term | nil]⟩,
       unassigned = [] :: frozen Array⟨Symbol⟩,
-      began = nil :: Began?
+      began = nil :: Began?,
+      ghosts = {} :: frozen Hash⟨Symbol, Local⟩
     )
 
       def self.empty(values :: Values) → Locals
