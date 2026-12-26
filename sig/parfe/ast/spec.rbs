@@ -30,6 +30,7 @@ module Parfe
         | Self
         | Result
         | EmptySet
+        | Constant
 
       # `∀ i ∈ 0...xs.size. φ` and `∃ s ∈ shapes. s is Circle`. `kind` is `:forall` or `:exists`.
       class Quantifier < ::Data
@@ -345,15 +346,37 @@ module Parfe
       end
 
       # `Entry(:deposit, amount, memo)`: the value of the `data` with the fields, in the order of its declaration. `type`
-      # is the `Types::Name` of the `data`.
+      # is the `Types::Name` of the `data`. `created` is of a value that the code of a block makes with `new`.
       class Data < ::Data
         attr_reader type: Types::Name
         attr_reader arguments: Array[node]
         attr_reader location: Location
+        attr_reader created: bool
 
-        def self.new: (type: Types::Name, arguments: Array[node], location: Location) -> Data
+        def self.new: (
+          type: Types::Name,
+          arguments: Array[node],
+          location: Location,
+          ?created: bool
+        ) -> Data
 
-        def with: (?type: Types::Name, ?arguments: Array[node], ?location: Location) -> self
+        def with: (
+          ?type: Types::Name,
+          ?arguments: Array[node],
+          ?location: Location,
+          ?created: bool
+        ) -> self
+      end
+
+      # `Type` of `Type.union(s, t)`: the class or the module whose method with a formula is called. `type` is its name,
+      # a `Types::Name`.
+      class Constant < ::Data
+        attr_reader type: Types::Name
+        attr_reader location: Location
+
+        def self.new: (type: Types::Name, location: Location) -> Constant
+
+        def with: (?type: Types::Name, ?location: Location) -> self
       end
 
       class Nil < ::Data

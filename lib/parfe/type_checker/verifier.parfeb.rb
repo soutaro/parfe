@@ -92,6 +92,59 @@ module Parfe
     # A method with a formula, as the objects of a type have it: `ancestor` is the class that declares it, with the
     # type arguments of the type, and `definition` is the definition of that class
     ::Parfe::TypeChecker::Defined = ::Data.define(:method, :ancestor, :definition); class ::Parfe::TypeChecker::Defined
+      # The name of the method among those of the program, which no measure has: `[:Tree, :"#", :depth]`, and
+      # `[:Type, :self, :union]` of a method of the class
+      def key
+        (method.owner + [method.singleton ? :self : :"#", method.name].freeze).freeze
+      end
+
+      # `Tree#depth`, or `Type.union` of a method of the class
+      def label
+        "#{method.owner.join("::".freeze)}#{method.singleton ? ".".freeze : "#".freeze}#{method.name}"
+      end
+    end
+
+    # A method with a formula that a formula calls, and whether a measure that the formula calls does
+    ::Parfe::TypeChecker::Reached = ::Data.define(:defined, :measured); class ::Parfe::TypeChecker::Reached
+    end
+
+    # What the formula that is read to find the methods that it calls has called, and the values that stand for the
+    # calls, by the methods and the arguments
+    ::Parfe::TypeChecker::Probe = ::Data.define(:reached, :values); class ::Parfe::TypeChecker::Probe
+    end
+
+    # A call, in the formula of a method, of a method of its group, whose `decreases` is to be proved smaller with the
+    # `facts`, the conditions where it is written. `quantified` is whether it is in a quantifier, a sum, or a
+    # comprehension.
+    ::Parfe::TypeChecker::GroupCall = ::Data.define(:callee, :object, :variables, :state, :facts, :quantified, :location); class ::Parfe::TypeChecker::GroupCall; def initialize(callee:, object:, variables:, state:, facts:, quantified:, location:) = super(callee: callee, object: object, variables: variables.freeze, state: state, facts: facts.freeze, quantified: quantified, location: location)
+
+
+
+
+
+
+
+
+    end
+
+    # A value of a `data` that a formula writes with its fields, whose invariants are to be proved with the `facts`, the
+    # conditions where it is written
+    ::Parfe::TypeChecker::WrittenData = ::Data.define(:type, :term, :facts, :quantified, :location); class ::Parfe::TypeChecker::WrittenData; def initialize(type:, term:, facts:, quantified:, location:) = super(type: type, term: term, facts: facts.freeze, quantified: quantified, location: location)
+
+
+
+
+
+
+    end
+
+    # What is to be proved of the term of a measure, or of the formula of a method, that is being read. `group` are the
+    # names of the methods of the group of the method.
+    ::Parfe::TypeChecker::Collecting = ::Data.define(:group, :calls, :written); class ::Parfe::TypeChecker::Collecting; def initialize(group:, calls:, written:) = super(group: group.freeze, calls: calls, written: written)
+    end
+
+    # A group of methods whose formulas are being read in the state: a call of one of them there is of its placeholder
+    ::Parfe::TypeChecker::DefiningGroup = ::Data.define(:group, :state); class ::Parfe::TypeChecker::DefiningGroup; def initialize(group:, state:) = super(group: group.freeze, state: state)
     end
 
     # A field of a `data`, with the field of the values that its reader reads, and its type as the `data` declares it
@@ -148,6 +201,15 @@ module Parfe
 
 
 
+      # Whether a class of the program inherits the class, of those that are asked
+
+
+
+
+
+
+
+
 
 
 
@@ -188,6 +250,9 @@ module Parfe
       OBSERVER_ROUNDS = 4
 
       # The functions of the sets and of the maps, which a query defines with the arrays
+      # The classes whose frozen objects are values of their elements in the proofs
+      VALUED = [[:Array].freeze, [:Set].freeze].freeze
+
       SET_FUNCTIONS = ["set.union".freeze, "set.inter".freeze, "set.minus".freeze, "set.subset".freeze, "map.keys".freeze, "map.without".freeze, "seq.minus".freeze].freeze
 
       def initialize(definitions, subtyping, values, diagnostics, solver)
@@ -209,11 +274,27 @@ module Parfe
         @recursions = ::Parfe::TypeChecker::Recursions.new()
         # The groups whose terms are being read, with the states: a call of a measure of one is of its placeholder
         @recursing = ::Array.new()
+        # The same of the groups of the methods whose formulas call each other
+        @defining_groups = ::Array.new()
         # The functions of the group whose calls are proved to end, which the queries do not say what they are of
         # their calls
         @ending = [].freeze
-        # The methods whose formulas are being read, as their classes and names
+        # The names of the methods whose formulas are being read
         @defining = ::Array.new()
+        # The groups of the methods with formulas that call each other, by the names of the methods, and the methods that
+        # the formula of each calls
+        @method_groups = ::Hash.new()
+        @extended = ::Parfe::Shared::Table.new()
+        @probed = ::Hash.new()
+        # What the formula that is read to find the methods that it calls has called, or nil
+        @probing = nil
+        # The number of the measures whose terms are being read, one in another
+        @measuring = 0
+        # What is to be proved of the term that is being read, where it is written, or nil
+        @collecting = nil
+        # The conditions with which the part of the formula that is being read is what the formula is: those of the
+        # branches of `if`, and of the operands of `∧`, `∨`, and `⇒` on its left
+        @path = ::Array.new()
         # The names of the least functions of the groups whose rules are being read: a call of one in a rule has a
         # value, which is a premise of the rule
         @deriving = ::Array.new()
@@ -435,6 +516,244 @@ module Parfe
         end
       end
 
+      # --- Frozen arrays and sets as values
+      #
+      # A frozen array or a frozen set does not change, so a program tells two of them with the same elements apart by
+      # `equal?` only. The proofs do not, as they do not tell two values of a `data` with the same fields apart: in the
+      # field of a `data`, one is the value `(frozen.Array s)` or `(frozen.Set s)` of its elements, whatever object
+      # `new` is given, and `=` of two frozen arrays or sets compares their elements. So `Classes({a} ∪ p.names->elements)`
+      # of `data Classes(names :: frozen Set⟨Symbol⟩)` is the value that `new Classes(names: …)` makes of a set of those
+      # members. An object of a class that inherits `Array` or `Set` can have more than its elements, so where a class
+      # of the program does, nothing of this holds.
+
+      # Whether the value of the type, a member of a union, is a frozen array or a frozen set
+      def content_member?(member)
+        member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && frozen_ownership?(member.ownership) && ::Parfe::TypeChecker::Verifier::VALUED.include?(member.name) && !extended?(member.name)
+      end
+
+      # Whether a class of the program inherits the class
+      private def extended?(path); path.freeze
+        known = @extended[path]
+        unless known.nil?
+          return known
+        end
+        found = @definitions.class_definitions.any? do |definition|
+          definition.name != path && definition.kind == :class && @subtyping.ancestors(definition.self_type).any? { |ancestor| ancestor.name == path }
+        end
+        @extended[path] = found
+        found
+      end
+
+      # The value of the type where the frozen arrays and the frozen sets are the values of their elements
+      def contents(value, subject)
+
+        all = members(subject)
+        found = all.select { |member| content_member?(member) }
+        if found.empty? || value == nil_value
+          return value
+        end
+        if value.is_a?(::Parfe::TypeChecker::SMT::Apply) && value.function.start_with?("frozen.".freeze)
+          return value
+        end
+        found.reduce(value) do |otherwise, member|
+          read = member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? content_of(value, member) : nil
+          if read.nil? || !member.is_a?(::Parfe::TypeChecker::Types::ClassInstance)
+            otherwise
+          elsif all.size == 1
+            read
+          else
+            ::Parfe::TypeChecker::SMT.condition(instance_of(member.name, value), read, otherwise)
+          end
+        end
+      end
+
+      private def content_of(value, member)
+
+        keys = @hash_keys.size
+        reader = model_accessor(member.with(ownership: :frozen), :elements)
+        # What `Set` says of its members is known of some only, and that two sets have the same ones is so of all
+        @hash_keys.slice!(keys, @hash_keys.size - keys)
+        reader ? ::Parfe::TypeChecker::SMT.apply("frozen.#{member.name.join("::".freeze)}", [reader.read(::Parfe::TypeChecker::Locals.empty(@values), value)].freeze) : nil
+      end
+
+      # The value of a formula as a place of the type takes it: a sequence or a set, where the type is a frozen array or
+      # a frozen set of its elements, is the value of them
+      private def coerced(bound, expected)
+        sequence = element_type(bound.type)
+        elements = sequence || set_members(bound.type)
+        unless elements
+          return bound
+        end
+        name = ((sequence ? [:Array].freeze : [:Set].freeze)).freeze
+        taking = members(expected).find do |member|
+          member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.name == name && content_member?(member) && @subtyping.subtype?(elements, member.arguments[0] || ::Parfe::TypeChecker::Types::Unknown.new())
+        end
+        taking.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.apply("frozen.#{name.join("::".freeze)}", [bound.term].freeze), type: taking.with(ownership: :frozen)) : bound
+      end
+
+      # The arguments of a measure or of a method that calls itself, which a query reads as a function of them: a frozen
+      # array or a frozen set is the value of its elements, so what the measure says of an array is said of a field that
+      # `new` is given the array for. A field of a `data` is that value.
+      private def argument_values(variables)
+
+        found = ::Hash.new()
+        variables.each do |name, bound|
+          term = bound.term
+          field = term.is_a?(::Parfe::TypeChecker::SMT::Apply) && term.arguments.size == 1 && content_field?(term.function)
+          found[name] = field ? bound : bound.with(term: contents(term, bound.type))
+        end
+        found
+      end
+
+      # What a query says of the frozen arrays and the frozen sets that are values of their elements, where it has one:
+      # the elements of each, and that one that a field of a `data` has is one too, of the fields that the query
+      # compares with such a value or gives one, as the others are many in a query of large trees
+      private def content_facts(assertions)
+
+        facts = ::Array.new()
+        used = ::Hash.new()
+        assertions.each { |assertion| ::Parfe::TypeChecker::SMT.functions(assertion, used) }
+        unless used.keys.any? { |name| name.start_with?("frozen.".freeze) }
+          return facts
+        end
+        applications = ::Array.new()
+        written = ::Hash.new()
+        assertions.each do |assertion|
+          collect_contents(assertion, applications)
+          collect_written(assertion, written)
+        end
+        compared = ::Hash.new()
+        places = written.dup.freeze
+        places.each_key do |function, index|
+          if function.start_with?("data.".freeze)
+            field = data_fields(data_path(function).freeze)[index]
+            if field
+              compared[field.family] = true
+            end
+          end
+        end
+        assertions.each { |assertion| collect_compared(assertion, places, compared) }
+        # The fields that the assertions say the elements of, as those of a new value
+        given = ::Hash.new()
+        assertions.each do |assertion|
+          field = assertion.is_a?(::Parfe::TypeChecker::SMT::Apply) && assertion.function == "=".freeze ? assertion.arguments[0] : nil
+          value = assertion.is_a?(::Parfe::TypeChecker::SMT::Apply) ? assertion.arguments[1] : nil
+          if field && value.is_a?(::Parfe::TypeChecker::SMT::Apply) && value.function.start_with?("frozen.".freeze)
+            given[field.to_s.freeze] = true
+          end
+        end
+        applications.uniq.freeze.each do |application|
+          if application.function.start_with?("frozen.".freeze)
+            name = application.function.delete_prefix("frozen.".freeze).to_sym
+            member = ::Parfe::TypeChecker::Types::ClassInstance.new(name: [name].freeze, arguments: [::Parfe::TypeChecker::Types::Unknown.new()].freeze, ownership: :frozen)
+            read = content_of(application, member)
+            if read.is_a?(::Parfe::TypeChecker::SMT::Apply)
+              facts << ::Parfe::TypeChecker::SMT.equality(read.arguments.fetch(0), application.arguments.fetch(0))
+              facts << instance_of([name].freeze, application)
+            end
+          elsif compared.key?(family_of(application.function)) && !given.key?(application.to_s)
+            family = @values.family(application.function)
+            version = @values.version(application.function)
+            declared = family ? family.type : (version ? version.type : nil)
+            whole = declared ? contents(application, declared) : application
+            unless whole == application
+              facts << ::Parfe::TypeChecker::SMT.equality(application, whole)
+            end
+          end
+        end
+        facts
+      end
+
+      # The fields of the values of `data`, and the values of elements, in the term, without the variables of quantifiers
+      private def collect_contents(subject, found)
+
+
+        case subject
+        when ::Parfe::TypeChecker::SMT::Apply
+          if !::Parfe::TypeChecker::SMT.bound?(subject) && (subject.function.start_with?("frozen.".freeze) || (subject.arguments.size == 1 && content_field?(subject.function)))
+            found << subject
+          end
+          subject.arguments.each { |argument| collect_contents(argument, found) }
+        when ::Parfe::TypeChecker::SMT::Quantifier
+          low = subject.low
+          high = subject.high
+          set = subject.set
+          if low
+            collect_contents(low, found)
+          end
+          if high
+            collect_contents(high, found)
+          end
+          if set
+            collect_contents(set, found)
+          end
+          collect_contents(subject.body, found)
+        when ::Parfe::TypeChecker::SMT::Sum
+          collect_contents(subject.sequence, found)
+          collect_contents(subject.body, found)
+        end
+      end
+
+      # The name of the family of the functions that read a field, which each state has one of
+      private def family_of(function); function.freeze
+        version = @values.version(function)
+        version ? (version.family).freeze : (function).freeze
+      end
+
+      # The places of the functions, by the indexes of their arguments, that take a value of elements in the term
+      private def collect_written(subject, found)
+
+
+        case subject
+        when ::Parfe::TypeChecker::SMT::Apply
+          other = subject.function == "=".freeze
+          subject.arguments.each_with_index do |argument, index|
+            if content_value?(argument)
+              found[[subject.function, other ? 0 : index].freeze] = true
+            end
+          end
+          subject.arguments.each { |argument| collect_written(argument, found) }
+        when ::Parfe::TypeChecker::SMT::Quantifier
+          collect_written(subject.body, found)
+        when ::Parfe::TypeChecker::SMT::Sum
+          collect_written(subject.body, found)
+        end
+      end
+
+      # The fields that the term compares with a value of elements, or gives to a function where it takes one
+      private def collect_compared(subject, places, found); places.freeze
+
+
+        case subject
+        when ::Parfe::TypeChecker::SMT::Apply
+          valued = subject.function == "=".freeze && subject.arguments.any? { |argument| content_value?(argument) }
+          subject.arguments.each_with_index do |argument, index|
+            if argument.is_a?(::Parfe::TypeChecker::SMT::Apply) && argument.arguments.size == 1 && (subject.function == "=".freeze ? valued : places.key?([subject.function, index].freeze))
+              found[family_of(argument.function)] = true
+            end
+          end
+          subject.arguments.each { |argument| collect_compared(argument, places, found) }
+        when ::Parfe::TypeChecker::SMT::Quantifier
+          collect_compared(subject.body, places, found)
+        when ::Parfe::TypeChecker::SMT::Sum
+          collect_compared(subject.body, places, found)
+        end
+      end
+
+      # Whether the term is a value of elements, or one of two values that has one
+      private def content_value?(subject)
+
+        subject.is_a?(::Parfe::TypeChecker::SMT::Apply) && (subject.function.start_with?("frozen.".freeze) || (subject.function == "ite".freeze && subject.arguments.any? { |argument| content_value?(argument) }))
+      end
+
+      # Whether the function reads a field of a `data`
+      private def content_field?(function); function.freeze
+        version = @values.version(function)
+        family = @values.family(version ? version.family : function)
+        path, _, _field = function.rpartition(".".freeze)
+        family ? !family.mutable && !path.empty? && data_path?(path.delete_prefix("::".freeze).split("::".freeze).map { |part| part.to_sym }) : false
+      end
+
       # Whether a value of the ownership is frozen: `frozen`, and `freezing` of a place that freezes what it takes, as
       # the base of the refinement of a field of `frozen T` is there
       private def frozen_ownership?(ownership)
@@ -510,7 +829,10 @@ module Parfe
 
         key = "#{term} :: #{expected}"
         unless @written.key?(key)
+          collecting = @collecting
+          @collecting = nil
           @written[key] = prove([].freeze, type_fact(term, expected)).status == :unsat
+          @collecting = collecting
         end
         @written.fetch(key)
       end
@@ -906,7 +1228,9 @@ module Parfe
             else scope
             end
           @given = given && operator != :"⇔"
+          @path << (operator == :"∨" ? ::Parfe::TypeChecker::SMT.negation(left) : operator == :"⇔" ? ::Parfe::TypeChecker::SMT.truth : left)
           right = formula(node.right, right_scope, labels)
+          @path.pop
           unless right
             return nil
           end
@@ -937,9 +1261,13 @@ module Parfe
           then_scope = narrow(node.condition, true, scope, labels)
           else_scope = narrow(node.condition, false, scope, labels)
           @given = given
+          @path << test
           then_branch = formula(node.then_branch, then_scope, labels)
+          @path.pop
           @given = given
+          @path << ::Parfe::TypeChecker::SMT.negation(test)
           else_branch = formula(node.else_branch, else_scope, labels)
+          @path.pop
           then_branch && else_branch ? ::Parfe::TypeChecker::SMT.condition(test, then_branch, else_branch) : nil
         when ::Parfe::AST::Spec::Let
           inner = let_scope(node, scope, labels)
@@ -1013,13 +1341,13 @@ module Parfe
               return nil
             end
             @compared << [left.type, right.type].freeze
-            relations << ::Parfe::TypeChecker::SMT.equality(left.term, right.term)
+            relations << (from_block?(node, scope) ? ::Parfe::TypeChecker::SMT.equality(left.term, right.term) : value_equality(left, right))
           when :"≠"
             unless compared_texts?(left, right, node.operands.fetch(index), node.operands.fetch(index + 1))
               return nil
             end
             @compared << [left.type, right.type].freeze
-            relations << ::Parfe::TypeChecker::SMT.negation(::Parfe::TypeChecker::SMT.equality(left.term, right.term))
+            relations << ::Parfe::TypeChecker::SMT.negation(from_block?(node, scope) ? ::Parfe::TypeChecker::SMT.equality(left.term, right.term) : value_equality(left, right))
           else
             left_number = integer_number(left, node.operands.fetch(index))
             right_number = integer_number(right, node.operands.fetch(index + 1))
@@ -1037,6 +1365,21 @@ module Parfe
           end
         end
         ::Parfe::TypeChecker::SMT.conjunction(relations)
+      end
+
+      # Whether the comparison is of what a block gives, as `result->elements[i] = blk(elements[i])` of a method of
+      # `extern`, which says that the two are one object
+      private def from_block?(node, scope)
+        node.operands.any? { |operand| operand.is_a?(::Parfe::AST::Spec::Call) && !block_function(operand, scope).nil? }
+      end
+
+      # `=` of the two, which compares two frozen arrays or two frozen sets by their elements
+      private def value_equality(left, right)
+
+        if members(left.type).any? { |member| content_member?(member) } && members(right.type).any? { |member| content_member?(member) }
+          return ::Parfe::TypeChecker::SMT.equality(contents(left.term, left.type), contents(right.term, right.type))
+        end
+        ::Parfe::TypeChecker::SMT.equality(left.term, right.term)
       end
 
       # The number of an integer, of the sort `Int`: `x + 1`, `2 * x`, `x / 2`, `x % 2`, and `-x`. A multiplication
@@ -1129,7 +1472,7 @@ module Parfe
       end
 
       # The scope where the condition is true, or false, with the types that it narrows: `x ≠ nil` and `x is C`, with
-      # `∧`, `∨`, and `¬`: `x is C ∨ x is D` narrows `x` to `C | D`
+      # `∧`, `∨`, and `¬`: `x is C ∨ x is D` narrows `x` to `C | D`, and `x :: C | D` is a `D` where `x is C` is false
       private def narrow(node, truthy, scope, labels)
 
 
@@ -1141,7 +1484,7 @@ module Parfe
           if node.operators.size == 1 && left && right && (left.is_a?(::Parfe::AST::Spec::Nil) || right.is_a?(::Parfe::AST::Spec::Nil))
             subject = left.is_a?(::Parfe::AST::Spec::Nil) ? right : left
             if (operator == :"≠") == truthy
-              bound = value(subject, scope, labels)
+              bound = narrowed_value(subject, scope, labels)
               if bound
                 narrowed = ::Parfe::TypeChecker::Types.union(members(bound.type).reject { |member| member.is_a?(::Parfe::TypeChecker::Types::Nil) })
                 return scope.with(narrowed: scope.narrowed.merge({ bound.term.to_s.freeze => narrowed }.freeze))
@@ -1150,14 +1493,19 @@ module Parfe
           end
           scope
         when ::Parfe::AST::Spec::Is
-          if truthy
-            bound = value(node.subject, scope, labels)
-            path = class_path(node.type, scope)
-            if bound && path
-              return scope.with(narrowed: scope.narrowed.merge({ bound.term.to_s.freeze => ::Parfe::TypeChecker::Types::ClassInstance.new(name: path, arguments: [].freeze) }.freeze))
-            end
+          bound = narrowed_value(node.subject, scope, labels)
+          path = class_path(node.type, scope)
+          unless bound && path
+            return scope
           end
-          scope
+          tested = ::Parfe::TypeChecker::Types::ClassInstance.new(name: path, arguments: [].freeze)
+          if truthy
+            return scope.with(narrowed: scope.narrowed.merge({ bound.term.to_s.freeze => tested }.freeze))
+          end
+          # The members of the class of the test, and of those that inherit it, are left out
+          all = @subtyping.opened(bound.type)
+          left = all.reject { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && @subtyping.ancestors(member).any? { |ancestor| ancestor.name == path } }
+          left.empty? || left.size == all.size ? scope : scope.with(narrowed: scope.narrowed.merge({ bound.term.to_s.freeze => ::Parfe::TypeChecker::Types.union(left) }.freeze))
         when ::Parfe::AST::Spec::Binary
           if (node.operator == :"∧" && truthy) || (node.operator == :"∨" && !truthy)
             return narrow(node.right, truthy, narrow(node.left, truthy, scope, labels), labels)
@@ -1170,9 +1518,9 @@ module Parfe
           end
           if (node.operator == :"∈") == truthy && (node.operator == :"∈" || node.operator == :"∉")
             # The value of a key of a map is not nil
-            map = value(node.right, scope, ::Parfe::Shared::Table.new())
+            map = narrowed_value(node.right, scope, ::Parfe::Shared::Table.new())
             entries = map ? map_types(map.type) : nil
-            key = entries ? value(node.left, scope, ::Parfe::Shared::Table.new()) : nil
+            key = entries ? narrowed_value(node.left, scope, ::Parfe::Shared::Table.new()) : nil
             if map && entries && key
               _keys, values = entries
               looked = ::Parfe::TypeChecker::SMT.apply("select".freeze, [::Parfe::TypeChecker::SMT.map_of(map.term), key.term].freeze)
@@ -1184,11 +1532,25 @@ module Parfe
           node.operator == :"¬" ? narrow(node.operand, !truthy, scope, labels) : scope
         when ::Parfe::AST::Spec::Let
           # The types are of the terms, so what the body narrows by the name is narrowed after it, where the name is not
+          collecting = @collecting
+          @collecting = nil
           inner = let_scope(node, scope, ::Parfe::Shared::Table.new())
+          @collecting = collecting
           inner ? scope.with(narrowed: narrow(node.body, truthy, inner, ::Parfe::Shared::Table.new()).narrowed) : scope
         else
           scope
         end
+      end
+
+      # The value of a term of a condition, which is read again to narrow its type: what is to be proved of it is where the
+      # condition is read
+      private def narrowed_value(node, scope, labels)
+
+        collecting = @collecting
+        @collecting = nil
+        found = value(node, scope, labels)
+        @collecting = collecting
+        found
       end
 
       # The scope of the body of `let x = e in φ`, where `x` is the term `e` in the state where it is written, or nil
@@ -1258,10 +1620,14 @@ module Parfe
             scope.variables[node.name] || field_value(node.name, node.location, scope)
           when ::Parfe::AST::Spec::Self
             receiver = scope.receiver
-            unless receiver
+            if receiver.nil? || receiver.type.is_a?(::Parfe::TypeChecker::Types::ClassSingleton)
               error("`self` is not an object of a class here".freeze, node.location)
+              return nil
             end
             receiver
+          when ::Parfe::AST::Spec::Constant
+            error("`#{node.location.text}` is a class, which is not a value of a formula", node.location)
+            return nil
           when ::Parfe::AST::Spec::Call
             path_value(node, scope, labels)
           when ::Parfe::AST::Spec::Result
@@ -1317,8 +1683,14 @@ module Parfe
             unless test
               return nil
             end
-            then_branch = value(node.then_branch, narrow(node.condition, true, scope, labels), labels)
-            else_branch = value(node.else_branch, narrow(node.condition, false, scope, labels), labels)
+            then_scope = narrow(node.condition, true, scope, labels)
+            else_scope = narrow(node.condition, false, scope, labels)
+            @path << test
+            then_branch = value(node.then_branch, then_scope, labels)
+            @path.pop
+            @path << ::Parfe::TypeChecker::SMT.negation(test)
+            else_branch = value(node.else_branch, else_scope, labels)
+            @path.pop
             unless then_branch && else_branch
               return nil
             end
@@ -1340,7 +1712,7 @@ module Parfe
           when ::Parfe::AST::Spec::Comprehension
             comprehension(node, scope, labels)
           when ::Parfe::AST::Spec::Data
-            data_value(node.type, node.arguments, node.location, scope, labels)
+            data_value(node.type, node.arguments, node.location, node.created, scope, labels)
           when ::Parfe::AST::Spec::Sum
             added = summation(node, node.binders, scope, labels)
             unless added
@@ -1388,7 +1760,31 @@ module Parfe
           labels[node.is_a?(::Parfe::AST::Spec::Result) ? "result".freeze : node.location.text.freeze] = found.term
         end
         narrowed = scope.narrowed[found.term.to_s]
-        narrowed ? found.with(type: narrowed) : found
+        narrowed && !disjoint?(found.type, narrowed) ? found.with(type: narrowed) : found
+      end
+
+      # Whether no value is of both types, as of `Leaf` and `Pair`: a condition narrows the type of `result`, and the
+      # value that a method returns can be a parameter, whose type is another one, where the condition does not hold
+      private def disjoint?(one, other)
+        left = members(one)
+        right = members(other)
+        !left.empty? && !right.empty? && left.all? do |member|
+          right.all? { |found| only_class?(member) && only_class?(found) && !@subtyping.subtype?(member, found) && !@subtyping.subtype?(found, member) }
+        end
+      end
+
+      # Whether the type is nil, a boolean, a literal, or a class, which has no object of another class that does not
+      # inherit it, as a module and an interface can
+      private def only_class?(subject)
+        case subject
+        when ::Parfe::TypeChecker::Types::Nil, ::Parfe::TypeChecker::Types::Bool, ::Parfe::TypeChecker::Types::Literal
+          true
+        when ::Parfe::TypeChecker::Types::ClassInstance
+          definition = @definitions.class_definition(subject.name)
+          definition ? definition.kind == :class || definition.kind == :data : false
+        else
+          false
+        end
       end
 
       # `@x`, the instance variable of `self` in the state
@@ -1422,7 +1818,7 @@ module Parfe
           end
           written = @definitions.written_type(node, scope.type_context.scopes)
           if written
-            return data_value(written, node.arguments, node.location, scope, labels)
+            return data_value(written, node.arguments, node.location, false, scope, labels)
           end
           measure_definition = @definitions.resolve_measure(node.name, scope.type_context.scopes)
           unless measure_definition
@@ -1435,6 +1831,22 @@ module Parfe
             return nil
           end
           return measure_value(measure_definition, node.arguments, node, scope, labels)
+        end
+        called_class = class_receiver(receiver, scope)
+        if called_class
+          defined = node.model ? nil : defined_method(called_class.type, node.name)
+          unless defined
+            error("`#{node.name}` is not a method of `#{receiver.location.text}` with a formula", node.name_location)
+            return nil
+          end
+          if defined.method.visibility == :private && !receiver.is_a?(::Parfe::AST::Spec::Self)
+            error("`#{node.name}` is private", node.name_location)
+            return nil
+          end
+          return method_value(defined, called_class, node.arguments, node, scope, labels)
+        end
+        if receiver.is_a?(::Parfe::AST::Spec::Constant)
+          return nil
         end
         object = value(receiver, scope, labels)
         unless object
@@ -1485,6 +1897,25 @@ module Parfe
           return common
         end
         ::Parfe::TypeChecker::Bound.new(term: found.read(scope.state, object.term), type: found.type)
+      end
+
+      # The class or the module that `receiver` names, `Type` of `Type.union(s, t)`, or `self` in a method of the class,
+      # or nil where it is an object, or after reporting an error
+      private def class_receiver(receiver, scope)
+        case receiver
+        when ::Parfe::AST::Spec::Self
+          current = scope.receiver
+          current && current.type.is_a?(::Parfe::TypeChecker::Types::ClassSingleton) ? current : nil
+        when ::Parfe::AST::Spec::Constant
+          named = receiver.type
+          path = named.arguments.empty? ? @definitions.environment.resolve(named.path, named.absolute, scope.type_context.scopes) : nil
+          declaration = path ? @definitions.environment.declaration(path) : nil
+          unless path && declaration && (declaration.kind == :class || declaration.kind == :module || declaration.kind == :data)
+            error("`#{receiver.location.text}` is not a class or a module, whose methods with formulas a formula calls", receiver.location)
+            return nil
+          end
+          class_object(path)
+        end
       end
 
       # `cart->state`, the model of the object, `object`, that `receiver` writes
@@ -1598,7 +2029,9 @@ module Parfe
               error("`#{name}` of `#{member}` is internal to the implementation, and a specification cannot name it", location)
               return nil
             end
+            @path << instance_of(member.name, object)
             value = formula_value(defined, ::Parfe::TypeChecker::Bound.new(term: object, type: member), {}.freeze, locals, location)
+            @path.pop
             unless value
               return nil
             end
@@ -1643,7 +2076,9 @@ module Parfe
           unless defined && declaration && declaration.formula && defined.method.visibility == :public
             return nil
           end
+          @path << instance_of(member.name, object.term)
           value = method_value(defined, ::Parfe::TypeChecker::Bound.new(term: object.term, type: member), node.arguments, node, scope, labels)
+          @path.pop
           unless value
             return nil
           end
@@ -1940,13 +2375,18 @@ module Parfe
 
         @ghost_reads += 1
         bounds = ::Array.new()
+        # The invariants of a value of a `data` that is an element of a sequence are not checked where it is written
+        collecting = @collecting
+        @collecting = collecting ? collecting.with(written: ::Parfe::Shared::Log.new()) : nil
         node.elements.each do |element|
           bound = value(element, scope, labels)
           unless bound
+            @collecting = collecting
             return nil
           end
           bounds << bound
         end
+        @collecting = collecting
         ::Parfe::TypeChecker::Bound.new(
           term: sequence_value(bounds.map { |bound| bound.term }), type: sequence_type(::Parfe::TypeChecker::Types.union(bounds.map { |bound| bound.type }))
         )
@@ -2222,6 +2662,11 @@ module Parfe
         end
         @ghost_reads += 1
         ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.set(array), type: set_type(::Parfe::TypeChecker::Types.union(types)))
+      end
+
+      # The set of the values
+      def set_value(terms)
+        ::Parfe::TypeChecker::SMT.set(terms.reduce(::Parfe::TypeChecker::SMT.empty_set) { |array, term| ::Parfe::TypeChecker::SMT.apply("store".freeze, [array, term, ::Parfe::TypeChecker::SMT.truth].freeze) })
       end
 
       # The members of the set, of a set or of the keys of a map, with their type, or nil after reporting an error
@@ -2711,8 +3156,14 @@ module Parfe
           check_least(definition, variables)
           return
         end
-        measure_term(definition, variables, ::Parfe::TypeChecker::Locals.empty(@values), false)
         group = @measure_calls.group(definition)
+        # What a call of a measure of a group is, a query says to be of its type, so its values of `data` have their
+        # invariants
+        collecting = new_collecting([].freeze)
+        @collecting = group ? collecting : nil
+        measure_term(definition, variables, ::Parfe::TypeChecker::Locals.empty(@values), false)
+        @collecting = nil
+        check_written(collecting, "`#{definition.node.name}`", variables)
         decreasing = definition.node.decreases
         if group && group.any? { |member| member.node.rules }
           # `check_least` reports it
@@ -2745,11 +3196,12 @@ module Parfe
         variables = ::Hash.new()
         parameters.each_with_index do |parameter, index|
           argument = arguments.fetch(index)
-          bound = value(argument, scope, labels)
-          unless bound
+          written = value(argument, scope, labels)
+          unless written
             return nil
           end
           declared = @definitions.resolve(parameter.type, context)
+          bound = coerced(written, declared)
           given = given_type(bound, declared, scope)
           unless given
             error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter.name}` of `#{name}` is `#{declared}`#{unproved_note(bound, declared)}", argument.location)
@@ -2761,7 +3213,7 @@ module Parfe
         # write in each place of the parameter
         group = @measure_calls.group(definition) || (definition.node.rules ? [definition].freeze : nil)
         if group
-          called = recursive_call(definition, group, variables, scope.state)
+          called = recursive_call(definition, group, argument_values(variables), scope.state)
           deriving = @deriving.last
           if called && deriving && deriving.include?(definition.name)
             return called.with(type: ::Parfe::TypeChecker::Types.union(members(called.type).reject { |member| member.is_a?(::Parfe::TypeChecker::Types::Nil) }))
@@ -2769,7 +3221,10 @@ module Parfe
           return called
         end
         # The errors of the term are of the declaration, which `check_measure` reports too
-        measure_term(definition, variables, scope.state, true)
+        @measuring += 1
+        term = measure_term(definition, variables, scope.state, true)
+        @measuring -= 1
+        term
       end
 
       # The term of the measure with the values of its parameters, those of a call where `called` is true. A measure of
@@ -2838,7 +3293,12 @@ module Parfe
           return placeholders
         end
         @recursing << ::Parfe::TypeChecker::Verifier::Recursing.new(group: group, state: state)
+        collecting = @collecting
+        @collecting = nil
+        @measuring += 1
         templates = group.filter_map { |member| recursive_template(member, state) }
+        @measuring -= 1
+        @collecting = collecting
         @recursing.pop
         if templates.size < group.size
           return nil
@@ -2867,10 +3327,15 @@ module Parfe
           return nil
         end
         decreasing = recursive_decreases(definition, variables, state)
-        declared = @definitions.resolve(definition.node.return_type, context)
+        recursion_template(definition.name, parameters, found, @definitions.resolve(definition.node.return_type, context), decreasing)
+      end
+
+      # The function of a measure or of a method of a group, whose term is `found`, of the type `declared`: a formula
+      # where it is of `bool`
+      private def recursion_template(name, parameters, found, declared, decreasing); name.freeze
         unless @subtyping.subtype?(declared, ::Parfe::TypeChecker::Types::Bool.new())
           return ::Parfe::TypeChecker::Recursions::Template.new(
-            measure: definition.name, parameters: parameters, body: found.term, sort: "Value".freeze, type: declared, decreases: decreasing
+            measure: name, parameters: parameters.dup, body: found.term, sort: "Value".freeze, type: declared, decreases: decreasing ? decreasing.dup : nil
           )
         end
         term = found.term
@@ -2880,7 +3345,7 @@ module Parfe
           else
             ::Parfe::TypeChecker::SMT.equality(term, true_value)
           end
-        ::Parfe::TypeChecker::Recursions::Template.new(measure: definition.name, parameters: parameters, body: body, sort: "Bool".freeze, type: declared, decreases: decreasing)
+        ::Parfe::TypeChecker::Recursions::Template.new(measure: name, parameters: parameters.dup, body: body, sort: "Bool".freeze, type: declared, decreases: decreasing ? decreasing.dup : nil)
       end
 
       # The numbers of the terms of `decreases` of a measure of a group in the state, with the names of its parameters
@@ -3338,7 +3803,13 @@ module Parfe
         (definition.node.rules || ([].freeze)).map do |rule|
           @deriving << deriving
           reading = rule_reading(definition, rule, base)
+          @path << (reading ? ::Parfe::TypeChecker::SMT.conjunction(reading.terms) : ::Parfe::TypeChecker::SMT.truth)
+          collecting = @collecting
+          written = ::Parfe::Shared::Log.new()
+          @collecting = collecting ? collecting.with(written: written) : nil
           bound = reading && rule.value ? value(rule.value, reading.scope, ::Parfe::Shared::Table.new()) : nil
+          @collecting = collecting
+          @path.pop
           @deriving.pop
           unless reading
             return nil
@@ -3370,6 +3841,9 @@ module Parfe
             end
           end
           valued = distinct.values.map { |call| ::Parfe::TypeChecker::SMT.negation(::Parfe::TypeChecker::SMT.equality(call, nil_value)) }
+          if collecting
+            written.to_a.each { |made| collecting.written << made.with(facts: (made.facts + valued).freeze) }
+          end
           [::Parfe::TypeChecker::SMT.conjunction(terms + valued), value].freeze
         end
       end
@@ -3668,7 +4142,11 @@ module Parfe
             return
           end
         end
+        collecting = new_collecting([].freeze)
+        @collecting = collecting
         measure_term(definition, variables, ::Parfe::TypeChecker::Locals.empty(@values), false)
+        @collecting = nil
+        check_written(collecting, "`#{node.name}`", variables)
         group = @measure_calls.group(definition)
         if group
           measures = group.reject { |member| member.node.rules }
@@ -4060,7 +4538,12 @@ module Parfe
           return nil
         end
         @recursing << ::Parfe::TypeChecker::Verifier::Recursing.new(group: group, state: state)
+        collecting = @collecting
+        @collecting = nil
+        @measuring += 1
         templates = group.filter_map { |member| recursive_template(member, state) }
+        @measuring -= 1
+        @collecting = collecting
         @recursing.pop
         if templates.size < group.size
           return nil
@@ -4528,6 +5011,9 @@ module Parfe
           else
             subject
           end
+        if receiver_type.is_a?(::Parfe::TypeChecker::Types::ClassSingleton)
+          return defined_singleton(receiver_type.name, name)
+        end
         unless receiver_type.is_a?(::Parfe::TypeChecker::Types::ClassInstance)
           return nil
         end
@@ -4536,11 +5022,33 @@ module Parfe
           method = definition ? definition.methods[name] : nil
           if definition && method
             node = method.node
-            return node && node.formula && node.body ? ::Parfe::TypeChecker::Defined.new(method: method, ancestor: ancestor, definition: definition) : nil
+            return defines?(node) ? ::Parfe::TypeChecker::Defined.new(method: method, ancestor: ancestor, definition: definition) : nil
           end
         end
         mixer = @subtyping.mixer(receiver_type)
         mixer ? defined_method(mixer, name, depth - 1) : nil
+      end
+
+      # Whether the method has a formula, and a body, which returns what the formula is
+      private def defines?(node)
+        node ? !node.formula.nil? && !node.body.nil? : false
+      end
+
+      # The method of the class or of the module of the path, or of a superclass, that has a formula
+      private def defined_singleton(path, name); path.freeze
+        definition = @definitions.class_definition(path)
+        steps = ::Parfe::TypeChecker::Verifier::DEPTH
+        while definition && steps > 0
+
+          steps -= 1
+          method = definition.singleton_methods[name]
+          if method
+            return defines?(method.node) ? ::Parfe::TypeChecker::Defined.new(method: method, ancestor: definition.self_type, definition: definition) : nil
+          end
+          superclass = definition.source
+          definition = superclass ? @definitions.class_definition(superclass.name) : nil
+        end
+        nil
       end
 
       # `result = t` of a method whose formula is `t`, and `result ⇔ φ` of one of `bool`: what its contract says of
@@ -4553,8 +5061,9 @@ module Parfe
         result_node = ::Parfe::AST::Spec::Result.new(location: term.location)
         if @subtyping.subtype?(return_type, ::Parfe::TypeChecker::Types::Bool.new())
           ::Parfe::AST::Spec::Binary.new(operator: :"⇔", left: result_node, right: term, location: term.location)
-        elsif array_elements(return_type)
-          # The formula of a method that returns an `Array` is the sequence of the elements of the array
+        elsif elements_type(return_type)
+          # The formula of a method that returns an `Array` or a `Set` is the sequence of the elements of the array, or
+          # the set of the members
           elements = ::Parfe::AST::Spec::Call.new(receiver: result_node, name: :elements, name_location: term.location, arguments: [].freeze, location: term.location, model: true)
           ::Parfe::AST::Spec::Comparison.new(operands: [elements, term].freeze, operators: [:"="].freeze, location: term.location)
         else
@@ -4562,25 +5071,26 @@ module Parfe
         end
       end
 
-      # The type of the elements of an `Array`, whose method with a formula says the sequence of them, or nil
-      private def array_elements(subject)
+      # The type of the sequence of the elements of an `Array`, or of the set of the members of a `Set`, which the formula
+      # of a method that returns one is, or nil
+      private def elements_type(subject)
         found = members(subject)
         member = found[0]
-        if found.size == 1 && member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.name == [:Array].freeze
-          return member.arguments[0] || ::Parfe::TypeChecker::Types::Unknown.new()
+        if found.size == 1 && member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && ::Parfe::TypeChecker::Verifier::VALUED.include?(member.name)
+          elements = member.arguments[0] || ::Parfe::TypeChecker::Types::Unknown.new()
+          return member.name == [:Array].freeze ? sequence_type(elements) : set_type(elements)
         end
         nil
       end
 
       # The type that the formula of a method is of: the type that the method returns, and for an `Array` the sequence of
-      # its elements
+      # its elements, and for a `Set` the set of its members
       private def formula_type(return_type)
-        elements = array_elements(return_type)
-        elements ? sequence_type(elements) : return_type
+        elements_type(return_type) || return_type
       end
 
       # Reports the errors of the formula of a method, with the names at its entry: it is a value of the type that the
-      # method returns, and it does not call the method
+      # method returns, and where it calls the method, `decreases` decreases at each call
       def check_method_formula(method, scope, return_type)
 
         node = method.node
@@ -4588,7 +5098,15 @@ module Parfe
         unless node && term
           return
         end
-        @defining << ([method.owner, method.name].freeze)
+        definition = @definitions.class_definition(method.owner)
+        unless definition
+          return
+        end
+        defined = ::Parfe::TypeChecker::Defined.new(method: method, ancestor: definition.self_type, definition: definition)
+        group = method_group(defined)
+        collecting = new_collecting(group ? group.map { |member| member.key } : [].freeze)
+        @collecting = collecting
+        @defining << defined.key
         if return_type.is_a?(::Parfe::TypeChecker::Types::Void)
           error("`#{node.name}` returns nothing, and a method with a formula returns what it is", term.location)
         elsif @subtyping.subtype?(return_type, ::Parfe::TypeChecker::Types::Bool.new())
@@ -4600,6 +5118,401 @@ module Parfe
           end
         end
         @defining.pop
+        @collecting = nil
+        check_written(collecting, "`#{node.name}`", scope.variables)
+        if group
+          check_group_calls(defined, group, collecting, scope, term)
+        end
+      end
+
+      # --- Methods with formulas that call themselves
+      #
+      # `def depth → Integer ≜ if self is Leaf then 0 else left.depth + 1` with `decreases self` calls itself. The
+      # methods with formulas that call each other are a group, as the measures are: each is a function of the queries,
+      # of the object, but of a method of the class, and of the parameters, which a query says what it is of the calls
+      # that it has (`Recursions`), and `decreases` is proved to decrease at each call in the formulas, with the
+      # conditions where it is written and with no precondition, as the function is of all the values of the parameters.
+      #
+      # The method that a call is of is known by the type of its receiver, so the formula of a method is read with a
+      # value that is not known for each call to find those that it calls.
+
+      # Whether the formula of the method calls the method, directly or through other formulas
+      def formula_calls_itself?(method)
+
+        definition = @definitions.class_definition(method.owner)
+        unless definition && defines?(method.node)
+          return false
+        end
+        !method_group(::Parfe::TypeChecker::Defined.new(method: method, ancestor: definition.self_type, definition: definition)).nil?
+      end
+
+      # Whether the two methods have formulas that call each other, whose calls the check of the formulas proves to
+      # decrease what their `decreases` say
+      def formulas_call_each_other?(method, other)
+
+        definition = @definitions.class_definition(method.owner)
+        unless definition && defines?(method.node) && defines?(other.node)
+          return false
+        end
+        group = method_group(::Parfe::TypeChecker::Defined.new(method: method, ancestor: definition.self_type, definition: definition))
+        group ? group.any? { |defined| defined.method.node.equal?(other.node) } : false
+      end
+
+      # The methods of the group of the method, or nil where it does not call itself
+      private def method_group(defined)
+
+        unless @method_groups.key?(defined.key)
+          group_methods(defined)
+        end
+        group = @method_groups.fetch(defined.key)
+        group.empty? ? (nil).freeze : (group).freeze
+      end
+
+      # Finds the groups of the method and of the methods that it calls, directly or through others
+      private def group_methods(defined)
+
+        found = [defined].freeze.dup
+        numbers = { defined.key => 0 }.freeze.dup
+        calls = ::Set.new()
+        number = 0
+        left = @definitions.class_definitions.sum { |definition| definition.methods.size + definition.singleton_methods.size }
+        while number < found.size && left > 0
+
+          left -= 1
+          method_calls(found.fetch(number)).each do |reached|
+            callee = reached.defined
+            index = numbers[callee.key]
+            unless index
+              index = found.size
+              numbers[callee.key] = index
+              found << callee
+            end
+            calls << ::Parfe::CallGroups::Call.new(caller: number, callee: index)
+          end
+          number += 1
+        end
+        members = found.dup.freeze
+        ::Parfe::TypeChecker::MeasureCalls.recursive_groups(members.size, calls.dup).each do |group|
+          methods = group.map { |index| members.fetch(index) }.freeze
+          methods.each { |member| @method_groups[member.key] = methods }
+        end
+        members.each do |member|
+          unless @method_groups.key?(member.key)
+            @method_groups[member.key] = [].freeze
+          end
+        end
+      end
+
+      # The methods with formulas that the formula of the method calls, itself and through the measures that it calls
+      private def method_calls(defined)
+
+        known = @probed[defined.key]
+        if known
+          return (known).freeze
+        end
+        probe = ::Parfe::TypeChecker::Probe.new(reached: ::Parfe::Shared::Log.new(), values: ::Parfe::Shared::Table.new())
+        count = @diagnostics.size
+        ghost_reads = @ghost_reads
+        compared = @compared.size
+        block_compared = @block_compared.size
+        hash_keys = @hash_keys.size
+        hash_values = @hash_values.size
+        measuring = @measuring
+        collecting = @collecting
+        given = @given
+        variables = ::Hash.new()
+        method_parameters(defined).each { |parameter| variables[parameter.name] = ::Parfe::TypeChecker::Bound.new(term: fresh(parameter.name.to_s, parameter.type), type: parameter.type) }
+        @measuring = 0
+        @collecting = nil
+        @probing = probe
+        self_type = defined.definition.self_type
+        object = defined.method.singleton ? class_object(defined.method.owner) : ::Parfe::TypeChecker::Bound.new(term: fresh("self".freeze, self_type), type: self_type)
+        method_term(defined, object, variables, ::Parfe::TypeChecker::Locals.empty(@values), defined.method.overloads.fetch(0).return_type)
+        @probing = nil
+        @given = given
+        @collecting = collecting
+        @measuring = measuring
+        @hash_values.slice!(hash_values, @hash_values.size - hash_values)
+        @hash_keys.slice!(hash_keys, @hash_keys.size - hash_keys)
+        @block_compared.slice!(block_compared, @block_compared.size - block_compared)
+        @compared.slice!(compared, @compared.size - compared)
+        @ghost_reads = ghost_reads
+        # The errors of the formula are reported where it is checked
+        @diagnostics.truncate(count)
+        reached = probe.reached.to_a.freeze
+        @probed[defined.key] = reached
+        (reached).freeze
+      end
+
+      # The class or the module of the path, whose methods a formula calls, and which is not a value of a formula
+      def class_object(path); path.freeze
+        ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.named("class.#{path.join("::".freeze)}"), type: ::Parfe::TypeChecker::Types::ClassSingleton.new(name: path))
+      end
+
+      # A parameter of a method with a formula
+      ::Parfe::TypeChecker::Verifier::FormulaParameter = ::Data.define(:name, :type); class ::Parfe::TypeChecker::Verifier::FormulaParameter
+      end
+
+      # The parameters of the method, which are all required
+      private def method_parameters(defined)
+        declaration = defined.method.node
+        written = declaration ? declaration.parameters : nil
+        requireds = written ? written.requireds : ([].freeze)
+        types = defined.method.overloads.fetch(0).parameters.requireds
+        found = ::Array.new()
+        requireds.each_with_index do |parameter, index|
+          declared = types[index]
+          if declared && parameter.is_a?(::Parfe::AST::RequiredParameterNode)
+            found << ::Parfe::TypeChecker::Verifier::FormulaParameter.new(name: parameter.name, type: declared)
+          end
+        end
+        found.dup
+      end
+
+      # The value that stands for a call in the formula that is read to find the methods that it calls: the same for the
+      # same arguments
+      private def probed_call(probe, defined, object, variables, return_type)
+
+        general = defined.with(ancestor: defined.definition.self_type)
+        probe.reached << ::Parfe::TypeChecker::Reached.new(defined: general, measured: @measuring > 0)
+        result_type = formula_type(return_type)
+        key = "#{defined.key.join("::".freeze)} #{object.term} #{variables.values.map { |bound| bound.term.to_s }.join(" ".freeze)}".freeze
+        known = probe.values[key]
+        if known
+          return ::Parfe::TypeChecker::Bound.new(term: known, type: result_type)
+        end
+        term = fresh(defined.method.name.to_s, result_type)
+        probe.values[key] = term
+        ::Parfe::TypeChecker::Bound.new(term: term, type: result_type)
+      end
+
+      private def new_collecting(group); group.freeze
+        ::Parfe::TypeChecker::Collecting.new(group: group, calls: ::Parfe::Shared::Log.new(), written: ::Parfe::Shared::Log.new())
+      end
+
+      # Keeps the call of a method of the group whose formula is being read, where it is
+      private def collect_call(defined, object, variables, state, location)
+        collecting = @collecting
+        if collecting && collecting.group.include?(defined.key)
+          collecting.calls << ::Parfe::TypeChecker::GroupCall.new(
+            callee: defined, object: object, variables: variables.dup, state: state, facts: @path.dup, quantified: @binding > 0, location: location
+          )
+        end
+      end
+
+      # The invariants of the values of `data` that the term writes hold of their fields: what the function of a query
+      # is, is of its type. `subject` is what the term is of.
+      private def check_written(collecting, subject, variables)
+
+        labels = ::Parfe::Shared::Table.new()
+        variables.each { |name, bound| labels[name.to_s] = bound.term }
+        collecting.written.to_a.uniq.freeze.each do |written|
+          text = written.location.text.gsub(/\s+/, " ".freeze)
+          if written.quantified
+            error("#{subject} writes `#{text}`, whose `data` has invariants, in a quantifier, a sum, or a comprehension, which is not supported yet", written.location)
+            next
+          end
+          definition = @definitions.class_definition(written.type.name)
+          (definition ? definition.invariants : ([].freeze)).each do |invariant_definition|
+            scope = ::Parfe::TypeChecker::SpecScope.new(
+              variables: {}.freeze, receiver: ::Parfe::TypeChecker::Bound.new(term: written.term, type: written.type), state: ::Parfe::TypeChecker::Locals.empty(@values), post: nil, result: nil,
+              type_context: invariant_definition.type_context, narrowed: {}.freeze, called: true
+            )
+            count = @diagnostics.size
+            goal = formula(invariant_definition.node.formula, scope, ::Parfe::Shared::Table.new())
+            # The errors of the invariant are reported where it is written
+            @diagnostics.truncate(count)
+            if goal
+              condition = invariant_definition.node.formula.location.text.gsub(/\s+/, " ".freeze)
+              report(prove(written.facts, goal, labels), "the invariant `#{condition}` of `#{written.type}` does not hold of `#{text}` in the term of #{subject}", written.location, labels)
+            end
+          end
+        end
+      end
+
+      # The calls of the methods of the group in the formula `term` of the method end: `decreases` decreases at each
+      private def check_group_calls(defined, group, collecting, scope, term); group.freeze
+
+        node = defined.method.node
+        unless node
+          return
+        end
+        names = group.map { |member| member.key }.freeze
+        measured = method_calls(defined).find { |reached| reached.measured && names.include?(reached.defined.key) }
+        if measured
+          error("the formula of `#{defined.label}` calls a measure that calls `#{measured.defined.label}`, and a method and a measure do not call each other", term.location)
+          return
+        end
+        decreasing = method_decreases(defined)
+        unless decreasing
+          others = group.reject { |member| member.key == defined.key }.map { |member| "`#{member.label}`" }
+          through = others.empty? ? "".freeze : " through #{others.join(", ".freeze)}"
+          error("`#{defined.label}` calls itself#{through}: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller", node.name_location)
+          return
+        end
+        if decreasing.trusted
+          error("the proofs read the formula of `#{defined.label}`, which calls itself, so that it ends is proved: write what its calls make smaller", decreasing.location)
+          return
+        end
+        if group.any? { |member| other_count?(method_decreases(member), decreasing) }
+          error("the methods whose formulas call each other have as many terms in `decreases`".freeze, decreasing.location)
+          return
+        end
+        terms_read = new_collecting(names)
+        @collecting = terms_read
+        caller = decreases_terms(decreasing.terms, scope, "a method".freeze)
+        @collecting = nil
+        called = terms_read.calls.to_a.first
+        if called
+          error("`decreases` of `#{defined.label}` calls `#{called.callee.label}`, and its terms do not call the methods that call each other", called.location)
+          return
+        end
+        unless caller
+          return
+        end
+        labels = ::Parfe::Shared::Table.new()
+        scope.variables.each { |name, bound| labels[name.to_s] = bound.term }
+        collecting.calls.to_a.freeze.each { |call| check_group_call(defined, group, call, decreasing, caller, scope.state, labels) }
+      end
+
+      # Whether the two have different numbers of terms
+      private def other_count?(clause, other)
+        clause ? clause.terms.size != other.terms.size : false
+      end
+
+      # `decreases` of the method, or nil
+      private def method_decreases(defined)
+        node = defined.method.node
+        clause = node ? node.contract.find { |found| found.is_a?(::Parfe::AST::DecreasesNode) } : nil
+        clause.is_a?(::Parfe::AST::DecreasesNode) ? clause : nil
+      end
+
+      private def check_group_call(defined, group, call, written, caller, state, labels); group.freeze
+
+        text = call.location.text.gsub(/\s+/, " ".freeze)
+        if call.quantified
+          error("the formula of `#{defined.label}` calls `#{call.callee.label}` in a quantifier, a sum, or a comprehension, which is not supported yet", call.location)
+          return
+        end
+        clause = method_decreases(call.callee)
+        unless clause && clause.terms.size == caller.size
+          return
+        end
+        count = @diagnostics.size
+        called = called_decreases(call.callee, call.object, call.variables, call.state)
+        # The errors of the terms are reported where they are written
+        @diagnostics.truncate(count)
+        unless called
+          return
+        end
+        terms = written.terms.map { |term| term.location.text }.join(", ".freeze)
+        goal = decreasing(called, caller)
+        unless goal
+          other = clause.terms.map { |term| term.location.text }.join(", ".freeze)
+          error("`decreases #{terms}` of `#{defined.label}` and `decreases #{other}` of `#{call.callee.label}` have terms of different kinds, at the call `#{text}`", call.location)
+          return
+        end
+        # What a call of the group is, is not known here, as of the measures in `check_site`
+        functions = method_functions(group, state)
+        @ending = (functions ? functions.values : [].freeze).freeze
+        proved = prove(call.facts, goal, labels)
+        @ending = [].freeze
+        report(proved, "`decreases #{terms}` of `#{defined.method.name}` does not decrease at the call `#{text}`", call.location, labels)
+      end
+
+      # The terms of `decreases` of the method where it is called with the object and the values of the parameters
+      private def called_decreases(callee, object, variables, state)
+
+        clause = method_decreases(callee)
+        type_context = callee.method.type_context
+        unless clause && type_context
+          return (nil).freeze
+        end
+        given = ::Hash.new()
+        method_parameters(callee).each do |parameter|
+          bound = variables[parameter.name]
+          if bound
+            given[parameter.name] = bound.with(type: parameter.type)
+          end
+        end
+        receiver = callee.method.singleton ? object : object.with(type: callee.definition.self_type)
+        scope = ::Parfe::TypeChecker::SpecScope.new(variables: given.dup, receiver: receiver, state: state, post: nil, result: nil, type_context: type_context, narrowed: {}.freeze, called: true)
+        terms = decreases_terms(clause.terms, scope, "a method".freeze)
+        terms ? (terms.freeze).freeze : (nil).freeze
+      end
+
+      # The call of a method of a group: the function of the method in the state, of the object and the arguments
+      private def recursive_method_call(defined, group, object, variables, state, return_type); group.freeze
+
+        functions = method_functions(group, state)
+        unless functions
+          return nil
+        end
+        values = method_parameters(defined).map { |parameter| variables.fetch(parameter.name).term }
+        given = ((defined.method.singleton ? [].freeze : [object.term].freeze)).freeze
+        application = ::Parfe::TypeChecker::SMT.apply(functions.fetch(defined.key), given + values)
+        if @subtyping.subtype?(return_type, ::Parfe::TypeChecker::Types::Bool.new())
+          ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.condition(application, true_value, false_value), type: return_type)
+        else
+          ::Parfe::TypeChecker::Bound.new(term: application, type: formula_type(return_type))
+        end
+      end
+
+      # The names of the functions of the methods of the group in the state, as `recursive_functions` gives those of the
+      # measures
+      private def method_functions(group, state); group.freeze
+
+        if @defining_groups.any? { |entry| entry.group.equal?(group) && entry.state.equal?(state) }
+          placeholders = ::Hash.new()
+          group.each { |member| placeholders[member.key] = ::Parfe::TypeChecker::Recursions.placeholder(member.key) }
+          return placeholders
+        end
+        @defining_groups << ::Parfe::TypeChecker::DefiningGroup.new(group: group, state: state)
+        collecting = @collecting
+        @collecting = nil
+        ghost_reads = @ghost_reads
+        templates = group.filter_map { |member| method_template(member, state) }
+        @ghost_reads = ghost_reads
+        @collecting = collecting
+        @defining_groups.pop
+        if templates.size < group.size
+          return nil
+        end
+        @recursions.define(templates)
+      end
+
+      # The formula of a method of a group in the state, with the names of its object and its parameters in the queries
+      private def method_template(defined, state)
+
+        name = defined.key.join("::".freeze)
+        parameters = ::Array.new()
+        self_type = defined.definition.self_type
+        object = class_object(defined.method.owner)
+        unless defined.method.singleton
+          receiver = "?r.#{name}.self".freeze
+          parameters << receiver
+          object = ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.named(receiver), type: self_type)
+        end
+        variables = ::Hash.new()
+        method_parameters(defined).each_with_index do |parameter, index|
+          parameter_name = "?r.#{name}.#{index}".freeze
+          parameters << parameter_name
+          variables[parameter.name] = ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.named(parameter_name), type: parameter.type)
+        end
+        return_type = defined.method.overloads.fetch(0).return_type
+        binding = @binding
+        @binding = 0
+        found = method_term(defined, object, variables, state, return_type)
+        @binding = binding
+        unless found
+          return nil
+        end
+        clause = method_decreases(defined)
+        count = @diagnostics.size
+        ordered = clause && !clause.trusted ? called_decreases(defined, object, variables, state) : nil
+        @diagnostics.truncate(count)
+        numbers = ordered && ordered.all? { |term| term.kind == :integer } ? ordered.map { |term| term.term } : nil
+        recursion_template(defined.key, parameters, found, formula_type(return_type), numbers)
       end
 
       # `account.balance` and `cart.price(item)`: the formula of the method, of the object and the arguments
@@ -4637,11 +5550,12 @@ module Parfe
         variables = ::Hash.new()
         names.each_with_index do |parameter, index|
           argument = arguments.fetch(index)
-          bound = value(argument, scope, labels)
-          unless bound
+          written_bound = value(argument, scope, labels)
+          unless written_bound
             return nil
           end
           expected = ::Parfe::TypeChecker::Types.substitute(declared.parameters.requireds.fetch(index), mapping)
+          bound = coerced(written_bound, expected)
           given = given_type(bound, expected, scope)
           unless given
             error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter}` of `#{name}` is `#{expected}`#{unproved_note(bound, expected)}", argument.location)
@@ -4664,39 +5578,61 @@ module Parfe
         end
         name = method.name
         declared = method.overloads.fetch(0)
-        key = [method.owner, name].freeze
-        if @defining.include?(key)
+        mapping = @subtyping.mapping(defined.definition.type_parameters, defined.ancestor.arguments)
+        return_type = ::Parfe::TypeChecker::Types.substitute(declared.return_type, mapping)
+        # The call of a method that returns an `Array` or a `Set` is the sequence of its elements or the set of its
+        # members, which the program does not have
+        if elements_type(return_type)
+          @ghost_reads += 1
+        end
+        probe = @probing
+        if probe
+          return probed_call(probe, defined, object, variables, return_type)
+        end
+        group = method_group(defined)
+        if group
+          collect_call(defined, object, variables, state, location)
+          return recursive_method_call(defined, group, object, argument_values(variables), state, return_type)
+        end
+        if @defining.include?(defined.key)
           error("the formula of `#{name}` calls `#{name}`, which is not supported yet", location)
           return nil
         end
-        mapping = @subtyping.mapping(defined.definition.type_parameters, defined.ancestor.arguments)
-        return_type = ::Parfe::TypeChecker::Types.substitute(declared.return_type, mapping)
-        inner = ::Parfe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: object, state: state, post: nil, result: nil, type_context: type_context, narrowed: {}.freeze, called: true)
         # The program has the method, so a call of it is not of the specifications only, whatever its formula reads
         ghost_reads = @ghost_reads
-        @defining << key
-        found =
-          if @subtyping.subtype?(return_type, ::Parfe::TypeChecker::Types::Bool.new())
-            condition = formula(term, inner, ::Parfe::Shared::Table.new())
-            condition ? ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.condition(condition, true_value, false_value), type: return_type) : nil
-          else
-            # `check_method_formula` reports a formula of another type
-            bound = value(term, inner, ::Parfe::Shared::Table.new())
-            bound && @subtyping.subtype?(bound.type, formula_type(return_type)) ? bound.with(type: formula_type(return_type)) : bound
-          end
+        @defining << defined.key
+        found = method_term(defined, object, variables, state, return_type)
         @defining.pop
         @ghost_reads = ghost_reads
-        # The call of a method that returns an `Array` is the sequence of its elements, which the program does not have
-        if array_elements(return_type)
-          @ghost_reads += 1
-        end
         found
       end
 
-      # What the formula of a method that returns an `Array` is, for the error of one that is not
+      # The term of the formula of the method, with the object for `self` and the values of the parameters
+      private def method_term(defined, object, variables, state, return_type)
+
+        declaration = defined.method.node
+        term = declaration ? declaration.formula : nil
+        type_context = defined.method.type_context
+        unless term && type_context
+          return nil
+        end
+        inner = ::Parfe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: object, state: state, post: nil, result: nil, type_context: type_context, narrowed: {}.freeze, called: true)
+        if @subtyping.subtype?(return_type, ::Parfe::TypeChecker::Types::Bool.new())
+          condition = formula(term, inner, ::Parfe::Shared::Table.new())
+          return condition ? ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.condition(condition, true_value, false_value), type: return_type) : nil
+        end
+        # `check_method_formula` reports a formula of another type
+        bound = value(term, inner, ::Parfe::Shared::Table.new())
+        bound && @subtyping.subtype?(bound.type, formula_type(return_type)) ? bound.with(type: formula_type(return_type)) : bound
+      end
+
+      # What the formula of a method that returns an `Array` or a `Set` is, for the error of one that is not
       private def sequence_hint(return_type)
-        elements = array_elements(return_type)
-        elements ? ": the formula of a method that returns an `Array` is the sequence of its elements, `#{sequence_type(elements)}`" : "".freeze
+        elements = elements_type(return_type)
+        unless elements
+          return "".freeze
+        end
+        elements.name == [:seq].freeze ? ": the formula of a method that returns an `Array` is the sequence of its elements, `#{elements}`" : ": the formula of a method that returns a `Set` is the set of its members, `#{elements}`"
       end
 
       # --- Values of `data`
@@ -4718,8 +5654,9 @@ module Parfe
         end).freeze
       end
 
-      # The value of the `data` of the type `written` with the fields `arguments`, at the location
-      private def data_value(written, arguments, location, scope, labels); arguments.freeze
+      # The value of the `data` of the type `written` with the fields `arguments`, at the location. The code makes the
+      # value with `new` where it is `by_code`, and a formula writes it elsewhere, which the program does not have.
+      private def data_value(written, arguments, location, by_code, scope, labels); arguments.freeze
 
         name = written.path.join("::".freeze)
         created = @definitions.resolve(written, scope.type_context)
@@ -4759,7 +5696,9 @@ module Parfe
           error("`#{name}` has #{fields.size} #{fields.size == 1 ? "field".freeze : "fields".freeze}: #{listed}", location)
           return nil
         end
-        @ghost_reads += 1
+        unless by_code
+          @ghost_reads += 1
+        end
         terms = ::Array.new()
         fields.each_with_index do |field, index|
           argument = arguments.fetch(index)
@@ -4767,18 +5706,24 @@ module Parfe
             error("the field `#{field.name}` of `#{name}` is #{field.visibility}", argument.location)
             return nil
           end
-          bound = value(argument, scope, labels)
-          unless bound
+          written_bound = value(argument, scope, labels)
+          unless written_bound
             return nil
           end
           expected = ::Parfe::TypeChecker::Types.substitute(field.type, mapping)
+          bound = coerced(written_bound, expected)
           unless scope.called || given?(bound, expected)
             error("`#{argument.location.text}` is `#{bound.type}`, and the field `#{field.name}` of `#{name}` is `#{expected}`#{unproved_note(bound, expected)}", argument.location)
             return nil
           end
-          terms << bound.term
+          terms << contents(bound.term, expected)
         end
-        ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.apply("data.#{path.join("::".freeze)}", terms), type: created)
+        written_term = ::Parfe::TypeChecker::SMT.apply("data.#{path.join("::".freeze)}", terms)
+        collecting = @collecting
+        if collecting && !definition.invariants.empty?
+          collecting.written << ::Parfe::TypeChecker::WrittenData.new(type: created, term: written_term, facts: @path.dup, quantified: @binding > 0, location: location)
+        end
+        ::Parfe::TypeChecker::Bound.new(term: written_term, type: created)
       end
 
       # The class or the module of `is C`
@@ -5077,14 +6022,15 @@ module Parfe
         # The measures that call themselves are functions, with what they are of the calls of the query, except those
         # of a group whose calls are proved to end
         recursion = @recursions.expand(given + quantified_refinements(given), @ending, shallow ? 1 : ::Parfe::TypeChecker::Recursions::ROUNDS, goal)
-        stated = recursion.assertions + ::Parfe::TypeChecker::Removals.facts(recursion.assertions)
+        contained = recursion.assertions + content_facts(recursion.assertions)
+        stated = contained + ::Parfe::TypeChecker::Removals.facts(contained)
         # The comprehensions are functions of their sequences, with what they are of the sequences of the query, which
         # is written with quantifiers
         described = @maps.describe(stated)
         described.elements.each { |element, element_type| @elements[element] = element_type }
         # What a quantifier writes for an element has what the measures that call themselves are of its calls too
         unfolding = ::Parfe::TypeChecker::Recursions::Unfolding.new(recursions: @recursions, ending: @ending.dup, defined: recursion.defined)
-        quantified = quantifiers.expand(stated + described.facts + same_sequences(@maps.equalities(stated)), recursion.left ? nil : unfolding)
+        quantified = quantifiers.expand(stated + described.facts + same_sequences(@maps.equalities(stated, shallow)), recursion.left ? nil : unfolding)
         joins = ::Parfe::TypeChecker::Joins.new()
         assertions = sums.expand(quantified + joins.facts(quantified))
         shown = wanted.map { |term| sums.replace(term) }.freeze
@@ -5409,6 +6355,11 @@ module Parfe
         end
         if functions.key?(::Parfe::TypeChecker::Removals::FUNCTION)
           commands << "(declare-fun #{::Parfe::TypeChecker::Removals::FUNCTION} ((Seq Value) (Array Value Bool)) (Seq Value))"
+        end
+        functions.each_key do |name|
+          if name.start_with?("frozen.".freeze)
+            commands << "(declare-fun #{::Parfe::TypeChecker::SMT.quote(name)} (Value) Value)"
+          end
         end
         if functions.key?("int.text".freeze)
           # The digits of an integer, as `to_s` writes them: `str.from_int` is of the numbers that are not negative
@@ -6002,13 +6953,13 @@ module Parfe
             facts.concat(whole_facts(::Parfe::TypeChecker::SMT.named(name), declared, nil, fields, state))
           end
         end
-        applications.uniq.each do |application|
+        applications.uniq.freeze.each do |application|
           version = application.is_a?(::Parfe::TypeChecker::SMT::Apply) ? @values.version(application.function) : nil
           if version
             facts.concat(whole_facts(application, version.type, nil, fields, state))
           end
         end
-        elements.uniq.each do |element|
+        elements.uniq.freeze.each do |element|
           element_type = @elements[element.to_s]
           sequence = element.arguments[0]
           index = element.arguments[1]
@@ -6022,6 +6973,7 @@ module Parfe
 
       # The value of the type is the value of its `data` with its fields, when it is of one of `fields`, by their paths
       private def whole_facts(term, declared, condition, fields, state)
+
         all = members(declared)
         all.filter_map do |member|
           base = member
@@ -6033,7 +6985,7 @@ module Parfe
           unless base.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && listed
             next nil
           end
-          whole = ::Parfe::TypeChecker::SMT.apply("data.#{base.name.join("::".freeze)}", listed.map { |field| state.read(field.family, term) })
+          whole = ::Parfe::TypeChecker::SMT.apply("data.#{base.name.join("::".freeze)}", listed.map { |field| contents(state.read(field.family, term), field.type) })
           premises = ::Array.new()
           if condition
             premises << condition

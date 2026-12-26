@@ -1027,6 +1027,100 @@ class EmitterTest < Minitest::Test
     PARFE
   end
 
+  # The code of a formula is in the line of the method, and an error of it names that line
+  def test_methods_written_by_their_formulas
+    assert_emit(<<~RUBY, <<~PARFE)
+      ::Leaf = ::Data.define(:n); class ::Leaf
+      end
+
+      ::Pair = ::Data.define(:left, :right); class ::Pair
+        def size; (self.left.size + self.right.size)
+        end
+      end
+
+      module Trees
+        def self.depth(t); (if t.is_a?(::Leaf) then 1 else l = self.depth(t.left); r = ::Trees.depth(t.right); (if (l > r) then (l + 1) else (r + 1) end) end)
+
+
+        end
+
+        def self.mirror(t); (if t.is_a?(::Leaf) then t else ::Pair.new(self.mirror(t.right), self.mirror(t.left)) end)
+
+        end
+
+        def self.within?(a, b = nil); (((0 <= a) && (a < 9)) && ((!(b != nil)) || ((c = (-a); (c == b)) && (!(self.c == :b)))))
+        end
+
+        private_class_method def self.first(xs); xs.freeze; (xs).freeze
+        end
+      end
+    RUBY
+      data Leaf(n :: Integer)
+      end
+
+      data Pair(left :: tree, right :: tree)
+        def size → Integer ≜ left.size + right.size
+        end
+      end
+
+      module Trees
+        def self.depth(t :: tree) → Integer ≜
+            if t is Leaf then 1 else let l = depth(t.left) in let r = Trees.depth(t.right) in if l > r then l + 1 else r + 1
+          decreases t
+        end
+
+        def self.mirror(t :: tree) → tree ≜ if t is Leaf then t else Pair(mirror(t.right), mirror(t.left))
+          decreases t
+        end
+
+        def self.within?(a :: Integer, b = nil :: Integer?) → bool ≜ 0 ≤ a < 9 ∧ (b ≠ nil ⇒ (let c = -a in c = b) ∧ ¬(c = :b))
+        end
+
+        private def self.first(xs :: frozen Array⟨Integer⟩) → frozen Array⟨Integer⟩ ≜ xs
+        end
+      end
+    PARFE
+  end
+
+  # The arrays and the sets that the code of a formula writes are frozen, as the literals are
+  def test_arrays_and_sets_written_by_formulas
+    assert_emit(<<~RUBY, <<~PARFE)
+      ::Row = ::Data.define(:items, :names); class ::Row; def initialize(items:, names:) = super(items: items.freeze, names: names.freeze)
+      end
+
+      module Rows
+        def self.add(r, x); ::Row.new((r.items + [x].freeze), (r.names | (::Set[x, :a].freeze & ::Set[].freeze)))
+        end
+
+        def self.has?(r, x); ((r.names.include?(x) && (!r.names.include?(x))) && ::Set[x].freeze.subset?(r.names))
+        end
+
+        def self.pairs(r); r.items.map { |x| ::Row.new([x].freeze, ::Set[].freeze) }
+        end
+
+        def self.items(r); (xs = r.items; (xs + xs)).freeze
+        end
+      end
+    RUBY
+      data Row(items :: frozen Array⟨Symbol⟩, names :: frozen Set⟨Symbol⟩)
+      end
+
+      module Rows
+        def self.add(r :: Row, x :: Symbol) → Row ≜ Row(r.items->elements + [x], r.names->elements ∪ {x, :a} ∩ ∅)
+        end
+
+        def self.has?(r :: Row, x :: Symbol) → bool ≜ x ∈ r.names->elements ∧ x ∉ r.names->elements ∧ {x} ⊆ r.names->elements
+        end
+
+        def self.pairs(r :: Row) → fresh Array⟨Row⟩ ≜ [Row([x], ∅) | x ∈ r.items->elements]
+        end
+
+        def self.items(r :: Row) → frozen Array⟨Symbol⟩ ≜ let xs = r.items->elements in xs + xs
+        end
+      end
+    PARFE
+  end
+
   def test_constraints
     assert_emit(<<~RUBY, <<~PARFE)
       class Journal

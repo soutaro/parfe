@@ -3,6 +3,26 @@
 module RBS
   import AST::{substituted_type_param, substituted_type_params, substituted_type_params_each, same_type_params}
   import Types::{substituted_function, substituted_block, substituted_optional, same_function, same_block}
+  import Types::removed
+  import Substitution::set_of
+
+  # A method type is itself with the types of a substitution that has none
+  lemma same_method_type: ∀ p :: MethodType, by :: Types::subst.
+    by = Types::subst({}, nil, nil) ⇒ substituted_method_type(p, p, by)
+    let m = by.types - set_of([param.name | param ∈ p.type_params->elements])
+    assert m = {}
+    assert substituted_type_params(
+      p.type_params,
+      p.type_params,
+      p.type_params.size,
+      Types::subst(m, nil, nil)
+    )
+      by same_type_params(p.type_params, p.type_params.size, m)
+    assert substituted_function(p.type, p.type, Types::subst(m, nil, nil))
+      by same_function(p.type, m)
+    assert substituted_block(p.block, p.block, Types::subst(m, nil, nil)) by same_block(p.block, m)
+    show substituted_method_type(p, p, by)
+  end
 
   class MethodType
     def ==(other)

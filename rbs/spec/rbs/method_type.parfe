@@ -4,10 +4,15 @@ module RBS
   import Types::removed
   import Substitution::{set_of, value}
 
-  # The substitution without the types of the type parameters of a method type: what `sub` of the method type puts in
-  # the places of the type variables, `instance`, and `class`
-  measure outer(type_params :: frozen Array⟨AST::TypeParam⟩, s :: Substitution) → Types::subst ≜
-    removed(value(s), set_of([param.name | param ∈ type_params->elements]))
+  # Whether `q` is the method type `p` with the types of a substitution for the type variables that are not the type
+  # parameters of `p`, in the bounds and the default types of the type parameters too
+  measure substituted_method_type(p :: MethodType, q :: MethodType, by :: Types::subst) → bool ≜
+    let inner = removed(by, set_of([param.name | param ∈ p.type_params->elements])) in
+      q.location = p.location ∧
+      q.type_params.size = p.type_params.size ∧
+      substituted_type_params(p.type_params, q.type_params, p.type_params.size, inner) ∧
+      substituted_function(p.type, q.type, inner) ∧
+      substituted_block(p.block, q.block, inner)
 
   # The type of a method, as `[T] (T) { (T) -> void } -> Array[T]`
   data MethodType(
@@ -21,11 +26,7 @@ module RBS
 
     # The method type with the types of the substitution for the type variables that are not its type parameters
     def sub(s :: Substitution) → MethodType
-      ensures result.location = location ∧ result.type_params.size = type_params.size
-      ensures let by = outer(type_params, s) in
-        substituted_type_params(type_params, result.type_params, type_params.size, by) ∧
-        substituted_function(self.type, result.type, by) ∧
-        substituted_block(block, result.block, by)
+      ensures substituted_method_type(self, result, value(s))
 
     # Adds the type variables of the method type that are not its type parameters to the set, without those of the
     # set that are

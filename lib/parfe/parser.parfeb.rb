@@ -30,6 +30,7 @@ module Parfe
 
 
 
+
     # The arguments of a call, and its block argument or block
 
 
@@ -174,6 +175,7 @@ module Parfe
       # Whether `do` belongs to an enclosing call without parentheses or to `while`
       @no_do_block = false
       @in_extern = false
+      @in_interface = false
       # Whether the statements are in the body of a class, where `invariant` can be
       @declaration_body = false
       @in_ruby_expression = false
@@ -2768,8 +2770,18 @@ module Parfe
           expect(:end)
         end
       end
+      method_end = body ? previous.location.end_pos : signature_end
 
       close_scope
+      # A method with a formula and no body is written by the formula
+      if formula && !@in_interface && modifier != :abstract
+        current = body
+        if current.nil?
+          body = ::Parfe::FormulaBody.define(parameters, formula, nil)
+        elsif current.is_a?(::Parfe::AST::StatementsNode) && current.body.empty?
+          body = ::Parfe::FormulaBody.define(parameters, formula, current) || current
+        end
+      end
       ::Parfe::AST::DefNode.new(
         name: name,
         name_location: name_location,
@@ -2786,7 +2798,7 @@ module Parfe
         contract: contract,
         contract_location: contract_location,
         body: body,
-        location: body ? location_from(start) : location(start, signature_end)
+        location: location(start, method_end)
       )
     end
 
@@ -3089,7 +3101,9 @@ module Parfe
       expect(:interface, :expr_end)
       name_token = expect(:constant)
       type_parameters, type_parameters_location = parse_declaration_type_parameters
+      @in_interface = true
       body = parse_declaration_body
+      @in_interface = false
       ::Parfe::AST::InterfaceNode.new(
         name: name_token.value.to_sym,
         name_location: name_token.location,
@@ -5158,13 +5172,15 @@ module Parfe
           arrow = peek.type == :"->"
           advance(:spec)
           name = peek
-          unless name.type == :identifier || name.type == :constant || (::Parfe::Lexer::KEYWORDS.include?(name.value) && name.value.match?(/\A[a-z]/))
+          # `s.union(t)`, of a method of the name, which is an operator between two terms
+          operator = !arrow && [:"∪", :"∩"].freeze.include?(name.type) && name.location.text.match?(/\A[a-z]/)
+          unless operator || name.type == :identifier || name.type == :constant || (::Parfe::Lexer::KEYWORDS.include?(name.value) && name.value.match?(/\A[a-z]/))
             raise expected(arrow ? "the name of a model".freeze : "a method name".freeze)
           end
           advance(:spec)
           arguments = (!arrow && looking_at?(/\(/) ? parse_spec_arguments : [].freeze).freeze
           node = ::Parfe::AST::Spec::Call.new(
-            receiver: node, name: name.value.to_sym, name_location: name.location, arguments: arguments, location: location_from(start), model: arrow
+            receiver: node, name: (operator ? name.location.text : name.value).to_sym, name_location: name.location, arguments: arguments, location: location_from(start), model: arrow
           )
         elsif peek.type == :"[" && !peek.space_before
           name = advance_operator
@@ -5248,16 +5264,34 @@ module Parfe
           return ::Parfe::AST::Spec::Data.new(type: ty, arguments: arguments, location: location_from(start))
         end
         ::Parfe::AST::Spec::Variable.new(name: token.value.to_sym, location: token.location)
+      when :"∪", :"∩"
+        # `union(s, t)`, of a method or a measure of the name, which is an operator between two terms
+        name = token.location.text
+        unless name == "union".freeze || name == "inter".freeze
+          raise expected("a formula".freeze)
+        end
+        advance(:spec)
+        unless looking_at?(/\(/)
+          raise syntax_error("expected a formula, but found `#{name}`", token)
+        end
+        arguments = parse_spec_arguments
+        ::Parfe::AST::Spec::Call.new(
+          receiver: nil, name: name.to_sym, name_location: token.location, arguments: arguments, location: location_from(start)
+        )
       when :ivar
         advance(:spec)
         ::Parfe::AST::Spec::InstanceVariable.new(receiver: nil, name: token.value.to_sym, location: token.location)
       when :constant, :"::"
-        # `Entry(:deposit, amount)`, `Ledger::Entry(:deposit, amount)`, `::Entry(:deposit, amount)`
+        # `Entry(:deposit, amount)`, `Ledger::Entry(:deposit, amount)`, `::Entry(:deposit, amount)`, and `Type` of
+        # `Type.union(s, t)`
         switch_mode(:type)
         ty = parse_type_name
         switch_mode(:spec)
+        if peek.type == :"." && !peek.space_before && !binder_end?
+          return ::Parfe::AST::Spec::Constant.new(type: ty, location: location_from(start))
+        end
         unless peek.type == :"(" && !peek.space_before
-          raise syntax_error("a constant in a formula is a `data` with its fields, as `#{ty.location.text}(…)`", token)
+          raise syntax_error("a constant in a formula is a `data` with its fields, as `#{ty.location.text}(…)`, or a class whose method is called, as `#{ty.location.text}.name(…)`", token)
         end
         arguments = parse_spec_arguments
         ::Parfe::AST::Spec::Data.new(type: ty, arguments: arguments, location: location_from(start))

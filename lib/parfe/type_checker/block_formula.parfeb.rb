@@ -269,9 +269,46 @@ module Parfe
           ::Parfe::AST::Spec::If.new(condition: condition, then_branch: then_branch, else_branch: else_branch, location: node.location)
         when ::Parfe::AST::CallNode
           call(node)
+        when ::Parfe::AST::ConstantReadNode, ::Parfe::AST::ConstantPathNode
+          path = constant(node)
+          path ? ::Parfe::AST::Spec::Constant.new(type: path, location: node.location) : nil
+        when ::Parfe::AST::NewNode
+          created(node)
         else
           nil
         end
+      end
+
+      # The name of a class or a module, or nil of a constant of the value of an expression
+      private def constant(node)
+
+        if node.is_a?(::Parfe::AST::ConstantReadNode)
+          return ::Parfe::AST::Types::Name.new(path: [node.name].freeze, absolute: false, arguments: [].freeze, location: node.location)
+        end
+        parent = node.parent
+        unless parent
+          return ::Parfe::AST::Types::Name.new(path: [node.name].freeze, absolute: true, arguments: [].freeze, location: node.location)
+        end
+        outer = parent.is_a?(::Parfe::AST::ConstantReadNode) || parent.is_a?(::Parfe::AST::ConstantPathNode) ? constant(parent) : nil
+        outer ? outer.with(path: outer.path + [node.name].freeze, location: node.location) : nil
+      end
+
+      # A value of a `data` that the code of a formula makes, with the values of its fields in their order
+      private def created(node)
+
+        written = node.type
+        unless node.positional && written.is_a?(::Parfe::AST::Types::Name)
+          return nil
+        end
+        arguments = ::Array.new()
+        node.arguments.each do |argument_node|
+          argument = expression(argument_node)
+          unless argument
+            return nil
+          end
+          arguments << argument
+        end
+        ::Parfe::AST::Spec::Data.new(type: written, arguments: arguments, location: node.location, created: true)
       end
 
       # `a && b` and `a || b`

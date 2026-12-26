@@ -1,0 +1,7 @@
+# The methods of the core that the port calls and the prelude does not have
+extern
+  class String
+    # The string without the spaces at its beginning
+    def lstrip → fresh String
+  end
+end

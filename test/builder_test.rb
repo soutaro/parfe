@@ -46,6 +46,116 @@ class BuilderTest < Minitest::Test
     end
   end
 
+  # A method with a formula and no implementation is written in the file of the specification
+  def test_methods_written_by_their_formulas
+    files = {
+      "parfe.yml" => "spec:\n  source: spec\nbody:\n  source: src\n  output: build\n",
+      "spec/tree.parfe" => <<~PARFE,
+        type tree = Leaf | Pair
+
+        data Leaf(n :: Integer)
+          def size → Integer ≜ 1
+        end
+
+        data Pair(left :: tree, right :: tree, note = :none :: Symbol)
+          def size → Integer ≜ left.size + right.size
+            decreases self
+        end
+
+        module Trees
+          def self.mirror(t :: tree) → tree ≜
+              if t is Leaf then t else Pair(mirror(t.right), mirror(t.left), t.note)
+            decreases t
+
+          def self.depth(t :: tree) → Integer ≜
+              if t is Leaf then 1 else let l = depth(t.left) in let r = depth(t.right) in if l > r then l + 1 else r + 1
+            decreases t
+
+          def self.sum(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum(n - 1) + n
+            decreases n
+
+          def self.limit → Integer ≜ Limits.top + 1
+        end
+      PARFE
+      "spec/limits.parfe" => "module Limits\n  def self.top → Integer ≜ 9\nend\n",
+      "src/tree.parfeb" => "module Trees\n  def self.sum(n)\n    raise \"the implementation\"\n  end\nend\n"
+    }
+    build(files) do |project, result|
+      assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+      script = <<~RUBY
+        t = Pair.new(left: Leaf.new(n: 1), right: Pair.new(left: Leaf.new(n: 2), right: Leaf.new(n: 3), note: :inner))
+        p t.size, Trees.depth(t), Trees.limit
+        p Trees.mirror(t)
+        begin
+          Trees.sum(3)
+        rescue => error
+          puts error.message
+        end
+      RUBY
+      leaf = ->(n) { "#<data Leaf n=#{n}>" }
+      assert_equal(
+        "3\n3\n10\n#<data Pair left=#<data Pair left=#{leaf.(3)}, right=#{leaf.(2)}, note=:inner>, right=#{leaf.(1)}, note=:none>\nthe implementation\n",
+        run_ruby(project, script)
+      )
+    end
+  end
+
+  # The arrays and the sets that a definition writes are those that the Ruby gives
+  def test_arrays_and_sets_written_by_formulas
+    files = {
+      "parfe.yml" => "spec:\n  source: spec\nbody:\n  source: src\n  output: build\n",
+      "spec/types.parfe" => <<~PARFE,
+        type ty = Classes | Top
+
+        data Classes(names :: frozen Set⟨Symbol⟩)
+        end
+
+        data Top()
+        end
+
+        data Parameters(required :: frozen Array⟨ty⟩, rest :: ty)
+        end
+
+        module Types
+          def self.union(a :: ty, b :: ty) → ty ≜
+              if a is Top ∨ b is Top then Top() else Classes(a.names->elements ∪ b.names->elements)
+
+          def self.optional(p :: Parameters) → Parameters ≜
+              Parameters([union(t, Classes({:nil})) | t ∈ p.required->elements] + [p.rest], Classes(∅))
+
+          def self.accepts?(a :: ty, b :: ty) → bool ≜
+              b is Top ∨ (a is Classes ∧ a.names->elements ⊆ b.names->elements)
+        end
+      PARFE
+      "src/types.parfeb" => ""
+    }
+    build(files) do |project, result|
+      assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+      script = <<~RUBY
+        a = Classes.new(names: Set[:a])
+        b = Classes.new(names: Set[:b])
+        p Types.union(a, b) == Types.union(b, a), Types.union(a, b), Types.union(a, Top.new)
+        p Types.accepts?(a, Types.union(a, b)), Types.accepts?(Types.union(a, b), a)
+        optional = Types.optional(Parameters.new(required: [a, Top.new], rest: b))
+        p optional, optional.required.frozen?, optional.rest.names.frozen?
+      RUBY
+      classes = ->(*names) { "#<data Classes names=#{Set.new(names).inspect}>" }
+      assert_equal(
+        <<~OUTPUT,
+          true
+          #{classes.(:a, :b)}
+          #<data Top>
+          true
+          false
+          #<data Parameters required=[#{classes.(:a, :nil)}, #<data Top>, #{classes.(:b)}], rest=#{classes.()}>
+          true
+          true
+        OUTPUT
+        run_ruby(project, script)
+      )
+    end
+  end
+
   def test_misplaced_files
     files = {
       "parfe.yml" => "spec:\n  source: spec\nbody:\n  source: src\n  output: build\n",
