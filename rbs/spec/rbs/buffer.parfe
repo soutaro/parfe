@@ -79,7 +79,7 @@ module RBS
 
     # The lines of the content, which are read where they are first asked for, and kept: the content does not change
     # after it
-    trusted def line_table → Lines
+    def line_table → Lines
 
     # The lines of the content, without their ends
     def lines → fresh Array⟨String⟩
@@ -101,7 +101,7 @@ module RBS
 
     # The offset in characters of an offset in bytes of the content of the top buffer, which keeps the offsets that it
     # has counted, to count from them: the content does not change after it
-    trusted def character_offset(byte_offset :: Integer) → Integer
+    def character_offset(byte_offset :: Integer) → Integer
 
     # The location in the top buffer of the bytes from the start of `location` to its end, or to that of `loc2`
     def rbs_location(location :: Prism::Location, loc2 = nil :: Prism::Location?) → Location

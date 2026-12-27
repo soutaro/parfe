@@ -629,6 +629,14 @@ module Parfe
         node = parse_class(unchecked.location.start_pos, :public)
         return node.with(unchecked: true)
       end
+      if untracked_variable?
+        untracked = advance(:expr_beg)
+        node = parse_declaration
+        unless node.is_a?(::Parfe::AST::InstanceVariableDeclarationNode)
+          raise syntax_error("`untracked` is of an instance variable, as `untracked var @cache :: Integer?`".freeze, untracked)
+        end
+        return node.with(untracked: true, location: location_from(untracked.location.start_pos))
+      end
       if peek.type == :lemma
         return parse_lemma
       end
@@ -2621,7 +2629,6 @@ module Parfe
       visibility = :public
       modifier = nil
       marked_final = false
-      marked_trusted = false
 
       _remaining_before_loop = remaining
       while true
@@ -2648,7 +2655,7 @@ module Parfe
         when :final
           marked_final = true
         when :trusted
-          marked_trusted = true
+          raise syntax_error("a method is not marked `trusted`: write the instance variables that it changes, and that no contract reads, as `untracked`, as `untracked var @cache :: Integer?`".freeze, token)
         else
           break
         end
@@ -2657,10 +2664,10 @@ module Parfe
 
       check_not_pure
       if peek.type == :def
-        return parse_def(start, visibility, modifier, marked_final, marked_trusted)
+        return parse_def(start, visibility, modifier, marked_final)
       end
 
-      if modifier || marked_final || marked_trusted
+      if modifier || marked_final
         raise expected("`def`".freeze)
       end
       if visibility == :public
@@ -2678,7 +2685,7 @@ module Parfe
       end
     end
 
-    private def parse_def(start, visibility, modifier, marked_final, marked_trusted)
+    private def parse_def(start, visibility, modifier, marked_final)
 
 
 
@@ -2789,7 +2796,6 @@ module Parfe
         visibility: visibility,
         modifier: modifier,
         final: marked_final,
-        trusted: marked_trusted,
         type_parameters: type_parameters,
         type_parameters_location: type_parameters_location,
         parameters: parameters,
@@ -3689,6 +3695,13 @@ module Parfe
       when :symbol
         advance(:type)
         ::Parfe::AST::Types::Literal.new(value: token.value.delete_prefix(":".freeze).to_sym, location: token.location)
+      when :symbol_begin
+        symbol = parse_symbol_literal
+        switch_mode(:type)
+        unless symbol.is_a?(::Parfe::AST::SymbolNode)
+          raise ::Parfe::SyntaxError.new("a symbol literal type cannot have interpolation".freeze, symbol.location)
+        end
+        ::Parfe::AST::Types::Literal.new(value: symbol.value, location: symbol.location)
       when :string_begin
         string = parse_string_literal
         switch_mode(:type)
@@ -4410,6 +4423,20 @@ module Parfe
       end
       after = (@source.content.byteslice(token.location.end_pos, 64) || "".freeze).scrub("".freeze)
       after.match?(/\A[ \t]+class\b/)
+    end
+
+    # Whether the statement is `untracked var` or `untracked let`, an instance variable that no contract reads and that
+    # `modifies` does not say: `untracked` is a name elsewhere
+    private def untracked_variable?
+
+
+
+      token = peek
+      unless token.type == :identifier && token.value == "untracked".freeze
+        return false
+      end
+      after = (@source.content.byteslice(token.location.end_pos, 64) || "".freeze).scrub("".freeze)
+      after.match?(/\A[ \t]+(var|let)\b/)
     end
 
     # `"predicate"` of a statement of `least predicate`, `"function"` of `least function`, or nil: `least` is a name
@@ -5303,6 +5330,13 @@ module Parfe
       when :symbol
         advance(:spec)
         ::Parfe::AST::Spec::Literal.new(value: token.value.delete_prefix(":".freeze).to_sym, location: token.location)
+      when :symbol_begin
+        symbol = parse_symbol_literal
+        switch_mode(:spec)
+        unless symbol.is_a?(::Parfe::AST::SymbolNode)
+          raise ::Parfe::SyntaxError.new("symbols in specifications cannot be interpolated".freeze, symbol.location)
+        end
+        ::Parfe::AST::Spec::Literal.new(value: symbol.value, location: symbol.location)
       when :string_begin
         string = parse_string_literal
         switch_mode(:spec)

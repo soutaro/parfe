@@ -372,9 +372,7 @@ module Parfe
 
         case clause
         when ::Parfe::AST::ModifiesNode
-          unless declaration.trusted
-            check_modifies(clause, declaration, members)
-          end
+          check_modifies(clause, declaration, members)
         when ::Parfe::AST::RequiresNode
           error("`requires` of `#{@name}` is written in the specification: an implementation cannot ask for more", clause.location)
         when ::Parfe::AST::RaisesNode
@@ -866,9 +864,6 @@ module Parfe
       private def method(node, namespace, members); namespace.freeze; members.freeze
 
 
-        if node.trusted
-          error("`trusted` is written in a specification, a `.parfe` file".freeze, node.name_location)
-        end
         path = ::Parfe::Linker::Names.path_of(namespace, node)
         name = ::Parfe::Linker::Names.method_name(namespace, node).freeze
         declaration = @declared[path]
@@ -912,7 +907,6 @@ module Parfe
           visibility: declaration.visibility,
           modifier: declaration.modifier,
           final: declaration.final,
-          trusted: declaration.trusted,
           type_parameters: declaration.type_parameters,
           type_parameters_location: declaration.type_parameters_location,
           parameters: declaration.parameters,

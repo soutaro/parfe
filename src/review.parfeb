@@ -10,16 +10,20 @@ module Parfe
 
     PRELUDE = "prelude" :: frozen String
 
-    def self.report(specifications, implementations, called, loops, functions)
+    def self.report(specifications, implementations, called, loops, functions, changes)
       let files = specifications + implementations
+      assert files->elements.first(files.size) = specifications->elements + implementations->elements
+      let untracked = untracked_rows(files, files.size)
+      assert untracked->elements = untracked_by(specifications->elements + implementations->elements)
       new Report(
         specifications: specifications,
-        trusted: trusted_rows(files, files.size, :trusted),
         redefined: trusted_rows(files, files.size, :redefine),
         decreasing: trusted_rows(files, files.size, :decreases),
         loops: placed(loops, files),
         functions: placed(functions, files),
         called: called,
+        untracked: untracked,
+        changes: changed(changes, files),
         thin: thin_methods(specifications),
         unspecified: files_with_code(implementations)
       )
@@ -75,7 +79,6 @@ module Parfe
     private def self.trusts?(method :: AST::DefNode, reason :: reason) → bool
       ensures result ⇔ trusts(method, reason)
       case reason
-      when :trusted then method.trusted
       when :redefine then method.modifier == :redefine
       else ends_trusted?(method.contract)
       end
@@ -98,6 +101,70 @@ module Parfe
         index += 1
       end
       false
+    end
+
+    # --- The `untracked` instance variables
+
+    # The `untracked` instance variables of the first `count` files
+    private def self.untracked_rows(programs :: frozen Array⟨AST::ProgramNode⟩, count :: Integer) → fresh Array⟨Untracked⟩
+      requires 0 ≤ count ≤ programs.size
+      ensures result->elements = untracked_by(programs->elements.first(count))
+      decreases count
+      if count == 0
+        return new Array⟨Untracked⟩()
+      end
+      let rows = untracked_rows(programs, count - 1)
+      assert programs->elements.first(count) = programs->elements.first(count - 1) + [programs->elements[count - 1]]
+      let program = programs.fetch(count - 1)
+      rows + variables_in(program.statements, program.statements.body.size, nil)
+    end
+
+    # Those of the first `count` statements, which are in `namespace`
+    private def self.variables_in(statements :: AST::StatementsNode, count :: Integer, namespace :: Namespace?) → fresh Array⟨Untracked⟩
+      requires 0 ≤ count ≤ statements.body.size
+      ensures result->elements = untracked_in(statements.body->elements.first(count), namespace)
+      decreases statements, count
+      if count == 0
+        return new Array⟨Untracked⟩()
+      end
+      let rows = variables_in(statements, count - 1, namespace)
+      assert statements.body->elements.first(count) = statements.body->elements.first(count - 1) + [statements.body->elements[count - 1]]
+      rows + variables_of(statements.body.fetch(count - 1), namespace)
+    end
+
+    # Those of the statement
+    private def self.variables_of(node :: AST::node, namespace :: Namespace?) → fresh Array⟨Untracked⟩
+      ensures result->elements = untracked_of(node, namespace)
+      decreases node, 0
+      case node
+      when AST::InstanceVariableDeclarationNode
+        let rows = new Array⟨Untracked⟩()
+        if node.untracked
+          rows << new Untracked(namespace: namespace, node: node)
+        end
+        rows
+      when AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode
+        variables_in(node.body, node.body.body.size, new Namespace(outer: namespace, name: node.name))
+      else
+        new Array⟨Untracked⟩()
+      end
+    end
+
+    # The changes, each with the method of the files whose body has it
+    private def self.changed(changes :: frozen Array⟨Change⟩, programs :: frozen Array⟨AST::ProgramNode⟩) → fresh Array⟨Changed⟩
+      ensures [row.change | row ∈ result->elements] = changes->elements
+      let rows = new Array⟨Changed⟩()
+      var index = 0
+      while index < changes.size
+        invariant 0 ≤ index ≤ changes.size
+        invariant [row.change | row ∈ rows->elements] = changes->elements.first(index)
+        decreases changes.size - index
+        assert changes->elements.first(index + 1) = changes->elements.first(index) + [changes->elements[index]]
+        let change = changes.fetch(index)
+        rows << new Changed(change: change, place: place_of(change.location, programs))
+        index += 1
+      end
+      rows
     end
 
     # --- The loops and the calls of the lambdas
@@ -225,6 +292,9 @@ module Parfe
       end
       lines.concat(listed(rows))
       lines << ""
+      lines << "Untracked, changed by methods whose `modifies` does not say it, and read by no contract:"
+      lines.concat(listed(report.untracked.flat_map { |variable| untracked_lines(project, variable, report.changes) }))
+      lines << ""
       lines << "Thin specifications:"
       let thin = report.thin.map do |method|
         let file = origin(project, method.node.location.source.name)
@@ -237,13 +307,26 @@ module Parfe
       lines
     end
 
-    # The `trusted` methods of the files, the `redefine` methods: a class with one is not a subtype of its superclass,
-    # but the methods that it inherits run with its objects as `self`, and call it, which is not checked; the methods
-    # and the loops with `decreases trusted`; the calls of the lambdas and of the `escaping` blocks; and the methods of `extern` that the proofs called, those of the prelude
-    # after the others
+    # An `untracked` instance variable, as it is declared, and the methods that change it, in their order
+    private def self.untracked_lines(project :: Project, variable :: Untracked, changes :: frozen Array⟨Changed⟩) → frozen Array⟨frozen Array⟨view String⟩⟩
+      let node = variable.node
+      let field = "#{names(variable.namespace).join("::")}#{node.name}".freeze
+      let methods = changes.select { |row| row.change.field == field }.map do |row|
+        let place = row.place
+        place ? "#{place.node.singleton ? "." : "#"}#{place.node.name}" : "code outside the methods".dup
+      end
+      [
+        ["#{origin(project, node.location.source.name)}:#{node.location.start_line}", field, one_line(node.location.text)],
+        ["", "", methods.empty? ? "changed by no method" : "changed by #{methods.uniq.join(", ")}"]
+      ]
+    end
+
+    # The `redefine` methods of the files: a class with one is not a subtype of its superclass, but the methods that it
+    # inherits run with its objects as `self`, and call it, which is not checked; the methods and the loops with
+    # `decreases trusted`; the calls of the lambdas and of the `escaping` blocks; and the methods of `extern` that the
+    # proofs called, those of the prelude after the others
     private def self.trusted_rows_of(project :: Project, report :: Report) → fresh Array⟨Trusted⟩
       let declared = new Array⟨Trusted⟩()
-      declared.concat(trusted_lines(project, report.trusted, "trusted, what it changes is not checked"))
       declared.concat(trusted_lines(project, report.redefined, "redefine, which the methods that the class inherits call unchecked"))
       declared.concat(trusted_lines(project, report.decreasing, "decreases trusted, whose end is not proved"))
       declared.concat(placed_lines(project, report.loops, "a loop with decreases trusted, whose end is not proved"))

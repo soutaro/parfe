@@ -629,6 +629,14 @@ module Parfe
         let node = parse_class(unchecked.location.start_pos, :public)
         return node.with(unchecked: true)
       end
+      if untracked_variable?
+        let untracked = advance(:expr_beg)
+        let node = parse_declaration
+        unless node.is_a?(::Parfe::AST::InstanceVariableDeclarationNode)
+          raise syntax_error("`untracked` is of an instance variable, as `untracked var @cache :: Integer?`", untracked)
+        end
+        return node.with(untracked: true, location: location_from(untracked.location.start_pos))
+      end
       if peek.type == :lemma
         return parse_lemma
       end
@@ -2621,7 +2629,6 @@ module Parfe
       var visibility = :public :: :private | :protected | :public
       var modifier = nil :: :abstract | :overridable | :override | :redefine | nil
       var marked_final = false
-      var marked_trusted = false
 
       let _remaining_before_loop = remaining
       while true
@@ -2648,7 +2655,7 @@ module Parfe
         when :final
           marked_final = true
         when :trusted
-          marked_trusted = true
+          raise syntax_error("a method is not marked `trusted`: write the instance variables that it changes, and that no contract reads, as `untracked`, as `untracked var @cache :: Integer?`", token)
         else
           break
         end
@@ -2657,10 +2664,10 @@ module Parfe
 
       check_not_pure
       if peek.type == :def
-        return parse_def(start, visibility, modifier, marked_final, marked_trusted)
+        return parse_def(start, visibility, modifier, marked_final)
       end
 
-      if modifier || marked_final || marked_trusted
+      if modifier || marked_final
         raise expected("`def`")
       end
       if visibility == :public
@@ -2678,7 +2685,7 @@ module Parfe
       end
     end
 
-    private def parse_def(start :: Integer where start ≥ 0, visibility :: :private | :protected | :public, modifier :: :abstract | :overridable | :override | :redefine | nil, marked_final :: bool, marked_trusted :: bool) → AST::DefNode
+    private def parse_def(start :: Integer where start ≥ 0, visibility :: :private | :protected | :public, modifier :: :abstract | :overridable | :override | :redefine | nil, marked_final :: bool) → AST::DefNode
       decreases remaining, 0
       raises SyntaxError
       modifies self
@@ -2789,7 +2796,6 @@ module Parfe
         visibility: visibility,
         modifier: modifier,
         final: marked_final,
-        trusted: marked_trusted,
         type_parameters: type_parameters,
         type_parameters_location: type_parameters_location,
         parameters: parameters,
@@ -3689,6 +3695,13 @@ module Parfe
       when :symbol
         advance(:type)
         new ::Parfe::AST::Types::Literal(value: token.value.delete_prefix(":").to_sym, location: token.location)
+      when :symbol_begin
+        let symbol = parse_symbol_literal
+        switch_mode(:type)
+        unless symbol.is_a?(::Parfe::AST::SymbolNode)
+          raise new ::Parfe::SyntaxError("a symbol literal type cannot have interpolation", symbol.location)
+        end
+        new ::Parfe::AST::Types::Literal(value: symbol.value, location: symbol.location)
       when :string_begin
         let string = parse_string_literal
         switch_mode(:type)
@@ -4410,6 +4423,20 @@ module Parfe
       end
       let after = (@source.content.byteslice(token.location.end_pos, 64) || "").scrub("")
       after.match?(/\A[ \t]+class\b/)
+    end
+
+    # Whether the statement is `untracked var` or `untracked let`, an instance variable that no contract reads and that
+    # `modifies` does not say: `untracked` is a name elsewhere
+    private def untracked_variable? → bool
+      raises SyntaxError
+      modifies self
+      ensures remaining′ ≤ remaining
+      let token = peek
+      unless token.type == :identifier && token.value == "untracked"
+        return false
+      end
+      let after = (@source.content.byteslice(token.location.end_pos, 64) || "").scrub("")
+      after.match?(/\A[ \t]+(var|let)\b/)
     end
 
     # `"predicate"` of a statement of `least predicate`, `"function"` of `least function`, or nil: `least` is a name
@@ -5303,6 +5330,13 @@ module Parfe
       when :symbol
         advance(:spec)
         new ::Parfe::AST::Spec::Literal(value: token.value.delete_prefix(":").to_sym, location: token.location)
+      when :symbol_begin
+        let symbol = parse_symbol_literal
+        switch_mode(:spec)
+        unless symbol.is_a?(::Parfe::AST::SymbolNode)
+          raise new ::Parfe::SyntaxError("symbols in specifications cannot be interpolated", symbol.location)
+        end
+        new ::Parfe::AST::Spec::Literal(value: symbol.value, location: symbol.location)
       when :string_begin
         let string = parse_string_literal
         switch_mode(:spec)

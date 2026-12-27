@@ -272,8 +272,8 @@ class CLITest < Minitest::Test
     assert_match(/Unknown command: frobnicate/, stderr)
   end
 
-  # The files of a project for `parfe review`: a specification with methods that say nothing, a `trusted` method, a
-  # class that only the implementation has, `extern` declarations, and code at the top of a file
+  # The files of a project for `parfe review`: a specification with methods that say nothing, `untracked` instance
+  # variables, a class that only the implementation has, `extern` declarations, and code at the top of a file
   def write_review_project(dir)
     ::File.write(::File.join(dir, "parfe.yml"), <<~PARFE)
       spec:
@@ -331,7 +331,7 @@ class CLITest < Minitest::Test
           def pause(seconds :: Integer) → void
             requires seconds ≥ 0
 
-          trusted def log(line :: String) → void
+          def log(line :: String) → void
             raises IOError, SystemCallError
 
           protected def weight → Integer
@@ -378,7 +378,10 @@ class CLITest < Minitest::Test
             Clock.wait(seconds)
           end
 
+          untracked var @logged :: Integer?
+
           def log(line)
+            @logged = line.size
             puts line
           end
 
@@ -394,14 +397,17 @@ class CLITest < Minitest::Test
         # Internal to the implementation: no specification names it
         class Tally
           let @start :: Integer
+          untracked let @amounts :: own Array⟨Integer⟩
 
           def initialize(start :: Integer) → void
             ensures @start′ = start
             @start = start
+            @amounts = new Array⟨Integer⟩()
           end
 
           def plus(amount :: Integer) → Integer
             ensures result = @start + amount
+            @amounts << amount
             @start + amount
           end
         end
@@ -430,19 +436,33 @@ class CLITest < Minitest::Test
           spec/shop/cart.parfe
 
         Trusted, used by the proofs:
-          spec/shop/cart.parfe  Shop::Cart#log(line)       trusted, what it changes is not checked
-          extern/clock.parfe    Clock.now                  → Integer
-                                                           ensures result ≥ 0
-          extern/clock.parfe    Clock.wait(seconds)        → void
-                                                           requires seconds ≥ 0
-          extern/clock.parfe    Timer#initialize(seconds)  → void
-          prelude               Integer#+(other)           → Integer
-                                                           ensures result = self + other
-          prelude               Integer#==(other)          → bool
-                                                           ensures result ⇔ self = other
-          prelude               Kernel#puts(*objects)      → nil
-                                                           calls to_ary, to_s of objects->elements
-                                                           raises IOError, SystemCallError
+          extern/clock.parfe  Clock.now                  → Integer
+                                                         ensures result ≥ 0
+          extern/clock.parfe  Clock.wait(seconds)        → void
+                                                         requires seconds ≥ 0
+          extern/clock.parfe  Timer#initialize(seconds)  → void
+          prelude             Array#<<(element)          → self
+                                                         modifies elements
+                                                         ensures size′ = size + 1
+                                                         ensures elements′ = elements + [element]
+          prelude             Array#initialize           → void
+                                                         ensures elements′ = []
+          prelude             Integer#+(other)           → Integer
+                                                         ensures result = self + other
+          prelude             Integer#==(other)          → bool
+                                                         ensures result ⇔ self = other
+          prelude             Kernel#puts(*objects)      → nil
+                                                         calls to_ary, to_s of objects->elements
+                                                         raises IOError, SystemCallError
+          prelude             String#size                → Integer
+                                                         ensures result ≥ 0
+                                                         ensures result = text.size
+
+        Untracked, changed by methods whose `modifies` does not say it, and read by no contract:
+          src/shop/cart.parfeb:39  Shop::Cart@logged    untracked var @logged :: Integer?
+                                                        changed by #log
+          src/shop/tally.parfeb:5  Shop::Tally@amounts  untracked let @amounts :: own Array⟨Integer⟩
+                                                        changed by #plus
 
         Thin specifications:
           spec/shop/cart.parfe:15  Shop::Cart#clear
@@ -537,6 +557,9 @@ class CLITest < Minitest::Test
           spec/base.parfe  Sub#step(count)    redefine, which the methods that the class inherits call unchecked
           src/base.parfeb  Quiet#step(count)  redefine, which the methods that the class inherits call unchecked
 
+        Untracked, changed by methods whose `modifies` does not say it, and read by no contract:
+          (none)
+
         Thin specifications:
           (none)
 
@@ -608,6 +631,9 @@ class CLITest < Minitest::Test
           src/reader.parfeb    Helper.walk(n)            decreases trusted, whose end is not proved
           src/main.parfeb:2    code outside the methods  a loop with decreases trusted, whose end is not proved
           src/reader.parfeb:8  Reader.skip(n)            a loop with decreases trusted, whose end is not proved
+
+        Untracked, changed by methods whose `modifies` does not say it, and read by no contract:
+          (none)
 
         Thin specifications:
           spec/reader.parfe:2  Reader.read(n)

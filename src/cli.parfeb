@@ -194,7 +194,7 @@ module Parfe
       end
       let specifications = loaded.units.select { |unit| unit.name.end_with?(::Parfe::Builder::SPECIFICATION) }.map { |unit| unit.program }
       let implementations = loaded.units.select { |unit| unit.name.end_with?(::Parfe::Builder::IMPLEMENTATION) }.map { |unit| unit.program }
-      let report = ::Parfe::Review.report(specifications, implementations, checked.trusted, checked.loops, checked.functions)
+      let report = ::Parfe::Review.report(specifications, implementations, checked.trusted, checked.loops, checked.functions, checked.changes)
       ::Parfe::Review.lines(project, report).each { |line| @stdout.puts line }
       diagnostics.empty? ? 0 : 1
     rescue ::SystemCallError, ::Psych::Exception, ::Parfe::Project::Error => error

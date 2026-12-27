@@ -3,5 +3,10 @@ extern
   class String
     # The string without the spaces at its beginning
     def lstrip → fresh String
+
+    # The `length` characters from `start`, or nil where they are not all in the string
+    def slice(start :: Integer, length :: Integer) → fresh String?
+      ensures 0 ≤ start ∧ 0 ≤ length ∧ start + length ≤ text.size ⇒
+        result ≠ nil ∧ result->text = text.first(start + length).last(length)
   end
 end
