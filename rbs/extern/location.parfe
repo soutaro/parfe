@@ -3,19 +3,30 @@ extern
   module RBS
     # A range of a buffer, which the parser of the extension of the gem makes
     class Location
+      # The offsets in characters where the range starts and ends, which do not change
+      model start_pos :: Integer
+      model end_pos :: Integer
+
+      # The column where it starts, from 0: the offset from where its line begins
+      model start_column :: Integer
+
       # The characters of the buffer from `start_pos` to `end_pos`
       def initialize(buffer :: Buffer, start_pos :: Integer, end_pos :: Integer) → void
+        ensures self->start_pos′ = start_pos ∧ self->end_pos′ = end_pos
 
       def buffer → Buffer
 
       def start_pos → Integer
+        ensures result = start_pos
 
       def end_pos → Integer
+        ensures result = end_pos
 
       # The line where it starts, from 1, and the column there, from 0
       def start_line → Integer
 
       def start_column → Integer
+        ensures result = start_column
 
       def end_line → Integer
 

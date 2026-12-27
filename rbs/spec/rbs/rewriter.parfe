@@ -1,0 +1,90 @@
+# shareable_constant_value: literal
+
+module RBS
+  # Rewrites ranges of the content of a buffer, and gives the text with them: the ranges do not overlap, and out of
+  # them the text is the content
+  class Rewriter
+    # The characters of the content from `start_pos` to `end_pos` are written as `string`
+    data Rewrite(start_pos :: Integer, end_pos :: Integer, string :: String)
+    end
+
+    # The rewrites, in the order of their places in the content: one ends where the next begins, or before
+    model rewrites :: seq⟨Rewrite⟩
+
+    invariant ∀ i ∈ 0...rewrites.size. 0 ≤ rewrites[i].start_pos ≤ rewrites[i].end_pos
+    invariant ∀ i ∈ 1...rewrites.size. rewrites[i - 1].end_pos ≤ rewrites[i].start_pos
+
+    # The text with the first `n` of the rewrites: the last of them is written in the place of its range, after the
+    # text before the range with the others, and before the text after the range
+    measure patched(content :: text, rewrites :: seq⟨Rewrite⟩, n :: Integer) → text ≜
+      if n ≤ 0
+        then content
+        else let last = rewrites[n - 1] in
+          let before = patched(content.first(last.start_pos), rewrites, n - 1) in
+          before + last.string->text + content.last(content.size - last.end_pos)
+      decreases n
+
+    # Whether `after` is `before` with one more, `rewrite`, after those of `before` that end where it begins
+    measure added(before :: seq⟨Rewrite⟩, after :: seq⟨Rewrite⟩, rewrite :: Rewrite) → bool ≜
+      ∃ i ∈ 0..before.size.
+        after = before.first(i) + [rewrite] + before.last(before.size - i) ∧
+          (i < before.size ⇒ rewrite.start_pos < before[i].end_pos)
+
+    # Whether `after` is `before` with one more, of the range from `start_pos` to `end_pos`
+    measure rewritten(before :: seq⟨Rewrite⟩, after :: seq⟨Rewrite⟩, start_pos :: Integer, end_pos :: Integer) → bool ≜
+      ∃ i ∈ 0..before.size.
+        after = before.first(i) + [after[i]] + before.last(before.size - i) ∧
+          after[i].start_pos = start_pos ∧
+          after[i].end_pos = end_pos
+
+    # Where the first of the first `n` of the locations starts
+    measure earliest(locations :: seq⟨Location⟩, n :: Integer) → Integer ≜
+      if n ≤ 1
+        then locations[0]->start_pos
+        else let rest = earliest(locations, n - 1) in
+          if locations[n - 1]->start_pos < rest then locations[n - 1]->start_pos else rest
+      decreases n
+
+    def buffer → Buffer
+
+    # A rewriter of the content of the buffer, which is not of lines of another, with no rewrites
+    def initialize(buffer :: Buffer) → void
+      ensures self.buffer′ = buffer ∧ rewrites′ = []
+
+    # Writes the string in the place of the range of the location, which overlaps none of the rewrites
+    def rewrite(location :: Location, string :: String) → Rewriter
+      modifies rewrites
+      ensures  result = self
+      ensures  added(rewrites, rewrites′, Rewrite(location->start_pos, location->end_pos, string))
+
+    # Writes the content as a comment before the first of the locations, which is one at least, in a line of its own
+    def add_comment(*locations :: Array⟨Location⟩, content: :: view String) → Rewriter
+      modifies rewrites
+      ensures  result = self
+      ensures  let at = earliest(locations->elements, locations.size) in
+        rewritten(rewrites, rewrites′, at, at)
+
+    # Writes the content as a comment in the place of the comment, which has a location
+    def replace_comment(comment :: AST::Comment, content: :: view String) → Rewriter
+      modifies rewrites
+      ensures  result = self
+      ensures  let location = comment.location in
+        location ≠ nil ⇒ rewritten(rewrites, rewrites′, location->start_pos, location->end_pos)
+
+    # Writes nothing in the place of the comment, from where its line begins to the end of its last line
+    def delete_comment(comment :: AST::Comment) → Rewriter
+      modifies rewrites
+      ensures  result = self
+      ensures  let location = comment.location in
+        location ≠ nil ⇒
+          (let from = location->start_pos - location->start_column in
+            let to = location->end_pos in
+            rewritten(rewrites, rewrites′, from, to) ∨
+              rewritten(rewrites, rewrites′, from, to + 1) ∨
+              rewritten(rewrites, rewrites′, from, to + 2))
+
+    # The content of the buffer with the rewrites
+    def string → fresh String
+      ensures result->text = patched(buffer.content->text, rewrites, rewrites.size)
+  end
+end

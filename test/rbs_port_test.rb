@@ -575,6 +575,56 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  def test_rewriter
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~'OUTPUT', run_port(<<~'RUBY'))
+      # Top
+      class Foo
+        # new
+        #
+        # line
+        def foo: () -> void
+
+        def bar: () -> void
+      end
+      "01YX56789"
+      "01ABX56789"
+      RuntimeError: Overlapping rewrites: a.rbs:2:2...2:7 and a.rbs:2:2...3:2
+      RangeError: 5...2 out of range
+      RuntimeError: Rewriter only supports toplevel buffers
+    OUTPUT
+      require "rbs"
+
+      source = "class Foo\n  # old\n  def foo: () -> void\n\n  # gone\r\n  def bar: () -> void\nend\n"
+      buffer = RBS::Buffer.new(name: "a.rbs", content: source)
+      _, _, decls = RBS::Parser.parse_signature(buffer)
+      foo, bar = decls[0].members
+
+      # The rewrites are written in the order of their places, whatever the order of the calls
+      rewriter = RBS::Rewriter.new(buffer)
+      rewriter.delete_comment(bar.comment).replace_comment(foo.comment, content: "new\n\nline")
+      rewriter.add_comment(foo.location, decls[0].location, content: "Top")
+      puts rewriter.string
+
+      # An insertion where a range starts is before the range, and the one that is added first is the first
+      digits = RBS::Buffer.new(name: "digits", content: "0123456789")
+      at = ->(from, to) { RBS::Location.new(digits, from, to) }
+      p RBS::Rewriter.new(digits).rewrite(at.(2, 5), "X").rewrite(at.(2, 2), "Y").string
+      p RBS::Rewriter.new(digits).rewrite(at.(2, 5), "X").rewrite(at.(2, 2), "A").rewrite(at.(2, 2), "B").string
+
+      [
+        -> { rewriter.rewrite(RBS::Location.new(buffer, 12, 20), "x") },
+        -> { RBS::Rewriter.new(digits).rewrite(at.(5, 2), "x") },
+        -> { RBS::Rewriter.new(buffer.sub_buffer(lines: [0...9])) }
+      ].each do |call|
+        call.()
+      rescue => error
+        puts "#{error.class}: #{error.message}"
+      end
+    RUBY
+  end
+
   private
 
   def run_parfe(command)
