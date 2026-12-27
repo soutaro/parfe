@@ -1,0 +1,215 @@
+# shareable_constant_value: literal
+
+module RBS
+  module Collection
+    class Config
+      # Says which RBS the libraries of a project are locked to
+      class LockfileGenerator
+        # What stops the generator: a source that raises, or a library that is not found
+        class Failure < StandardError
+        end
+
+        # A gem of `gems` of rbs_collection.yaml
+        data Entry(
+          name :: Symbol,
+          ignored :: bool,
+          stdlib :: bool,
+          version :: Gem::Version?,
+          source :: Sources::Reader?
+        )
+        end
+
+        # A dependency of Gemfile
+        data Root(name :: Symbol, required :: bool, gemspec :: bool)
+        end
+
+        # A gem of Gemfile.lock
+        data Spec(version :: Gem::Version, dependencies :: frozen Set⟨Symbol⟩)
+        end
+
+        # What the generator reads: the gems of rbs_collection.yaml, its sources, with the standard libraries of
+        # rbs-gem, the dependencies of Gemfile, the gems of Gemfile.lock, and the libraries of the lockfile before
+        data Project(
+          entries :: frozen Array⟨Entry⟩,
+          sources :: frozen Array⟨Sources::Reader⟩,
+          stdlib :: Sources::Reader,
+          roots :: frozen Array⟨Root⟩,
+          specs :: frozen Hash⟨Symbol, Spec⟩,
+          existing :: frozen Hash⟨Symbol, Library⟩
+        )
+        end
+
+        # The RBS that a library is locked to: of a version of a source. `choice` is the version where it is chosen of
+        # the versions that the source has, and nil of a library of the lockfile before or of the standard libraries.
+        data Library(version :: frozen String, source :: Sources::Reader, choice :: Gem::Version?)
+        end
+
+        # The libraries that are locked
+        model locked :: map⟨Symbol, Library⟩
+
+        # The gems of Gemfile.lock whose dependencies are followed
+        model followed :: set⟨Symbol⟩
+
+        # No manifest.yaml was left before its end, as the gem leaves one that names a library that is not found
+        model complete :: bool
+
+        # Each library is locked to the RBS that is chosen for it
+        invariant sound(project, locked)
+
+        # A gem whose dependencies are followed is locked, has no RBS, or is of a gemspec
+        invariant ∀ x ∈ followed.
+          x ∈ project.specs->entries ∧ (x ∈ locked ∨ unavailable(project, x) ∨ gemspec(project, x))
+
+        # `v` is the version of the RBS that is chosen for a gem of the version `installed`: the newest one that is not
+        # newer than the gem, the oldest one where all are newer, or the newest one where the version is not known
+        least predicate best(installed :: Gem::Version?, versions :: seq⟨Gem::Version⟩, v :: Gem::Version)
+          | v ∈ versions ∧
+              (if installed = nil
+                then ∀ w ∈ versions. w->rank ≤ v->rank
+                else if v->rank ≤ installed->rank
+                  then ∀ w ∈ versions. w->rank ≤ installed->rank ⇒ w->rank ≤ v->rank
+                  else ∀ w ∈ versions. v->rank ≤ w->rank) ⟹
+            best(installed, versions, v)
+
+        # The first of the first `n` sources that has the RBS of the library
+        measure first_with(sources :: seq⟨Sources::Reader⟩, name :: Symbol, n :: Integer) → Sources::Reader? ≜
+          if n ≤ 0 ∨ n > sources.size
+            then nil
+            else let before = first_with(sources, name, n - 1) in
+              if before ≠ nil
+                then before
+                else if name ∈ sources[n - 1]->versions then sources[n - 1] else nil
+          decreases n
+
+        # The last of the first `n` gems of rbs_collection.yaml that is of the name
+        measure setting(entries :: seq⟨Entry⟩, name :: Symbol, n :: Integer) → Entry? ≜
+          if n ≤ 0 ∨ n > entries.size
+            then nil
+            else if entries[n - 1].name = name
+              then entries[n - 1]
+              else setting(entries, name, n - 1)
+          decreases n
+
+        # rbs_collection.yaml says to ignore the library
+        measure ignored(p :: Project, x :: Symbol) → bool ≜
+          let entry = setting(p.entries->elements, x, p.entries.size) in entry ≠ nil ∧ entry.ignored
+
+        # The source of the RBS of the library: the one that rbs_collection.yaml says, or the first that has it
+        measure source_of(p :: Project, x :: Symbol) → Sources::Reader? ≜
+          let entry = setting(p.entries->elements, x, p.entries.size) in
+            if entry ≠ nil ∧ entry.source ≠ nil
+              then entry.source
+              else first_with(p.sources->elements, x, p.sources.size)
+
+        # The library has no RBS: the lockfile before does not have it, and no source does
+        measure unavailable(p :: Project, x :: Symbol) → bool ≜
+          x ∉ p.existing->entries ∧ source_of(p, x) = nil
+
+        # The gem is of a gemspec of Gemfile
+        measure gemspec(p :: Project, x :: Symbol) → bool ≜
+          ∃ root ∈ p.roots->elements. root.name = x ∧ root.gemspec
+
+        # The version of the gem in Gemfile.lock
+        measure installed(p :: Project, x :: Symbol) → Gem::Version? ≜
+          if x ∈ p.specs->entries then p.specs->entries[x].version else nil
+
+        # The gem that took the place of a standard library
+        measure gem_of(x :: Symbol) → Symbol ≜ if x = :observable then :observer else x
+
+        # `v` is the best version for the gem of Gemfile.lock, for the gem that took the place of the library, or for
+        # a version that rbs_collection.yaml says
+        least predicate suits(p :: Project, x :: Symbol, versions :: seq⟨Gem::Version⟩, v :: Gem::Version)
+          | best(installed(p, x), versions, v) ⟹ suits(p, x, versions, v)
+          | best(installed(p, gem_of(x)), versions, v) ⟹ suits(p, x, versions, v)
+          | ∃ entry ∈ p.entries->elements. entry.name = x ∧ best(entry.version, versions, v) ⟹
+            suits(p, x, versions, v)
+
+        # The RBS that is chosen for the library: that of the lockfile before, that of the standard libraries of
+        # rbs-gem, or that of its source, of the version that suits it
+        least predicate chosen(p :: Project, x :: Symbol, library :: Library)
+          | x ∈ p.existing->entries ∧ library = p.existing->entries[x] ⟹ chosen(p, x, library)
+          | library.source = p.stdlib ∧ library.version->text = "0" ∧ library.choice = nil ⟹
+            chosen(p, x, library)
+          | library.source = source_of(p, x) ∧
+              ¬library.source->stdlib ∧
+              x ∈ library.source->versions ∧
+              library.choice ≠ nil ∧
+              library.version->text = library.choice->label ∧
+              suits(p, x, library.source->versions[x], library.choice) ⟹
+            chosen(p, x, library)
+
+        measure sound(p :: Project, libraries :: map⟨Symbol, Library⟩) → bool ≜
+          ∀ x ∈ libraries. chosen(p, x, libraries[x])
+
+        # The libraries that the manifest.yaml of the RBS of the library names
+        measure manifest(library :: Library, x :: Symbol) → set⟨Symbol⟩ ≜
+          let key = release(x, library.version->text) in
+            if key ∈ library.source->manifests then library.source->manifests[key] else ∅
+
+        # The gems that the gem depends on
+        measure dependencies(p :: Project, x :: Symbol) → set⟨Symbol⟩ ≜
+          if x ∈ p.specs->entries then p.specs->entries[x].dependencies->elements else ∅
+
+        # The standard libraries that are not released as gems, whose RBS the gems of other libraries have
+        measure retired(x :: Symbol) → bool ≜ x = :kconv ∨ x = :"bigdecimal-math"
+
+        # A library that is not locked: one that rbs_collection.yaml ignores, `set`, which is of the core, or a retired
+        # one
+        measure needless(p :: Project, x :: Symbol) → bool ≜ ignored(p, x) ∨ x = :set ∨ retired(x)
+
+        # The library is locked, or needs no RBS
+        measure supplied(p :: Project, x :: Symbol, libraries :: map⟨Symbol, Library⟩) → bool ≜
+          x ∈ libraries ∨ needless(p, x)
+
+        # The library is supplied, its gem is one of `gems`, whose dependencies are followed, or it is not a gem of
+        # Gemfile.lock and has no RBS
+        measure reached(p :: Project, x :: Symbol, libraries :: map⟨Symbol, Library⟩, gems :: set⟨Symbol⟩) → bool ≜
+          supplied(p, x, libraries) ∨ x ∈ gems ∨ x ∉ p.specs->entries ∧ unavailable(p, x)
+
+        # Nothing is missing: the gems of rbs_collection.yaml, the dependencies of Gemfile, the libraries of the
+        # manifest.yaml of each library, and the gems that each gem depends on
+        measure closed(p :: Project, libraries :: map⟨Symbol, Library⟩, gems :: set⟨Symbol⟩) → bool ≜
+          (∀ entry ∈ p.entries->elements.
+            entry.stdlib ∧ entry.ignored ∨ reached(p, entry.name, libraries, gems)) ∧
+            (∀ root ∈ p.roots->elements.
+              root.required ∧ root.name ∈ p.specs->entries ⇒
+                reached(p, root.name, libraries, gems)) ∧
+            (∀ x ∈ libraries.
+              ¬retired(x) ⇒ (∀ d ∈ manifest(libraries[x], x). supplied(p, d, libraries))) ∧
+            (∀ x ∈ gems.
+              ∀ d ∈ dependencies(p, x). d ∈ p.specs->entries ⇒ reached(p, d, libraries, gems))
+
+        # What the generator reads
+        def project → Project
+
+        def initialize(
+          project: :: Project,
+          logger: :: Logger,
+          gemfile_lock: :: frozen String
+        ) → void
+          requires project.stdlib->stdlib
+          ensures  self.project′ = project ∧ locked′ = {} ∧ followed′ = ∅ ∧ complete′
+
+        # The version of the RBS for a gem of the version `installed`, of the versions that a source has
+        def self.find_best_version(
+          installed :: Gem::Version?,
+          versions :: frozen Array⟨Gem::Version⟩
+        ) → Gem::Version
+          requires versions.size > 0
+          ensures  best(installed, versions->elements, result)
+
+        # The libraries that are locked
+        def libraries → frozen Hash⟨Symbol, Library⟩
+          ensures result->entries = locked
+
+        # Locks the libraries of the project. Where it is `complete`, with no manifest.yaml that could not be read to
+        # its end, nothing is missing.
+        def generate → void
+          requires locked = {} ∧ followed = ∅
+          modifies locked, followed, complete
+          raises   Failure
+          ensures  complete′ ⇒ closed(project, locked′, followed′)
+      end
+    end
+  end
+end

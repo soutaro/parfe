@@ -1,5 +1,10 @@
 # The methods of the core that the port calls and the prelude does not have
 extern
+  class Array⟨T⟩
+    # A set of the elements
+    def to_set → fresh Set⟨T⟩
+  end
+
   class String
     # The string without the spaces at its beginning
     def lstrip → fresh String
