@@ -2190,7 +2190,14 @@ module Parfe
         )
       when ::Parfe::AST::Types::Literal
         value = ty.value
-        value.is_a?(::Integer) ? text(value.to_s) : text(value.inspect)
+        case value
+        when ::Integer
+          text(value.to_s)
+        when ::Symbol
+          symbol_doc(value)
+        else
+          text(value.inspect)
+        end
       when ::Parfe::AST::Types::Bool then text("bool".freeze)
       when ::Parfe::AST::Types::Void then text("void".freeze)
       when ::Parfe::AST::Types::Unknown then text("unknown".freeze)

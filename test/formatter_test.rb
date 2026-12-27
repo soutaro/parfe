@@ -464,6 +464,7 @@ class FormatterTest < Minitest::Test
     assert_formatted "xs.each { |x :: (A | B)| x }\n"
     assert_formatted "type cents = { n :: Integer where n ≥ 0 }\n"
     assert_formatted "type names = frozen Array⟨Symbol⟩\n"
+    assert_format "type t = :\"a b\" | :c | :\"日本語\"\n", "type t = :'a b' | :\"c\" | :'日本語'"
     # A union in a difference is in parentheses, and so is a difference in a union
     assert_format "type t = (A | B) ∖ (B | nil) ∖ :x\n", "type t = A | B \\ B | nil ∖ :x\n"
     assert_format "type t = A ∖ (B ∖ C)\n", "type t = A ∖ (B \\ C)\n"
@@ -665,6 +666,7 @@ class FormatterTest < Minitest::Test
     assert_format "assert ⟦price <= limit⟧ ∧ ⟦xs.size⟧ = 1\n", "assert [| price <= limit |] && [|xs.size|] == 1"
     assert_formatted "assert (if x = nil then 0 else x + 1) > 0 ∧ (let y = x in y > 0)\n"
     assert_formatted "assert a ∧ (∃ i ∈ 1..n. i = 2)\n"
+    assert_format "assert x = :\"a b\" ∨ x = :c ∨ x = :\"日本語\"\n", "assert x = :'a b' ∨ x = :\"c\" ∨ x = :'日本語'"
     # `′` ends a term, so what is read of the state after it is after parentheses
     assert_format "assert (values′)[key] = (keys′).size ∧ keys.size′ = 1\n", "assert (values')[key] == (keys').size && (keys.size)' == 1"
     assert_format "assert total = (Σ x ∈ s + [a], y ∈ x. if y > 0 then y else -y)\n", "assert total == Σ x in s + [a], y in x. (if y > 0 then y else -y)"

@@ -6129,6 +6129,45 @@ class TypeCheckerTest < Minitest::Test
     PARFE
   end
 
+  # A symbol that is not a name is written with quotes in the formulas, the types, and the patterns of `case`
+  def test_symbols_with_quotes
+    template = <<~PARFE
+      type library = :"bigdecimal-math" | :kconv | :"net http"
+
+      measure retired(name :: Symbol) → bool ≜ name = :kconv ∨ name = :"bigdecimal-math"
+
+      lemma retired_or_not: ∀ name :: library. retired(name) ∨ name = :"net http"
+        case name
+        when :"bigdecimal-math"
+          show retired(name)
+        when :kconv
+          show retired(name)
+        when :"net http"
+          show name = :"net http"
+        end
+      end
+
+      class Generator
+        def retired?(name :: Symbol) → bool
+          ensures result ⇔ retired(name)
+          name == :kconv || name == :"NAME"
+        end
+
+        def code(name :: library) → Integer ≜ if name = :"bigdecimal-math" then 1 else 2
+        end
+
+        def first → :"bigdecimal-math"
+          :"bigdecimal-math"
+        end
+      end
+    PARFE
+    assert_errors [], template.sub("NAME", "bigdecimal-math")
+    assert_errors(
+      ["19:4: the postcondition `result ⇔ retired(name)` of `retired?` does not hold, when result = true, name = :bigdecimal_math, retired(name) = false"],
+      template.sub("NAME", "bigdecimal_math")
+    )
+  end
+
   def test_measure_rejects
     errors = check(<<~PARFE)
       data Entry(kind :: :deposit | :withdrawal, amount :: Integer)
