@@ -95,7 +95,8 @@ module Parfe
       end
     end
 
-    data InstanceVariable(name :: Symbol, kind :: :let | :var, type :: Types::ty)
+    # `untracked` is of one that no contract reads, which the methods change without saying it in `modifies`
+    data InstanceVariable(name :: Symbol, kind :: :let | :var, type :: Types::ty, untracked = false :: bool)
     end
 
     # `model state :: T` with `model state = @state`: a name that the contracts read for the value of the instance
@@ -963,7 +964,7 @@ module Parfe
               @classes[name] = @classes.fetch(name).with_method(method, statement)
             end
           when AST::InstanceVariableDeclarationNode
-            let variable = new InstanceVariable(name: statement.name, kind: statement.kind, type: resolve_code(statement.type, context))
+            let variable = new InstanceVariable(name: statement.name, kind: statement.kind, type: resolve_code(statement.type, context), untracked: statement.untracked)
             @classes[name] = @classes.fetch(name).with_instance_variable(variable)
           when AST::InvariantNode
             let definition = @classes.fetch(name)
@@ -1477,6 +1478,9 @@ module Parfe
           unless variable
             error("`@#{argument.value}` is not declared", argument.location)
             next
+          end
+          if variable.untracked
+            error("`#{variable.name}` is `untracked`, and `#{call.name}` would have the contracts read it: write a method with `def`", argument.location)
           end
           if call.name == :attr_reader || call.name == :attr_accessor
             let reader = method_with_type(argument.value, name, false, :public, simple_method([], reading(variable.type)))

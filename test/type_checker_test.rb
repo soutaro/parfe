@@ -2536,7 +2536,7 @@ class TypeCheckerTest < Minitest::Test
         "43:9: expected `Counter`, but `own Counter`",
         "54:11: `increment` changes what `self` owns: add `modifies @first` to `peek`",
         "55:4: `peek` assigns `@total`: add `modifies @total`",
-        "72:16: `increment` changes its receiver, and cannot be called on `view Counter`, which is only read"
+        "74:16: `increment` changes its receiver, and cannot be called on `view Counter`, which is only read"
       ],
       <<~PARFE
         class Counter
@@ -2603,8 +2603,10 @@ class TypeCheckerTest < Minitest::Test
             numbers
           end
 
-          trusted def count → Integer
-            @first.increment
+          untracked var @asked :: Integer?
+
+          def count → Integer
+            @asked = 1
           end
         end
 
@@ -2615,6 +2617,990 @@ class TypeCheckerTest < Minitest::Test
 
           def count(owner :: Owner) → Integer
             owner.count
+          end
+        end
+      PARFE
+    )
+  end
+
+  # A method changes an `untracked` instance variable, or the object that the class owns in it, without `modifies`, and
+  # one that says nothing of it changes none of what the callers know
+  def test_untracked
+    assert_errors([], <<~PARFE)
+      class T⟨K, V⟩
+        untracked let @h :: own Hash⟨K, V⟩
+        def initialize → void
+          @h = new Hash⟨K, V⟩
+        end
+        def [](k :: view K) → V?
+          @h[k]
+        end
+        def []=(k :: K, v :: V) → void
+          @h[k] = v
+        end
+        def to_h → fresh Hash⟨K, V⟩
+          @h.dup
+        end
+        def total(&blk :: λ(V) → Integer) → Integer
+          var sum = 0
+          @h.each_value { |v| sum += yield(v) }
+          sum
+        end
+      end
+      class U
+        var @c :: Integer
+        let @t :: T⟨Symbol, Integer⟩
+        untracked let @o :: own T⟨Symbol, Integer⟩
+        def initialize → void
+          @c = 0
+          @t = new T⟨Symbol, Integer⟩
+          @o = new T⟨Symbol, Integer⟩
+        end
+        def m(k :: Symbol) → Integer
+          ensures result = @c
+          let c = @c
+          @t[k] = 1
+          @o[k] = 2
+          let r = @o[k] || 0
+          @t[k] = r
+          c
+        end
+        def n → Integer
+          ensures result = 0
+          let c = @c
+          m(:a)
+          @c - c
+        end
+      end
+    PARFE
+  end
+
+  # What an `untracked` instance variable is is not known after a call that can run a method of `self`: of the class, of
+  # another object, which can have `self`, by a block, a lambda, or the syntax, in a loop, and in a clause that runs where
+  # the code is left
+  def test_untracked_values
+    assert_errors(
+      [
+        "17:6: the postcondition `result = 0` of `zero` does not hold, when result = 1"
+      ],
+      <<~PARFE
+        class Memo
+          let @n :: Integer
+          untracked var @twice :: Integer?
+          def initialize(n :: Integer) → void
+            @n = n
+            @twice = nil
+          end
+          def twice → Integer
+            @twice ||= @n + @n
+          end
+          def zero → Integer
+            ensures result = 0
+            if @twice.nil?
+              twice
+              return 0 if @twice.nil?
+              let t = @twice
+              return t.nil? ? 0 : 1
+            end
+            0
+          end
+        end
+      PARFE
+    )
+    assert_errors(
+      [
+        "18:4: the postcondition `result = 0` of `a` does not hold, when result = 5",
+        "24:4: the postcondition `result = 0` of `b` does not hold, when result = 3",
+        "30:4: the postcondition `result = 0` of `c` does not hold, when result = 3",
+        "40:4: the postcondition `result = 0` of `d` does not hold, when result = 3",
+        "47:4: the postcondition `result = 0` of `e` does not hold, when result = 3"
+      ],
+      <<~PARFE
+        class M
+          untracked var @n :: Integer
+          def initialize → void
+            @n = 0
+          end
+          def bump → void
+            @n += 1
+          end
+          def a → Integer
+            ensures result = 0
+            @n = 0
+            var i = 0
+            while i < 3
+              decreases 3 - i
+              bump
+              i += 1
+            end
+            @n
+          end
+          def b → Integer
+            ensures result = 0
+            @n = 0
+            [1].each { |_x| bump }
+            @n
+          end
+          def c → Integer
+            ensures result = 0
+            @n = 0
+            yield_it() { bump }
+            @n
+          end
+          def yield_it(&blk :: λ() → void) → void
+            blk keeps self
+            yield
+          end
+          def d(&blk :: λ() → void) → Integer
+            ensures result = 0
+            @n = 0
+            yield
+            @n
+          end
+          def e → Integer
+            ensures result = 0
+            @n = 0
+            let f = -> { bump }
+            f.call
+            @n
+          end
+          def ok → Integer
+            ensures result = 0
+            @n = 0
+            let xs = [1, 2].dup
+            xs << 3
+            @n
+          end
+        end
+      PARFE
+    )
+    assert_errors(
+      [
+        "15:4: the postcondition `result = 0` of `a` does not hold, when result = 3",
+        "21:4: the postcondition `result = 0` of `b` does not hold, when result = 3",
+        "31:4: the postcondition `result = 0` of `c` does not hold, when result = 3",
+        "37:4: the postcondition `result = 0` of `d` does not hold, when result = 7"
+      ],
+      <<~'PARFE'
+        class M
+          untracked var @n :: Integer
+          let @o :: O
+          def initialize(o :: O) → void
+            @n = 0
+            @o = o
+          end
+          def bump → void
+            @n += 1
+          end
+          def a → Integer
+            ensures result = 0
+            @n = 0
+            @o.go(self)
+            @n
+          end
+          def b → Integer
+            ensures result = 0
+            @n = 0
+            new P(self)
+            @n
+          end
+          override def to_s → String
+            bump
+            "a".dup
+          end
+          def c → Integer
+            ensures result = 0
+            @n = 0
+            let _s = "#{self}"
+            @n
+          end
+          def d → Integer
+            ensures result = 0
+            @n = 0
+            let _s = [self].join(",")
+            @n
+          end
+        end
+        class O
+          def go(m :: M) → void
+            m.bump
+          end
+        end
+        class P
+          def initialize(m :: M) → void
+            m.bump
+          end
+        end
+      PARFE
+    )
+    assert_errors(
+      [
+        "16:4: the postcondition `result = 0` of `a` does not hold, when result = 3",
+        "31:4: the postcondition `result = 0` of `b` does not hold, when result = 5"
+      ],
+      <<~PARFE
+        class E1 < StandardError
+        end
+        class M
+          untracked var @n :: Integer
+          def initialize → void
+            @n = 0
+          end
+          def bump → void
+            raises E1
+            @n += 1
+            raise E1
+          end
+          def a → Integer
+            ensures result = 0
+            @n = 0
+            begin
+              bump
+              0
+            rescue E1
+              @n
+            end
+          end
+          def w(x :: Integer) → void
+            raises E1 when x > 0
+            @n += 1
+            raise E1 if x > 0
+          end
+          def b → Integer
+            ensures result = 0
+            @n = 0
+            begin
+              w(1)
+              0
+            rescue E1
+              @n
+            end
+          end
+        end
+      PARFE
+    )
+    assert_errors(
+      [
+        "18:4: the postcondition `result = 0` of `each_it` does not hold, when result = 1423"
+      ],
+      <<~PARFE
+        class M
+          untracked var @n :: Integer
+          untracked let @xs :: own Array⟨Integer⟩
+          def initialize → void
+            @n = 0
+            @xs = new Array⟨Integer⟩
+          end
+          def bump → void
+            @n += 1
+            @xs << 1
+          end
+          def each_it(&blk :: λ() → void) → Integer
+            blk keeps self
+            ensures result = 0
+            @n = 0
+            let s = @xs.size
+            yield
+            (@n + @xs.size) - s
+          end
+          def go → void
+            each_it() { bump }
+          end
+        end
+      PARFE
+    )
+    assert_errors(
+      [
+        "8:4: cannot prove `@n = 0`, when @n = nil",
+        "29:6: cannot prove `@n = 0`, when @n = 3",
+        "39:8: cannot prove `@n = 0`, when @n = 11",
+        "42:4: cannot prove `@n = 0`, when @n = 3",
+        "47:6: cannot prove `@n = 0`, when @n = 7",
+        "57:4: cannot prove `@n = 0`, when @n = 3",
+        "62:4: cannot prove `@n = 0`, when @n = 3",
+        "67:4: cannot prove `@n = 0`, when @n = 3",
+        "72:4: cannot prove `@xs.size = s`, when @xs.size = 1, s = 0",
+        "78:4: cannot prove `r.size = s`, when r.size = 1, s = 0",
+        "82:9: `@xs` is `untracked`, and its object is not given, not even as a `view`: its methods are called on it where it is, or a copy is given",
+        "87:4: cannot prove `@n = 0`, when @n = 3",
+        "92:4: cannot prove `@n = 0`, when @n = 3",
+        "97:4: cannot prove `@n = 0`, when @n = 3",
+        "102:4: cannot prove `@n = 0`, when @n = 3",
+        "109:6: cannot prove `@n = 0`, when @n = 3",
+        "128:4: cannot prove `@k = 0`, when @k = nil"
+      ],
+      <<~PARFE
+        class M
+          untracked var @n :: Integer
+          untracked let @xs :: own Array⟨Integer⟩
+          def initialize → void
+            @n = 0
+            @xs = new Array⟨Integer⟩
+            bump
+            assert @n = 0
+          end
+          def bump → void
+            @n += 1
+            @xs << 1
+          end
+          def t(&blk :: λ() → void) → void
+            yield
+          end
+          def a → void
+            @n = 0
+            t() do
+              bump
+              return
+            end
+          end
+          def b → void
+            @n = 0
+            begin
+              bump
+            ensure
+              assert @n = 0
+            end
+          end
+          def c → void
+            @n = 0
+            [1].each do |_x|
+              begin
+                bump
+                break
+              ensure
+                assert @n = 0
+              end
+            end
+            assert @n = 0
+          end
+          def d → void
+            @n = 0
+            [1].each do |_x|
+              assert @n = 0
+              bump
+            end
+          end
+          def e → void
+            @n = 0
+            let ok = [1].map do |x|
+              bump
+              x
+            end.size == 1 && true
+            assert @n = 0
+          end
+          def f(x :: bool) → void
+            @n = 0
+            bump if x
+            assert @n = 0
+          end
+          def g(m :: M) → void
+            @n = 0
+            m.bump
+            assert @n = 0
+          end
+          def h → void
+            let s = @xs.size
+            bump
+            assert @xs.size = s
+          end
+          def i → void
+            let r = @xs
+            let s = r.size
+            bump
+            assert r.size = s
+          end
+          def j → λ() → view Array⟨Integer⟩
+            let r = @xs
+            -> { r }
+          end
+          def k → void
+            @n = 0
+            [1, 2].each(&->(_x :: Integer) { bump })
+            assert @n = 0
+          end
+          def l(f :: λ(Integer) → void) → void
+            @n = 0
+            [1, 2].each(&f)
+            assert @n = 0
+          end
+          def m(xs :: Array⟨M⟩) → void
+            @n = 0
+            xs.each(&:bump)
+            assert @n = 0
+          end
+          def n(o :: M | W) → void
+            @n = 0
+            o.bump
+            assert @n = 0
+          end
+          def o → void
+            var i = 0
+            @n = 0
+            while i < 2
+              decreases 2 - i
+              assert @n = 0
+              bump
+              i += 1
+            end
+          end
+        end
+        class W
+          def bump → void
+          end
+        end
+        class S < M
+          untracked var @k :: Integer?
+          def initialize → void
+            super()
+            @k = 0
+          end
+          def r → void
+            @k = 0
+            q
+            assert @k = 0
+          end
+          def q → void
+            bump
+            @k = 2
+          end
+        end
+      PARFE
+    )
+  end
+
+  # The invariants of the class say what an `untracked` instance variable is of the others, as a sum that is kept, so they
+  # hold before a call that can run a method of `self`, and where any method returns
+  def test_untracked_invariants
+    assert_errors([], <<~PARFE)
+      measure sum(s :: seq⟨Integer⟩) → Integer ≜ Σ x ∈ s. x
+      class Bag
+        let @items :: own Array⟨Integer⟩
+        untracked var @total :: Integer?
+        invariant @total = nil ∨ @total = sum(@items->elements)
+        def initialize → void
+          @items = new Array⟨Integer⟩
+          @total = nil
+        end
+        def add(x :: Integer) → void
+          modifies @items
+          @items << x
+          @total = nil
+        end
+        def total → Integer
+          ensures result = sum(@items->elements)
+          let known = @total
+          return known if known
+          var made = 0
+          var i = 0
+          while i < @items.size
+            invariant 0 ≤ i ≤ @items.size
+            invariant made = sum(@items->elements.first(i))
+            decreases @items.size - i
+            assert @items->elements.first(i + 1) = @items->elements.first(i) + [@items->elements[i]]
+            made += @items.fetch(i)
+            i += 1
+          end
+          assert @items->elements.first(i) = @items->elements
+          @total = made
+          made
+        end
+      end
+    PARFE
+    assert_errors(
+      [
+        "12:4: the invariant `@total = nil ∨ @total = sum(@items->elements)` does not hold when `add` returns, when @total = 0, sum(@items->elements) = 16337"
+      ],
+      <<~PARFE
+        measure sum(s :: seq⟨Integer⟩) → Integer ≜ Σ x ∈ s. x
+        class Bag
+          let @items :: own Array⟨Integer⟩
+          untracked var @total :: Integer?
+          invariant @total = nil ∨ @total = sum(@items->elements)
+          def initialize → void
+            @items = new Array⟨Integer⟩
+            @total = nil
+          end
+          def add(x :: Integer) → void
+            modifies @items
+            @items << x
+          end
+        end
+      PARFE
+    )
+    assert_errors(
+      [
+        "11:4: the invariant `@twice = 2 * @n` does not hold before calling `other`, when @twice = 0, @n = 1",
+        "12:4: the invariant `@twice = 2 * @n` does not hold when `step` returns, when @twice = 2, @n = 0",
+        "20:4: the invariant `@twice = 2 * @n` does not hold when `bad` returns, when @twice = 0, @n = 1"
+      ],
+      <<~PARFE
+        class M
+          untracked var @n :: Integer
+          untracked var @twice :: Integer
+          invariant @twice = 2 * @n
+          def initialize → void
+            @n = 0
+            @twice = 0
+          end
+          def step → void
+            @n = 1
+            other
+            @twice = 2
+          end
+          def fine → void
+            @n = 1
+            @twice = 2
+            other
+          end
+          def bad → void
+            @n = 1
+          end
+          def other → Integer
+            ensures result % 2 = 0
+            @twice
+          end
+        end
+      PARFE
+    )
+    assert_errors(
+      [
+        "7:4: the invariant `@n = 0` of `B` does not hold when `set` returns, when @n = 5",
+        "14:12: `@n` is `untracked` in a superclass, and an invariant of that class only reads it",
+        "14:2: the invariant `@n = 0` does not hold after `initialize`, which `B` inherits from `A`, when @n = 3",
+        "27:4: the postcondition `result = 1` of `z` does not hold, when result = 2437",
+        "34:4: the invariant `@m ≥ 0` does not hold before calling `set`, when @m = -1"
+      ],
+      <<~PARFE
+        class A
+          untracked var @n :: Integer
+          def initialize → void
+            @n = 0
+          end
+          overridable def set → void
+            @n = 5
+          end
+          overridable def run → void
+            set
+          end
+        end
+        class B < A
+          invariant @n = 0
+        end
+        class C < A
+          untracked var @m :: Integer
+          invariant @m ≥ 0
+          def initialize → void
+            @m = 1
+            super()
+          end
+          def z → Integer
+            ensures result = 1
+            @m = 1
+            run
+            @m
+          end
+          override def set → void
+            @m = 7
+          end
+          override def run → void
+            @m = -1
+            set
+            @m = 1
+          end
+        end
+      PARFE
+    )
+  end
+
+  # The object of an `untracked` instance variable, and what it owns, is not given out, as who has it would know of it what
+  # a method that says nothing in `modifies` changes
+  def test_untracked_objects_are_not_given
+    assert_errors(
+      [
+        "7:4: `@rows` is `untracked`, and its object is not given, not even as a `view`: its methods are called on it where it is, or a copy is given",
+        "19:4: the postcondition `result = 0` of `self_size` does not hold, when result = 1",
+        "24:4: `@rows` is `untracked`, and its object is not given, not even as a `view`: its methods are called on it where it is, or a copy is given"
+      ],
+      <<~PARFE
+        class Table
+          untracked let @rows :: own Array⟨Integer⟩
+          def initialize → void
+            @rows = new Array⟨Integer⟩
+          end
+          def rows → view Array⟨Integer⟩
+            @rows
+          end
+          def put(x :: Integer) → void
+            @rows << x
+          end
+          def copy → fresh Array⟨Integer⟩
+            @rows.dup
+          end
+          def self_size → Integer
+            ensures result = 0
+            let before = @rows.size
+            put(1)
+            @rows.size - before
+          end
+          def in_let → view Array⟨Integer⟩
+            let r = @rows
+            r << 3
+            r
+          end
+        end
+      PARFE
+    )
+    assert_errors(
+      [
+        "7:4: `@xs` is not given, not even as a `view`: an object of `Inner` is in an `untracked` instance variable, and changes where no `modifies` says it",
+        "33:4: the postcondition `result = 0` of `keep` does not hold, when result = -1",
+        "39:4: the postcondition `result = 0` of `lose` does not hold, when result = -1"
+      ],
+      <<~PARFE
+        class Inner
+          let @xs :: own Array⟨Integer⟩
+          def initialize → void
+            @xs = new Array⟨Integer⟩
+          end
+          def xs → view Array⟨Integer⟩
+            @xs
+          end
+          def add → void
+            modifies @xs
+            @xs << 1
+          end
+          def size → Integer ≜ @xs.size
+            @xs.size
+          end
+        end
+        class Outer
+          untracked let @inner :: own Inner
+          def initialize → void
+            @inner = new Inner
+          end
+          def add → void
+            @inner.add
+          end
+          def leak → view Array⟨Integer⟩
+            @inner.xs
+          end
+          def keep → Integer
+            ensures result = 0
+            let n = @inner.size
+            let m = @inner.size
+            let ok = m - n
+            ok
+          end
+          def lose → Integer
+            ensures result = 0
+            let n = @inner.size
+            add
+            @inner.size - n
+          end
+        end
+      PARFE
+    )
+    assert_errors(
+      [
+        "12:13: `@xs` is `untracked`, and its object is not given, not even as a `view`: its methods are called on it where it is, or a copy is given",
+        "15:4: `@xs` is `untracked`, and its object is not given, not even as a `view`: its methods are called on it where it is, or a copy is given",
+        "18:23: `@xs` is `untracked`, and its object is not given, not even as a `view`: its methods are called on it where it is, or a copy is given",
+        "23:11: `@xs` is `untracked`, and its object is not given, not even as a `view`: its methods are called on it where it is, or a copy is given",
+        "25:6: `@xs` is `untracked`, and its object is not given, not even as a `view`: its methods are called on it where it is, or a copy is given",
+        "31:4: `@h` is `untracked`, and its object is not given, not even as a `view`: its methods are called on it where it is, or a copy is given",
+        "34:5: `@h` is `untracked`, and its object is not given, not even as a `view`: its methods are called on it where it is, or a copy is given",
+        "38:5: `@xs` is `untracked`, and its object is not given, not even as a `view`: its methods are called on it where it is, or a copy is given",
+        "38:8: `@xs` is `untracked`, and its object is not given, not even as a `view`: its methods are called on it where it is, or a copy is given",
+        "45:4: expected `Object`, but `own Array⟨Integer⟩`",
+        "48:4: `@xs` is `untracked`, and its object is not given, not even as a `view`: its methods are called on it where it is, or a copy is given",
+        "52:9: `@xs` is `untracked`, and its object is not given, not even as a `view`: its methods are called on it where it is, or a copy is given",
+        "53:14: `@xs` is `untracked`, and its object is not given, not even as a `view`: its methods are called on it where it is, or a copy is given",
+        "68:10: `@xs` is `untracked`, and its object is not given, not even as a `view`: its methods are called on it where it is, or a copy is given"
+      ],
+      <<~PARFE
+        class K
+          let @kept :: Array⟨view Array⟨Integer⟩⟩
+          untracked let @xs :: own Array⟨Integer⟩
+          untracked var @h :: own Hash⟨Symbol, Integer⟩?
+          def initialize → void
+            @kept = new Array⟨view Array⟨Integer⟩⟩
+            @xs = new Array⟨Integer⟩
+            @h = nil
+          end
+          def a → void
+            modifies @kept
+            @kept << @xs
+          end
+          def b → view Array⟨Integer⟩
+            @xs.push(1)
+          end
+          def c → void
+            @xs.tap { |r| take(r) }
+          end
+          def take(x :: view Array⟨Integer⟩) → void
+          end
+          def d(x :: bool) → view Array⟨Integer⟩
+            return @xs if x
+            if x
+              @xs
+            else
+              [1]
+            end
+          end
+          def e → view Hash⟨Symbol, Integer⟩ | nil
+            @h || nil
+          end
+          def f → view Hash⟨Symbol, Integer⟩
+            (@h ||= new Hash⟨Symbol, Integer⟩)
+          end
+          def g → frozen Array⟨view Array⟨Integer⟩⟩
+            let r = @xs
+            [r, @xs]
+          end
+          def h → λ() → Integer
+            let r = @xs
+            -> { r.size }
+          end
+          def i → Object
+            @xs
+          end
+          def j → unknown
+            @xs
+          end
+          def k → void
+            raises IOError, SystemCallError
+            puts @xs
+            let _y = [@xs]
+          end
+          def l → Integer
+            case @xs
+            when Array then 1
+            else
+              2
+            end
+          end
+          def m → fresh Array⟨Integer⟩
+            var r = @xs
+            r = @xs.dup
+            r
+          end
+          def n(&blk :: λ(view Array⟨Integer⟩) → void) → void
+            yield @xs
+          end
+        end
+      PARFE
+    )
+  end
+
+  # An object that was there before it is stored can have been given as a `view` before
+  def test_untracked_objects_are_made_where_they_are_stored
+    assert_errors(
+      [
+        "10:10: `@xs` is `untracked`, and takes only an object that is made here, as by `new` or `.dup`: another object can have a `view` of this one",
+        "14:10: `@xs` is `untracked`, and takes only an object that is made here, as by `new` or `.dup`: another object can have a `view` of this one",
+        "17:12: `@xs` is `untracked`, and takes only an object that is made here, as by `new` or `.dup`: another object can have a `view` of this one",
+        "17:12: expected `unique Array⟨Integer⟩ | nil`, but `own Array⟨Integer⟩`",
+        "19:4: `@xs` is `untracked`, and its object is not given, not even as a `view`: its methods are called on it where it is, or a copy is given"
+      ],
+      <<~PARFE
+        class Table
+          untracked var @xs :: own Array⟨Integer⟩?
+          let @seen :: Array⟨view Array⟨Integer⟩⟩
+          def initialize(seen :: Array⟨view Array⟨Integer⟩⟩) → void
+            @xs = nil
+            @seen = seen
+          end
+          def take(xs :: unique Array⟨Integer⟩) → void
+            modifies @seen
+            @xs = xs
+          end
+          def keep → view Array⟨Integer⟩
+            let xs = [1].dup
+            @xs = xs
+            @xs = xs.dup
+            @xs = nil
+            @xs ||= xs
+            @xs ||= new Array⟨Integer⟩()
+            xs
+          end
+        end
+      PARFE
+    )
+    assert_errors(
+      [
+        "4:10: `@xs` is of an object in an `untracked` instance variable, and takes only an object that is made here, as by `new` or `.dup`: another object can have a `view` of this one"
+      ],
+      <<~PARFE
+        class Inner
+          let @xs :: own Array⟨Integer⟩
+          def initialize(xs :: unique Array⟨Integer⟩) → void
+            @xs = xs
+          end
+          def add → void
+            modifies @xs
+            @xs << 1
+          end
+        end
+        class Outer
+          untracked var @inner :: own Inner?
+          def initialize → void
+            @inner = nil
+          end
+          def store(xs :: Array⟨Integer⟩) → void
+            @inner = new Inner(xs.dup)
+          end
+        end
+      PARFE
+    )
+  end
+
+  # No contract, model, constraint, or attribute reads an `untracked` instance variable, and one that does not change is not
+  # `untracked`
+  def test_untracked_declarations
+    assert_errors(
+      [
+        "2:2: `@a` is `let`, and does not change: write `untracked var`, or `untracked let` of `own T`, whose object changes",
+        "3:2: `@b` is `let`, and does not change: write `untracked var`, or `untracked let` of `own T`, whose object changes",
+        "4:2: `@c` is `untracked`, and its type has no `unique`, and no `own` in its type arguments: `unique Array⟨Integer⟩`",
+        "5:2: `@d` is `untracked`, and its type has no `unique`, and no `own` in its type arguments: `own Array⟨own Array⟨Integer⟩⟩`",
+        "7:13: `@e` is `untracked`, which a constraint does not read: its value can change where no `modifies` says it",
+        "7:18: `@e` is `untracked`, which a constraint does not read: its value can change where no `modifies` says it",
+        "16:13: `@e` is `untracked`, which `modifies` does not say",
+        "17:13: `@e` is `untracked`, which a contract does not read: its value can change where no `modifies` says it",
+        "20:24: `@e` is `untracked`, which a formula does not read: its value can change where no `modifies` says it",
+        "24:9: a lambda cannot assign `@e`",
+        "27:6: `<<` changes `x`, which is not in the `modifies` of `shared`"
+      ],
+      <<~PARFE
+        class A
+          untracked let @a :: Integer
+          untracked let @b :: Array⟨Integer⟩
+          untracked var @c :: unique Array⟨Integer⟩
+          untracked let @d :: own Array⟨own Array⟨Integer⟩⟩
+          untracked var @e :: Integer
+          constraint @e = @e
+          def initialize → void
+            @a = 1
+            @b = new Array⟨Integer⟩
+            @c = new Array⟨Integer⟩
+            @d = new Array⟨own Array⟨Integer⟩⟩
+            @e = 1
+          end
+          def m → void
+            modifies @e
+            ensures  @e′ = 1
+            @e = 1
+          end
+          def f → Integer ≜ @e
+            @e
+          end
+          def lam → λ() → void
+            -> { @e = 2 }
+          end
+          def shared(x :: Array⟨Integer⟩) → void
+            x << 1
+          end
+        end
+      PARFE
+    )
+    assert_errors(
+      [
+        "3:8: the model `count` is not declared: `model count :: T`",
+        "2:2: `@count` is `untracked`, which no contract reads, and is the model `count`"
+      ],
+      <<~PARFE
+        class Counter
+          untracked var @count :: Integer
+          model count = @count
+          def initialize → void
+            @count = 0
+          end
+        end
+      PARFE
+    )
+    assert_errors(
+      [
+        "4:14: `@n` is `untracked`, and `attr_reader` would have the contracts read it: write a method with `def`",
+        "19:23: `@first` is `untracked`, and `attr_accessor` would have the contracts read it: write a method with `def`"
+      ],
+      <<~PARFE
+        module Counted
+          untracked var @n :: Integer?
+
+          attr_reader :n
+
+          def bump → Integer
+            let known = @n || 0
+            @n = known + 1
+            known
+          end
+        end
+
+        class Tally
+          mix Counted
+
+          var @last :: Integer?
+          untracked var @first :: Integer?
+
+          attr_accessor :last, :first
+        end
+      PARFE
+    )
+  end
+
+  # What another object is known of is not changed by its `untracked` instance variables
+  def test_untracked_of_other_objects
+    assert_errors(
+      [
+        "18:6: `add` modifies `@count` of an object that is not in the `modifies` of `same`",
+        "19:4: the postcondition `result = 0` of `same` does not hold, when result = 1",
+        "27:4: the postcondition `result = 0` of `twin` does not hold, when result = 1",
+        "35:4: the postcondition `result = 0` of `use` does not hold, when result = 1",
+        "42:4: the postcondition `result = 0` of `use2` does not hold, when result = 1"
+      ],
+      <<~PARFE
+        class M
+          var @count :: Integer
+          untracked var @cache :: Integer
+          invariant @cache = @count
+          def initialize → void
+            ensures @count′ = 0
+            @count = 0
+            @cache = 0
+          end
+          def add → void
+            modifies @count
+            ensures  @count′ = @count + 1
+            @count += 1
+            @cache = @count
+          end
+          def same(o :: M) → Integer
+            ensures result = 0
+            o.add
+            1
+          end
+          def twin(o :: M) → Integer
+            modifies o
+            ensures  result = 0
+            let a = @cache
+            o.add
+            let b = @cache
+            b - a
+          end
+        end
+        class User
+          def use(m :: M) → Integer
+            modifies m
+            ensures  result = 0
+            m.add
+            1
+          end
+          def use2 → Integer
+            ensures result = 0
+            let m = new M
+            m.add
+            m.add
+            1
           end
         end
       PARFE

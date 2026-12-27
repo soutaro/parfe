@@ -5,7 +5,8 @@ module RBS
     class Comment
       let @string :: String?
       let @location :: Location?
-      var @text :: String?
+      # The text of the location, which is read where it is first asked for
+      untracked var @text :: String?
 
       model given = @string
 
