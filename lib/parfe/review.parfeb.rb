@@ -10,16 +10,20 @@ module Parfe
 
     PRELUDE = "prelude".freeze
 
-    def self.report(specifications, implementations, called, loops, functions); specifications.freeze; implementations.freeze; called.freeze; loops.freeze; functions.freeze
+    def self.report(specifications, implementations, called, loops, functions, changes); specifications.freeze; implementations.freeze; called.freeze; loops.freeze; functions.freeze; changes.freeze
       files = specifications + implementations
+
+      untracked = untracked_rows(files, files.size)
+
       ::Parfe::Review::Report.new(
         specifications: specifications,
-        trusted: trusted_rows(files, files.size, :trusted),
         redefined: trusted_rows(files, files.size, :redefine),
         decreasing: trusted_rows(files, files.size, :decreases),
         loops: placed(loops, files),
         functions: placed(functions, files),
         called: called,
+        untracked: untracked,
+        changes: changed(changes, files),
         thin: thin_methods(specifications),
         unspecified: files_with_code(implementations)
       )
@@ -75,7 +79,6 @@ module Parfe
     private_class_method def self.trusts?(method, reason)
 
       case reason
-      when :trusted then method.trusted
       when :redefine then method.modifier == :redefine
       else ends_trusted?(method.contract)
       end
@@ -98,6 +101,70 @@ module Parfe
         index += 1
       end
       false
+    end
+
+    # --- The `untracked` instance variables
+
+    # The `untracked` instance variables of the first `count` files
+    private_class_method def self.untracked_rows(programs, count); programs.freeze
+
+
+
+      if count == 0
+        return ::Array.new()
+      end
+      rows = untracked_rows(programs, count - 1)
+
+      program = programs.fetch(count - 1)
+      rows + variables_in(program.statements, program.statements.body.size, nil)
+    end
+
+    # Those of the first `count` statements, which are in `namespace`
+    private_class_method def self.variables_in(statements, count, namespace)
+
+
+
+      if count == 0
+        return ::Array.new()
+      end
+      rows = variables_in(statements, count - 1, namespace)
+
+      rows + variables_of(statements.body.fetch(count - 1), namespace)
+    end
+
+    # Those of the statement
+    private_class_method def self.variables_of(node, namespace)
+
+
+      case node
+      when ::Parfe::AST::InstanceVariableDeclarationNode
+        rows = ::Array.new()
+        if node.untracked
+          rows << ::Parfe::Review::Untracked.new(namespace: namespace, node: node)
+        end
+        rows
+      when ::Parfe::AST::ClassNode, ::Parfe::AST::ModuleNode, ::Parfe::AST::DataNode, ::Parfe::AST::InterfaceNode
+        variables_in(node.body, node.body.body.size, ::Parfe::Review::Namespace.new(outer: namespace, name: node.name))
+      else
+        ::Array.new()
+      end
+    end
+
+    # The changes, each with the method of the files whose body has it
+    private_class_method def self.changed(changes, programs); changes.freeze; programs.freeze
+
+      rows = ::Array.new()
+      index = 0
+      while index < changes.size
+
+
+
+
+        change = changes.fetch(index)
+        rows << ::Parfe::Review::Changed.new(change: change, place: place_of(change.location, programs))
+        index += 1
+      end
+      rows
     end
 
     # --- The loops and the calls of the lambdas
@@ -225,6 +292,9 @@ module Parfe
       end
       lines.concat(listed(rows))
       lines << "".freeze
+      lines << "Untracked, changed by methods whose `modifies` does not say it, and read by no contract:".freeze
+      lines.concat(listed(report.untracked.flat_map { |variable| untracked_lines(project, variable, report.changes) }))
+      lines << "".freeze
       lines << "Thin specifications:".freeze
       thin = report.thin.map do |method|
         file = origin(project, method.node.location.source.name)
@@ -237,13 +307,26 @@ module Parfe
       lines
     end
 
-    # The `trusted` methods of the files, the `redefine` methods: a class with one is not a subtype of its superclass,
-    # but the methods that it inherits run with its objects as `self`, and call it, which is not checked; the methods
-    # and the loops with `decreases trusted`; the calls of the lambdas and of the `escaping` blocks; and the methods of `extern` that the proofs called, those of the prelude
-    # after the others
+    # An `untracked` instance variable, as it is declared, and the methods that change it, in their order
+    private_class_method def self.untracked_lines(project, variable, changes); changes.freeze
+      node = variable.node
+      field = "#{names(variable.namespace).join("::".freeze)}#{node.name}".freeze
+      methods = changes.select { |row| row.change.field == field }.map do |row|
+        place = row.place
+        place ? "#{place.node.singleton ? ".".freeze : "#".freeze}#{place.node.name}" : "code outside the methods".freeze.dup
+      end
+      [
+        ["#{origin(project, node.location.source.name)}:#{node.location.start_line}", field, one_line(node.location.text)].freeze,
+        ["".freeze, "".freeze, methods.empty? ? "changed by no method".freeze : "changed by #{methods.uniq.join(", ".freeze)}"].freeze
+      ].freeze
+    end
+
+    # The `redefine` methods of the files: a class with one is not a subtype of its superclass, but the methods that it
+    # inherits run with its objects as `self`, and call it, which is not checked; the methods and the loops with
+    # `decreases trusted`; the calls of the lambdas and of the `escaping` blocks; and the methods of `extern` that the
+    # proofs called, those of the prelude after the others
     private_class_method def self.trusted_rows_of(project, report)
       declared = ::Array.new()
-      declared.concat(trusted_lines(project, report.trusted, "trusted, what it changes is not checked".freeze))
       declared.concat(trusted_lines(project, report.redefined, "redefine, which the methods that the class inherits call unchecked".freeze))
       declared.concat(trusted_lines(project, report.decreasing, "decreases trusted, whose end is not proved".freeze))
       declared.concat(placed_lines(project, report.loops, "a loop with decreases trusted, whose end is not proved".freeze))

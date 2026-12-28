@@ -5,10 +5,12 @@ module Parfe
     # What the check of the files gives: the errors, and the methods of `extern` that the bodies of the methods call,
     # whose types and contracts the proofs take as they are declared. `loops` are the locations of the loops with
     # `decreases trusted`, which are taken to end, and `functions` those of the calls of the lambdas and of the `escaping`
-    # blocks, which are taken to end too, by their files and their places. `tasks` is the number of the method
+    # blocks, which are taken to end too, by their files and their places. `changes` are where the methods change the
+    # `untracked` instance variables. `tasks` is the number of the method
     # bodies, the lemmas, and the measures, and `known` the number of those that the cache had as proved, which were not
     # checked.
-    ::Parfe::TypeChecker::Checked = ::Data.define(:diagnostics, :trusted, :loops, :functions, :tasks, :known); class ::Parfe::TypeChecker::Checked; def initialize(diagnostics:, trusted:, loops:, functions:, tasks:, known:) = super(diagnostics: diagnostics.freeze, trusted: trusted.freeze, loops: loops.freeze, functions: functions.freeze, tasks: tasks, known: known)
+    ::Parfe::TypeChecker::Checked = ::Data.define(:diagnostics, :trusted, :loops, :functions, :changes, :tasks, :known); class ::Parfe::TypeChecker::Checked; def initialize(diagnostics:, trusted:, loops:, functions:, changes:, tasks:, known:) = super(diagnostics: diagnostics.freeze, trusted: trusted.freeze, loops: loops.freeze, functions: functions.freeze, changes: changes.freeze, tasks: tasks, known: known)
+
 
 
 
