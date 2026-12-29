@@ -14651,6 +14651,23 @@ class TypeCheckerTest < Minitest::Test
     PARFE
   end
 
+  # Z3 finds the proofs of the parts of sequences and of texts with one of its seeds, and not with each
+  def test_lemmas_of_parts
+    assert_errors([], <<~PARFE)
+      lemma without_the_last: ∀ s, t :: seq⟨Integer⟩. t.size > 0 ⇒ (s + t).first(s.size + t.size - 1) = s + t.first(t.size - 1)
+      end
+
+      lemma text_without_the_last: ∀ s, t :: text. t.size > 0 ⇒ (s + t).first(s.size + t.size - 1) = s + t.first(t.size - 1)
+      end
+
+      lemma last_of_both: ∀ s, t :: seq⟨Integer⟩, n :: Integer. 0 < n ∧ n ≤ t.size ⇒ (s + t).last(n) = t.last(n)
+      end
+
+      lemma one_more: ∀ s :: seq⟨Integer⟩, i :: Integer. 0 ≤ i ∧ i < s.size ⇒ s.first(i + 1) = s.first(i) + [s[i]]
+      end
+    PARFE
+  end
+
   # A proof is written with `assert`, `assert φ by`, and `if`, whose branches give what they show under their conditions
   def test_proofs_of_lemmas
     assert_errors(
