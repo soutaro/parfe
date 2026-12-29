@@ -5951,8 +5951,15 @@ module Parfe
 
       end
 
-      # The names of the values in the assertions of a query, the applications in them, and the facts of their types
-      ::Parfe::TypeChecker::Verifier::Typing = ::Data.define(:variables, :applications, :facts); class ::Parfe::TypeChecker::Verifier::Typing; def initialize(variables:, applications:, facts:) = super(variables: variables.freeze, applications: applications.freeze, facts: facts.freeze)
+      # The names of the values in the assertions of a query, the applications in them, and the facts of their types, with
+      # the types of the values whose facts hold wherever they are, and not under a condition only. The value of a key of
+      # a map, which has the type of the values, can be nil too.
+      ::Parfe::TypeChecker::Verifier::Typing = ::Data.define(:variables, :applications, :facts, :types); class ::Parfe::TypeChecker::Verifier::Typing; def initialize(variables:, applications:, facts:, types:) = super(variables: variables.freeze, applications: applications.freeze, facts: facts.freeze, types: types.freeze)
+
+
+
+
+
       end
 
       # The assertions of a query with the facts of its types and of the theories that it reads, which the flags say, and
@@ -6048,10 +6055,11 @@ module Parfe
         text_names = ::Hash.new()
         texts_written = ::Hash.new()
         classes_written = ::Hash.new()
-        # A query without texts has none to name
+        # A query without texts has none to name. The assertions are written as one, so that a term that several of them
+        # have, as most of a large query are, is written once.
         asserted = (class_facts(paths, constants, listed, intervals) + all).freeze.map do |assertion|
           named = written ? name_texts(assertion, text_names, texts_written) : assertion
-          "(assert #{::Parfe::TypeChecker::SMT.shared_text(numbered_classes(named, intervals, classes_written))})"
+          numbered_classes(named, intervals, classes_written)
         end
         # The numbers of the values shown, which are integers
         numbers = numbered ? shown.flat_map { |term| ([::Parfe::TypeChecker::SMT.apply("int.of".freeze, [term].freeze), instance_of([:Integer].freeze, term)].freeze) } : ([].freeze)
@@ -6063,7 +6071,7 @@ module Parfe
           commands << "(declare-const #{name} Value)"
           commands << "(assert #{::Parfe::TypeChecker::SMT.equality(name, ::Parfe::TypeChecker::SMT.text(::Parfe::TypeChecker::SMT.apply("text.of".freeze, [name].freeze)))})"
         end
-        commands.concat(asserted)
+        commands << "(assert #{::Parfe::TypeChecker::SMT.shared_text(::Parfe::TypeChecker::SMT.conjunction(asserted))})"
         ::Parfe::TypeChecker::Verifier::Written.new(commands: commands, queried: queried, asked: asked_texts, constants: constants)
       end
 
@@ -6233,9 +6241,14 @@ module Parfe
         applications = ::Array.new()
         applications.concat(versioned)
         variables = survey.names.keys.select { |name| !@values.type_of(name).nil? }.freeze
-        type_facts = variables.filter_map do |name|
+        types = ::Hash.new()
+        type_facts = ::Array.new()
+        variables.each do |name|
           declared = @values.type_of(name)
-          declared ? type_fact(::Parfe::TypeChecker::SMT.named(name), declared, false) : nil
+          if declared
+            types[::Parfe::TypeChecker::SMT.named(name)] = declared
+            type_facts << type_fact(::Parfe::TypeChecker::SMT.named(name), declared, false)
+          end
         end
         # A field of a value of a `data` that a formula writes with its fields is what it is written with, which is of
         # the type of the field where the formula writes the value only, as `x` of `x is Integer ⇒ Box(x).value = x`: it
@@ -6250,6 +6263,7 @@ module Parfe
               type_facts << ::Parfe::TypeChecker::SMT.implication(given, type_fact(application, version.type, false))
             end
           elsif version
+            types[application] = version.type
             type_facts << type_fact(application, version.type, false)
           end
         end
@@ -6260,6 +6274,7 @@ module Parfe
         recursive.dup.freeze.each do |application|
           function = @recursions.function(application.function)
           if function && function.sort == "Value".freeze
+            types[application] = function.type
             type_facts << type_fact(application, function.type, false)
             applications << application
           end
@@ -6267,6 +6282,7 @@ module Parfe
         observations.dup.freeze.each do |observation|
           observed_type = @values.observer(observation.function)
           if observed_type
+            types[observation] = observed_type
             type_facts << type_fact(observation, observed_type, false)
           end
           applications << observation
@@ -6286,6 +6302,7 @@ module Parfe
         looked_up.dup.freeze.each do |looked|
           value_type = @map_values[looked.to_s]
           if value_type
+            types[looked] = value_type
             type_facts << ::Parfe::TypeChecker::SMT.implication(::Parfe::TypeChecker::SMT.negation(::Parfe::TypeChecker::SMT.equality(looked, nil_value)), type_fact(looked, value_type, false))
           end
           applications << looked
@@ -6299,7 +6316,36 @@ module Parfe
             applications << member
           end
         end
-        ::Parfe::TypeChecker::Verifier::Typing.new(variables: variables, applications: applications, facts: type_facts)
+        ::Parfe::TypeChecker::Verifier::Typing.new(variables: variables, applications: applications, facts: type_facts, types: types)
+      end
+
+      # The values that can be of the class, whose contents are said where they are of it: those whose types say that
+      # they are not are left out, as what is said of them says nothing. In a large query most of the values are of one
+      # class, and what the integers, the texts, the sequences, the maps, and the sets are would be said of each of them.
+      private def values_of(path, values, types); path.freeze
+
+        values.dup.freeze.select do |value|
+          declared = types[value]
+          declared.nil? || can_be?(declared, path)
+        end
+      end
+
+      # Whether a value of the type can be of the class, as far as the fact of its type says: a value is of two classes
+      # only where one inherits the other
+      private def can_be?(subject, path); path.freeze
+
+        plain_members(subject).freeze.any? do |member|
+          case member
+          when ::Parfe::TypeChecker::Types::Nil, ::Parfe::TypeChecker::Types::Bool, ::Parfe::TypeChecker::Types::Tuple, ::Parfe::TypeChecker::Types::Record, ::Parfe::TypeChecker::Types::Function, ::Parfe::TypeChecker::Types::Bottom
+            false
+          when ::Parfe::TypeChecker::Types::Literal
+            @subtyping.literal_class(member).name == path
+          when ::Parfe::TypeChecker::Types::ClassInstance
+            member.name == path || !class?(member.name) || ancestor?(member.name, path) || ancestor?(path, member.name)
+          else
+            true
+          end
+        end
       end
 
       # The assertions with the facts of their types and of the theories that they read. The survey, which has read
@@ -6310,6 +6356,8 @@ module Parfe
         shown = prepared.shown
         variables = typing.variables
         applications = typing.applications.uniq
+        values = applications + variables.map { |name| ::Parfe::TypeChecker::SMT.named(name) }
+        types = typing.types
         type_facts = typing.facts
         type_facts.each { |fact| survey.add(fact) }
         integers = ::Array.new()
@@ -6347,19 +6395,19 @@ module Parfe
         setted = !sets.empty? || used.key?("set.of".freeze) || asked.key?("set.of".freeze)
         theories = ::Array.new()
         if numbered
-          theories.concat(integer_facts(integers.uniq, variables, applications))
+          theories.concat(integer_facts(integers.uniq, values_of([:Integer].freeze, values, types)))
         end
         if sequenced
-          theories.concat(sequence_facts(sequences, variables, applications))
+          theories.concat(sequence_facts(sequences, values_of([:seq].freeze, values, types)))
         end
         if written
-          theories.concat(text_facts(texts.uniq, variables, applications))
+          theories.concat(text_facts(texts.uniq, values_of([:text].freeze, values, types)))
         end
         if mapped
-          theories.concat(map_facts(maps, variables, applications))
+          theories.concat(map_facts(maps, values_of([:map].freeze, values, types)))
         end
         if setted
-          theories.concat(set_facts(sets, variables, applications))
+          theories.concat(set_facts(sets, values_of([:set].freeze, values, types)))
         end
         theories.concat(created_facts(variables, applications))
         theories.concat(owned_facts(applications))
@@ -7011,7 +7059,7 @@ module Parfe
 
       # The elements of a sequence are the elements it is of, and a value of `seq` is the sequence of its elements, so
       # that two sequences with the same elements are the same value
-      private def sequence_facts(sequences, variables, applications)
+      private def sequence_facts(sequences, values)
         facts = ::Array.new()
         sequences.each do |sequence|
           elements = sequence.arguments[0]
@@ -7020,7 +7068,6 @@ module Parfe
             facts << instance_of([:seq].freeze, sequence)
           end
         end
-        values = applications + variables.map { |name| ::Parfe::TypeChecker::SMT.named(name) }
         values.each do |value|
           facts << ::Parfe::TypeChecker::SMT.implication(instance_of([:seq].freeze, value), ::Parfe::TypeChecker::SMT.equality(value, ::Parfe::TypeChecker::SMT.sequence(::Parfe::TypeChecker::SMT.apply("seq.of".freeze, [value].freeze))))
         end
@@ -7029,7 +7076,7 @@ module Parfe
 
       # The values of a map are the array it is of, and a value of `Map` is the map of its values, so that two maps with
       # the same keys and values are the same value
-      private def map_facts(maps, variables, applications)
+      private def map_facts(maps, values)
         facts = ::Array.new()
         maps.each do |map|
           array = map.arguments[0]
@@ -7038,7 +7085,6 @@ module Parfe
             facts << instance_of([:map].freeze, map)
           end
         end
-        values = applications + variables.map { |name| ::Parfe::TypeChecker::SMT.named(name) }
         values.each do |value|
           facts << ::Parfe::TypeChecker::SMT.implication(instance_of([:map].freeze, value), ::Parfe::TypeChecker::SMT.equality(value, ::Parfe::TypeChecker::SMT.map(::Parfe::TypeChecker::SMT.apply("map.of".freeze, [value].freeze))))
         end
@@ -7047,7 +7093,7 @@ module Parfe
 
       # The members of a set are the array it is of, and a value of `set` is the set of its members, so that two sets
       # with the same members are the same value
-      private def set_facts(sets, variables, applications)
+      private def set_facts(sets, values)
         facts = ::Array.new()
         sets.each do |set|
           array = set.arguments[0]
@@ -7056,7 +7102,6 @@ module Parfe
             facts << instance_of([:set].freeze, set)
           end
         end
-        values = applications + variables.map { |name| ::Parfe::TypeChecker::SMT.named(name) }
         values.each do |value|
           facts << ::Parfe::TypeChecker::SMT.implication(instance_of([:set].freeze, value), ::Parfe::TypeChecker::SMT.equality(value, ::Parfe::TypeChecker::SMT.set(::Parfe::TypeChecker::SMT.apply("set.of".freeze, [value].freeze))))
         end
@@ -7067,7 +7112,7 @@ module Parfe
       # that two texts with the same characters are the same value. Z3 does not find that of two texts whose characters
       # it computes, as the digits of an integer that another fact gives: it is said of each two of the texts that are
       # written, the first `COMPARED_TEXTS` of them, which Z3 then decides by their characters.
-      private def text_facts(texts, variables, applications)
+      private def text_facts(texts, values)
         facts = ::Array.new()
         texts.each do |text|
           characters = text.arguments[0]
@@ -7083,7 +7128,6 @@ module Parfe
             facts << ::Parfe::TypeChecker::SMT.implication(same, ::Parfe::TypeChecker::SMT.equality(first, second))
           end
         end
-        values = applications + variables.map { |name| ::Parfe::TypeChecker::SMT.named(name) }
         values.each do |value|
           facts << ::Parfe::TypeChecker::SMT.implication(instance_of([:text].freeze, value), ::Parfe::TypeChecker::SMT.equality(value, ::Parfe::TypeChecker::SMT.text(::Parfe::TypeChecker::SMT.apply("text.of".freeze, [value].freeze))))
         end
@@ -7091,7 +7135,7 @@ module Parfe
       end
 
       # The number of an integer is the number it is of, and a value of `Integer` is the integer of its number
-      private def integer_facts(integers, variables, applications)
+      private def integer_facts(integers, values)
         facts = ::Array.new()
         integers.each do |integer|
           number = integer.is_a?(::Parfe::TypeChecker::SMT::Apply) ? integer.arguments[0] : nil
@@ -7100,7 +7144,6 @@ module Parfe
             facts << instance_of([:Integer].freeze, integer)
           end
         end
-        values = applications + variables.map { |name| ::Parfe::TypeChecker::SMT.named(name) }
         values.each do |value|
           facts << ::Parfe::TypeChecker::SMT.implication(instance_of([:Integer].freeze, value), ::Parfe::TypeChecker::SMT.equality(value, ::Parfe::TypeChecker::SMT.integer(::Parfe::TypeChecker::SMT.apply("int.of".freeze, [value].freeze))))
         end

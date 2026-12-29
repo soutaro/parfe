@@ -120,7 +120,7 @@ class CacheTest < Minitest::Test
   def test_errors
     ::Dir.mktmpdir do |dir|
       text = changed(PROGRAM, "    @count * 2\n", "    @count * 3\n")
-      expected = ["37:4: the postcondition `result = @count * 2` of `twice` does not hold, when result = 84303, @count = 28101"]
+      expected = ["37:4: the postcondition `result = @count * 2` of `twice` does not hold, when result = 17562, @count = 5854"]
 
       assert_checked TASKS, 0, expected, text, dir
       assert_checked TASKS, TASKS - 1, expected, text, dir

@@ -80,10 +80,10 @@ class TypeCheckerTest < Minitest::Test
       "7:6: the proof of `sum_to_positive` does not show `sum_to(n) > 0`, when n = -1, sum_to(n) = 0",
       "16:4: the postcondition `@count′ = 0` of `initialize` does not hold, when @count′ = 1",
       "26:12: `@missing` is not declared in the class",
-      "23:4: the postcondition `result = sum_to(step)` of `bump` does not hold, when result = -19177, step = -19177, sum_to(step) = 0",
-      "23:4: the invariant `@count ≥ 0` does not hold when `bump` returns, when @count = -13324",
+      "23:4: the postcondition `result = sum_to(step)` of `bump` does not hold, when result = -39824, step = -39824, sum_to(step) = 0",
+      "23:4: the invariant `@count ≥ 0` does not hold when `bump` returns, when @count = -36412",
       "33:4: the postcondition `@count′ = 1` of `reset` does not hold, when @count′ = 0",
-      "42:4: the postcondition `result = @count * 3` of `twice` does not hold, when result = 56202, @count = 28101"
+      "42:4: the postcondition `result = @count * 3` of `twice` does not hold, when result = 11708, @count = 5854"
     ]
     assert_equal errors, check(text)
     assert_equal errors, check(text, jobs: 2)
@@ -2881,7 +2881,7 @@ class TypeCheckerTest < Minitest::Test
     )
     assert_errors(
       [
-        "18:4: the postcondition `result = 0` of `each_it` does not hold, when result = 1423"
+        "18:4: the postcondition `result = 0` of `each_it` does not hold, when result = 33953"
       ],
       <<~PARFE
         class M
@@ -2913,7 +2913,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "8:4: cannot prove `@n = 0`, when @n = nil",
         "29:6: cannot prove `@n = 0`, when @n = 3",
-        "39:8: cannot prove `@n = 0`, when @n = 11",
+        "39:8: cannot prove `@n = 0`, when @n = 7",
         "42:4: cannot prove `@n = 0`, when @n = 3",
         "47:6: cannot prove `@n = 0`, when @n = 7",
         "57:4: cannot prove `@n = 0`, when @n = 3",
@@ -3108,7 +3108,7 @@ class TypeCheckerTest < Minitest::Test
     PARFE
     assert_errors(
       [
-        "12:4: the invariant `@total = nil ∨ @total = sum(@items->elements)` does not hold when `add` returns, when @total = 0, sum(@items->elements) = 16337"
+        "12:4: the invariant `@total = nil ∨ @total = sum(@items->elements)` does not hold when `add` returns, when @total = 0, sum(@items->elements) = 20063"
       ],
       <<~PARFE
         measure sum(s :: seq⟨Integer⟩) → Integer ≜ Σ x ∈ s. x
@@ -3167,7 +3167,7 @@ class TypeCheckerTest < Minitest::Test
         "7:4: the invariant `@n = 0` of `B` does not hold when `set` returns, when @n = 5",
         "14:12: `@n` is `untracked` in a superclass, and an invariant of that class only reads it",
         "14:2: the invariant `@n = 0` does not hold after `initialize`, which `B` inherits from `A`, when @n = 3",
-        "27:4: the postcondition `result = 1` of `z` does not hold, when result = 2437",
+        "27:4: the postcondition `result = 1` of `z` does not hold, when result = 21238",
         "34:4: the invariant `@m ≥ 0` does not hold before calling `set`, when @m = -1"
       ],
       <<~PARFE
@@ -4918,7 +4918,7 @@ class TypeCheckerTest < Minitest::Test
   def test_formula_methods_of_unions_take_arguments
     assert_errors(
       [
-        "33:4: the postcondition `result = scaled(t, 2)` of `other` does not hold, when result = 28884, scaled(t, 2) = 28883"
+        "33:4: the postcondition `result = scaled(t, 2)` of `other` does not hold, when result = 843, scaled(t, 2) = 842"
       ],
       <<~PARFE
         module Trees
@@ -5118,9 +5118,9 @@ class TypeCheckerTest < Minitest::Test
   def test_tuples_have_their_members
     assert_errors(
       [
-        "35:4: the postcondition `result->elements[0] = n + 1` of `wrong` does not hold, when result->elements[0] = 20537, n = 20537",
+        "35:4: the postcondition `result->elements[0] = n + 1` of `wrong` does not hold, when result->elements[0] = 28100, n = 28100",
         "41:4: the postcondition `result = loc->elements[0]` of `swapped` does not hold, when result = 5, loc->elements[0] = 3",
-        "47:4: the postcondition `loc ≠ nil ⇒ result = loc->elements[0]` of `maybe` does not hold, when result = 0, loc->elements[0] = 7",
+        "47:4: the postcondition `loc ≠ nil ⇒ result = loc->elements[0]` of `maybe` does not hold, when result = 0",
         "52:4: the postcondition `result = loc->elements[0]` of `fetched` does not hold, when result = 7"
       ],
       <<~PARFE
@@ -6124,7 +6124,7 @@ class TypeCheckerTest < Minitest::Test
   def test_upper_bounds_in_contracts
     assert_errors(
       [
-        "29:4: the postcondition `result.location < a.location` of `earlier` does not hold, when result.location = -36458, a.location = -36458",
+        "29:4: the postcondition `result.location < a.location` of `earlier` does not hold, when result.location = 29242, a.location = 29242",
         "40:22: the precondition `number > 0` of `positive` does not hold, when number = 0",
         "62:4: the postcondition `result = 4` of `forgotten` does not hold, when result = 3",
         "74:4: `grow` modifies `@sides` of an object that is not in the `modifies` of `missing`"
@@ -8335,7 +8335,7 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "25:4: the postcondition `result ⇔ left->text = right->text` of `unknown?` does not hold, when result = false, " \
-          "left->text = \"A\", right->text = \"A\"",
+          "left->text = \"\", right->text = \"\"",
         "31:4: the postcondition `left->coding′ = left->coding` of `add` does not hold"
       ],
       <<~PARFE
@@ -8640,8 +8640,8 @@ class TypeCheckerTest < Minitest::Test
   def test_sequence
     assert_errors(
       [
-        "14:4: cannot prove `[a, b] = [b, a]`, when a = 5, b = 3",
-        "15:4: cannot prove `[a, b][2] = a`, when a = 5, b = 3"
+        "14:4: cannot prove `[a, b] = [b, a]`, when a = 3, b = 5",
+        "15:4: cannot prove `[a, b][2] = a`, when a = 3, b = 5"
       ],
       <<~PARFE
         class Box
@@ -13702,10 +13702,10 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "38:67: `decreases n` of `past` does not decrease at the call `past(n - 1)`, when n = -1",
-        "40:4: `past` does not return `if n = 0 then 0 else past(n - 1) + n`, when result = 0, n = -14097, past(n - 1) = -4591",
+        "40:4: `past` does not return `if n = 0 then 0 else past(n - 1) + n`, when result = 0, n = -28937, past(n - 1) = -50331",
         "43:32: `self` is not an object of a class here",
         "56:4: the postcondition `result = 7` of `misread` does not hold, when result = 6",
-        "77:6: the proof of `flat` does not show `t.depth = 0`, when t.depth = -708",
+        "77:6: the proof of `flat` does not show `t.depth = 0`, when t.depth = 6882",
         "80:18: `nothing` is not a method of `Num` with a formula"
       ],
       <<~PARFE
@@ -14350,7 +14350,7 @@ class TypeCheckerTest < Minitest::Test
   def test_recursive_measures
     assert_errors(
       [
-        "44:6: the loop invariant `0 ≤ i ≤ n ∧ total = sum_to(i)` does not hold at the end of the loop, when i = 2334, n = 9212, total = 9512, sum_to(i) = 9511",
+        "44:6: the loop invariant `0 ≤ i ≤ n ∧ total = sum_to(i)` does not hold at the end of the loop, when i = 29536, n = 29536, total = 94173, sum_to(i) = 94172",
         "55:4: the postcondition `result = sum_to(n)` of `wrong` does not hold, when result = 0, n = 1, sum_to(n) = 1",
         "64:4: cannot prove `joined([\"a\", \"b\"]) = \"b\\na\\n\"`, when joined([\"a\", \"b\"]) = \"a\\nb\\n\""
       ],
@@ -14433,7 +14433,7 @@ class TypeCheckerTest < Minitest::Test
   # What a measure of sequences is of the sequences written with parts, by its term of the parts
   def test_recursive_measures_of_sequences
     assert_errors(
-      ["16:4: cannot prove `total(entries + [entry]) = total(entries)`, when total(entries + [entry]) = 9132, total(entries) = 0"],
+      ["16:4: cannot prove `total(entries + [entry]) = total(entries)`, when total(entries + [entry]) = -13020, total(entries) = 0"],
       <<~PARFE
         data Entry(amount :: Integer, memo :: String)
         end
@@ -14461,7 +14461,7 @@ class TypeCheckerTest < Minitest::Test
   # each call, as the rest of the term is
   def test_recursive_measures_with_quantifiers_of_ranges
     assert_errors(
-      ["12:6: the proof of `unsorted` does not show `s[0] ≤ s[1]`, when s.size = 2, sorted_from(s, 1) = true, s[0] = 14098, s[1] = 0"],
+      ["12:6: the proof of `unsorted` does not show `s[0] ≤ s[1]`, when s.size = 2, sorted_from(s, 1) = true, s[0] = 21653, s[1] = 0"],
       <<~PARFE
         # The elements of `s` from `i` are each at most those after it
         measure sorted_from(s :: seq⟨Integer⟩, i :: Integer) → bool ≜
@@ -14484,7 +14484,7 @@ class TypeCheckerTest < Minitest::Test
   # to its end, whatever its other arguments
   def test_recursive_measures_of_states
     assert_errors(
-      ["22:4: the postcondition `weight(self, 2)′ = weight(self, 2) + 1` of `wrong` does not hold, when weight(self, 2)′ = 4, weight(self, 2) = 2"],
+      ["22:4: the postcondition `weight(self, 2)′ = weight(self, 2) + 1` of `wrong` does not hold, when weight(self, 2)′ = 2, weight(self, 2) = 0"],
       <<~PARFE
         class Cart
           model items :: seq⟨Integer⟩
@@ -14641,7 +14641,7 @@ class TypeCheckerTest < Minitest::Test
 
   # A goal of a lemma that does not read every parameter is proved without them
   def test_lemma_goals_without_every_parameter
-    assert_errors(["5:6: the proof of `parts` does not show `m[k] = 2`, when m[k] = nil"], <<~PARFE)
+    assert_errors(["5:6: the proof of `parts` does not show `m[k] = 2`, when m[k] = 3"], <<~PARFE)
       lemma texts: ∀ t, u :: text, m :: map⟨Symbol, Integer⟩, k :: Symbol.
         (m + {k => 1})[k] = 1 ∧ (t + u).size = t.size + u.size
       end
@@ -14821,7 +14821,7 @@ class TypeCheckerTest < Minitest::Test
   def test_errors_of_proofs
     assert_errors(
       [
-        "10:4: cannot prove `sum_to(n) ≥ n`, when n = 28883, sum_to(n) = 28882",
+        "10:4: cannot prove `sum_to(n) ≥ n`, when n = 16909, sum_to(n) = 16908",
         "15:2: cannot prove `sum_to(n) = 0`, when n = 1, sum_to(n) = 1",
         "28:18: `refined` takes 1 argument",
         "29:26: `:a` is `:a`, and `n` of `refined` is `{ n :: Integer where n ≥ 0 }`",
@@ -16334,7 +16334,7 @@ class TypeCheckerTest < Minitest::Test
         "21:6: `decreases n - i` of the loop does not decrease at the end of the loop, when n = 1, i = -1",
         "29:4: the loop may not end: write `decreases` with what each round makes smaller, or say `diverges` of `unbounded`",
         "38:6: `decreases n - i` of the loop does not decrease at `next`, when n = 4, i = 3",
-        "77:6: `decreases xs.size - i` of the loop does not decrease at the end of the loop, when xs.size = 1, i = -19264",
+        "77:6: `decreases xs.size - i` of the loop does not decrease at the end of the loop, when xs.size = 1, i = -24388",
         "101:4: `Runner.forever` may not end (`diverges`), so `calls_forever`, which calls it, says `diverges` too",
         "110:4: `Kernel#loop` may not end (`diverges`), so `loops`, which calls it, says `diverges` too",
         "124:6: the loop may not end: write `decreases` with what each round makes smaller, as a lambda or an escaping block ends",
@@ -22904,14 +22904,14 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "53:4: the postcondition `result->elements = [entry.amount + 1 | entry ∈ entries]` of `wrong` does not hold",
-        "59:4: the postcondition `amounts′ = [entry.amount] + amounts` of `wrong_add` does not hold, when entry.amount = 18",
+        "59:4: the postcondition `amounts′ = [entry.amount] + amounts` of `wrong_add` does not hold, when entry.amount = 15",
         "123:4: cannot prove `[x + 1 | x ∈ s] = [x + 2 | x ∈ s]`",
         "124:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s] + [5]`",
         "125:4: cannot prove `[x + 1 | x ∈ [1, 2]] = [3, 2]`",
         "126:4: cannot prove `[x + 1 | x ∈ s].size = s.size + 1`, when [x + 1 | x ∈ s].size = 0, s.size = 0",
         "127:4: cannot prove `[x + 1 | x ∈ s] = [x + 1 | x ∈ s + [5]]`",
         "128:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s]`",
-        "129:4: cannot prove `amounts(entries + [e]) = [e.amount] + amounts(entries)`, when e.amount = 15",
+        "129:4: cannot prove `amounts(entries + [e]) = [e.amount] + amounts(entries)`, when e.amount = 7",
         "130:4: cannot prove `[x | x ∈ s] = [nil | x ∈ s]`",
         "131:4: cannot prove `(∀ x ∈ s. x > 0) ⇒ ∀ y ∈ [x + 1 | x ∈ s]. y > 2`",
         "141:4: the postcondition `[c->count′ | c ∈ [a, b]] = [c->count | c ∈ [a, b]]` of `states` does not hold"
@@ -24131,7 +24131,7 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "30:4: cannot prove `values->keys = [:b, :a]`",
-        "36:4: the postcondition `(values->keys′).size = values->keys.size - 1` of `wrong_delete` does not hold, when (values->keys′).size = 1, values->keys.size = 1",
+        "36:4: the postcondition `(values->keys′).size = values->keys.size - 1` of `wrong_delete` does not hold, when (values->keys′).size = 0, values->keys.size = 0",
         "44:4: cannot prove `values->keys = [key]`",
         "53:4: cannot prove `values->keys = [path, other]`",
         "62:4: cannot prove `values->keys = [:a, :a]`",
@@ -31164,7 +31164,7 @@ class TypeCheckerTest < Minitest::Test
         "36:16: the invariant `@keys.size = @count` does not hold before calling `size`, when @keys.size = 0, @count = -1",
         "81:10: the invariant `@count = @keys.size` does not hold before calling `delete`, when @count = -1, @keys.size = 0",
         "89:4: the invariant `@count = @keys.size` does not hold when `show` raises `IOError`, when @count = -1, @keys.size = 0",
-        "89:4: the invariant `@count = @keys.size` does not hold when `show` raises `SystemCallError`, when @count = -1, @keys.size = 1",
+        "89:4: the invariant `@count = @keys.size` does not hold when `show` raises `SystemCallError`, when @count = -1, @keys.size = 0",
         "97:15: the invariant `@count = @keys.size` does not hold before the block, which calls `count`, when @count = -1, @keys.size = 0"
       ],
       <<~PARFE
