@@ -198,6 +198,7 @@ module Parfe
       let @measure_calls :: own MeasureCalls
       let @recursions :: own Recursions
       let @recursing :: own Array⟨Recursing⟩
+      let @recursed :: own Hash⟨RecursedKey, Recursed⟩
       let @defining_groups :: own Array⟨DefiningGroup⟩
       var @ending :: frozen Array⟨frozen String⟩
       let @defining :: own Array⟨frozen Array⟨Symbol⟩⟩
@@ -274,6 +275,8 @@ module Parfe
         @recursions = new Recursions()
         # The groups whose terms are being read, with the states: a call of a measure of one is of its placeholder
         @recursing = new Array()
+        # The terms of the groups that are read, by the groups and what they read of the states
+        @recursed = new Hash()
         # The same of the groups of the methods whose formulas call each other
         @defining_groups = new Array⟨DefiningGroup⟩()
         # The functions of the group whose calls are proved to end, which the queries do not say what they are of
@@ -3137,6 +3140,27 @@ module Parfe
       data Recursing(group :: frozen Array⟨MeasureDefinition⟩, state :: Locals)
       end
 
+      # What the terms of a group of measures that are read in a state are found again by
+      data RecursedKey(
+        measures :: frozen Array⟨frozen Array⟨Symbol⟩⟩,
+        defining :: frozen Array⟨frozen Array⟨Symbol⟩⟩,
+        heap :: frozen Hash⟨frozen String, frozen String⟩,
+        began :: Began?
+      )
+      end
+
+      # The terms of a group of measures as they are read in a state: the names of their functions, and what the
+      # reading added to the logs of the formulas, which the checker reads
+      data Recursed(
+        functions :: frozen Hash⟨frozen Array⟨Symbol⟩, frozen String⟩,
+        ghost_reads :: Integer,
+        compared :: frozen Array⟨[Types::ty, Types::ty]⟩,
+        block_compared :: frozen Array⟨[Types::ty, Types::ty]⟩,
+        hash_keys :: frozen Array⟨Types::ty⟩,
+        hash_values :: frozen Array⟨Types::ty⟩
+      )
+      end
+
       attr_reader :ghost_reads, :compared, :block_compared, :hash_keys, :hash_values
 
       # Reports the errors of the declaration of a measure, with any values of the types of its parameters, and of its
@@ -3285,6 +3309,10 @@ module Parfe
 
       # The names of the functions of the measures of the group in the state, by the names of the measures. While the
       # terms of the group are read in the state, they are the placeholders.
+      #
+      # The terms are read once for the states with the same versions of the fields: a call of a measure of the group
+      # in such a state is of the functions that the first one read, and the logs of the formulas get what that reading
+      # added to them.
       private def recursive_functions(group :: frozen Array⟨MeasureDefinition⟩, state :: Locals) → view Hash⟨frozen Array⟨Symbol⟩, frozen String⟩ | nil
         modifies self
         if @recursing.any? { |entry| entry.group.equal?(group) && entry.state.equal?(state) }
@@ -3292,6 +3320,23 @@ module Parfe
           group.each { |member| placeholders[member.name] = Recursions.placeholder(member.name) }
           return placeholders
         end
+        let key = recursed_key(group, state)
+        let known = key ? @recursed[key] : nil
+        if known
+          @ghost_reads += known.ghost_reads
+          @compared.concat(known.compared)
+          @block_compared.concat(known.block_compared)
+          @hash_keys.concat(known.hash_keys)
+          @hash_values.concat(known.hash_values)
+          return known.functions
+        end
+        let ghost_reads = @ghost_reads
+        let compared = @compared.size
+        let block_compared = @block_compared.size
+        let hash_keys = @hash_keys.size
+        let hash_values = @hash_values.size
+        let errors = @diagnostics.size
+        let count = @values.count
         @recursing << new Recursing(group: group, state: state)
         let collecting = @collecting
         @collecting = nil
@@ -3303,7 +3348,28 @@ module Parfe
         if templates.size < group.size
           return nil
         end
-        @recursions.define(templates)
+        let functions = @recursions.define(templates)
+        # A reading that reports an error, or names a value, is not the same the next time
+        if key && @diagnostics.size == errors && @values.count == count
+          @recursed[key] = new Recursed(
+            functions: functions, ghost_reads: @ghost_reads - ghost_reads, compared: @compared.drop(compared),
+            block_compared: @block_compared.drop(block_compared), hash_keys: @hash_keys.drop(hash_keys),
+            hash_values: @hash_values.drop(hash_values)
+          )
+        end
+        functions
+      end
+
+      # What the terms of the group in the state are kept by: the names of its measures, the methods whose formulas are
+      # being read, a call of which is an error, and what a term reads of the state, the versions of its fields. It is
+      # nil where the terms are read again: where a formula is read to find the methods that it calls, or where it is
+      # declared, which read it in another way, and in the formulas of the methods that call each other, whose calls
+      # are their placeholders in one state only.
+      private def recursed_key(group :: frozen Array⟨MeasureDefinition⟩, state :: Locals) → RecursedKey?
+        if !@probing.nil? || @declaring || @given || !@defining_groups.empty?
+          return nil
+        end
+        new RecursedKey(measures: group.map { |member| member.name }, defining: @defining.dup, heap: state.heap, began: state.began)
       end
 
       # The term of a measure of a group in the state, with the names of its parameters in the queries

@@ -201,6 +201,7 @@ module Parfe
 
 
 
+
       # Whether a class of the program inherits the class, of those that are asked
 
 
@@ -274,6 +275,8 @@ module Parfe
         @recursions = ::Parfe::TypeChecker::Recursions.new()
         # The groups whose terms are being read, with the states: a call of a measure of one is of its placeholder
         @recursing = ::Array.new()
+        # The terms of the groups that are read, by the groups and what they read of the states
+        @recursed = ::Hash.new()
         # The same of the groups of the methods whose formulas call each other
         @defining_groups = ::Array.new()
         # The functions of the group whose calls are proved to end, which the queries do not say what they are of
@@ -3137,6 +3140,27 @@ module Parfe
       ::Parfe::TypeChecker::Verifier::Recursing = ::Data.define(:group, :state); class ::Parfe::TypeChecker::Verifier::Recursing; def initialize(group:, state:) = super(group: group.freeze, state: state)
       end
 
+      # What the terms of a group of measures that are read in a state are found again by
+      ::Parfe::TypeChecker::Verifier::RecursedKey = ::Data.define(:measures, :defining, :heap, :began); class ::Parfe::TypeChecker::Verifier::RecursedKey; def initialize(measures:, defining:, heap:, began: nil) = super(measures: measures.freeze, defining: defining.freeze, heap: heap.freeze, began: began)
+
+
+
+
+
+      end
+
+      # The terms of a group of measures as they are read in a state: the names of their functions, and what the
+      # reading added to the logs of the formulas, which the checker reads
+      ::Parfe::TypeChecker::Verifier::Recursed = ::Data.define(:functions, :ghost_reads, :compared, :block_compared, :hash_keys, :hash_values); class ::Parfe::TypeChecker::Verifier::Recursed; def initialize(functions:, ghost_reads:, compared:, block_compared:, hash_keys:, hash_values:) = super(functions: functions.freeze, ghost_reads: ghost_reads, compared: compared.freeze, block_compared: block_compared.freeze, hash_keys: hash_keys.freeze, hash_values: hash_values.freeze)
+
+
+
+
+
+
+
+      end
+
       attr_reader :ghost_reads, :compared, :block_compared, :hash_keys, :hash_values
 
       # Reports the errors of the declaration of a measure, with any values of the types of its parameters, and of its
@@ -3285,6 +3309,10 @@ module Parfe
 
       # The names of the functions of the measures of the group in the state, by the names of the measures. While the
       # terms of the group are read in the state, they are the placeholders.
+      #
+      # The terms are read once for the states with the same versions of the fields: a call of a measure of the group
+      # in such a state is of the functions that the first one read, and the logs of the formulas get what that reading
+      # added to them.
       private def recursive_functions(group, state); group.freeze
 
         if @recursing.any? { |entry| entry.group.equal?(group) && entry.state.equal?(state) }
@@ -3292,6 +3320,23 @@ module Parfe
           group.each { |member| placeholders[member.name] = ::Parfe::TypeChecker::Recursions.placeholder(member.name) }
           return placeholders
         end
+        key = recursed_key(group, state)
+        known = key ? @recursed[key] : nil
+        if known
+          @ghost_reads += known.ghost_reads
+          @compared.concat(known.compared)
+          @block_compared.concat(known.block_compared)
+          @hash_keys.concat(known.hash_keys)
+          @hash_values.concat(known.hash_values)
+          return known.functions
+        end
+        ghost_reads = @ghost_reads
+        compared = @compared.size
+        block_compared = @block_compared.size
+        hash_keys = @hash_keys.size
+        hash_values = @hash_values.size
+        errors = @diagnostics.size
+        count = @values.count
         @recursing << ::Parfe::TypeChecker::Verifier::Recursing.new(group: group, state: state)
         collecting = @collecting
         @collecting = nil
@@ -3303,7 +3348,28 @@ module Parfe
         if templates.size < group.size
           return nil
         end
-        @recursions.define(templates)
+        functions = @recursions.define(templates)
+        # A reading that reports an error, or names a value, is not the same the next time
+        if key && @diagnostics.size == errors && @values.count == count
+          @recursed[key] = ::Parfe::TypeChecker::Verifier::Recursed.new(
+            functions: functions, ghost_reads: @ghost_reads - ghost_reads, compared: @compared.drop(compared),
+            block_compared: @block_compared.drop(block_compared), hash_keys: @hash_keys.drop(hash_keys),
+            hash_values: @hash_values.drop(hash_values)
+          )
+        end
+        functions
+      end
+
+      # What the terms of the group in the state are kept by: the names of its measures, the methods whose formulas are
+      # being read, a call of which is an error, and what a term reads of the state, the versions of its fields. It is
+      # nil where the terms are read again: where a formula is read to find the methods that it calls, or where it is
+      # declared, which read it in another way, and in the formulas of the methods that call each other, whose calls
+      # are their placeholders in one state only.
+      private def recursed_key(group, state); group.freeze
+        if !@probing.nil? || @declaring || @given || !@defining_groups.empty?
+          return nil
+        end
+        ::Parfe::TypeChecker::Verifier::RecursedKey.new(measures: group.map { |member| member.name }, defining: @defining.dup, heap: state.heap, began: state.began)
       end
 
       # The term of a measure of a group in the state, with the names of its parameters in the queries
