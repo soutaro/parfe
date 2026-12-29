@@ -3635,26 +3635,20 @@ module Parfe
       # and its elements are values of `data` or tuples, which are not arrays or hashes that change: it does not have
       # itself, and neither does a frozen hash, of its values. The value of a key that a hash does not have is nil,
       # which is not smaller.
-      private def rank_facts(given)
+      private def rank_facts(survey)
 
-        assertions = given.dup.freeze
-        used = ::Hash.new()
-        assertions.each { |assertion| ::Parfe::TypeChecker::SMT.functions(assertion, used) }
-        unless used.key?("rank.of".freeze)
+        unless survey.functions.key?("rank.of".freeze)
           return ::Array.new()
         end
-        applications = ::Array.new()
-        assertions.each { |assertion| collect_applications(assertion, applications) }
-        facts = applications.uniq.filter_map do |application|
+        applications = survey.applications.freeze
+        facts = applications.select { |application| !@values.version(application.function).nil? }.filter_map do |application|
           owner = data_field(application)
           if owner
             object = application.arguments.fetch(0)
             ::Parfe::TypeChecker::SMT.implication(instance_of(owner, object), ::Parfe::TypeChecker::SMT.apply("<".freeze, [::Parfe::TypeChecker::SMT.apply("rank.of".freeze, [application].freeze), ::Parfe::TypeChecker::SMT.apply("rank.of".freeze, [object].freeze)].freeze))
           end
         end
-        elements = ::Array.new()
-        assertions.each { |assertion| collect_elements(assertion, elements) }
-        elements.uniq.freeze.each do |element|
+        applications.select { |application| application.function == "seq.nth".freeze }.freeze.each do |element|
           sequence = element.arguments[0]
           index = element.arguments[1]
           array = sequence ? frozen_elements(sequence) : nil
@@ -3673,9 +3667,7 @@ module Parfe
           array_facts(array, element, within, facts)
         end
         # A value of a frozen hash, which is not nil, as that of a key that the hash does not have is
-        values = ::Array.new()
-        assertions.each { |assertion| collect_selects(assertion, values) }
-        values.uniq.freeze.each do |value|
+        applications.select { |application| application.function == "select".freeze && application.arguments.size == 2 }.freeze.each do |value|
           map = value.arguments[0]
           hash = map ? frozen_entries(map) : nil
           unless hash
@@ -3708,17 +3700,6 @@ module Parfe
         if owner
           object = parts.fetch(0)
           facts << ::Parfe::TypeChecker::SMT.implication(::Parfe::TypeChecker::SMT.conjunction(holding + [instance_of(owner, object)].freeze), ::Parfe::TypeChecker::SMT.apply("<".freeze, [::Parfe::TypeChecker::SMT.apply("rank.of".freeze, [element].freeze), ::Parfe::TypeChecker::SMT.apply("rank.of".freeze, [object].freeze)].freeze))
-        end
-      end
-
-      private def collect_selects(subject, values)
-
-
-        if subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
-          if subject.function == "select".freeze && subject.arguments.size == 2
-            values << subject
-          end
-          subject.arguments.each { |argument| collect_selects(argument, values) }
         end
       end
 
@@ -6043,9 +6024,11 @@ module Parfe
       # names, the facts of their types, and the facts of the classes
       private def written_query(prepared)
 
-        typing = query_types(prepared.assertions)
-        theories = theory_facts(prepared, typing)
-        declared = query_declarations(prepared, typing, theories)
+        # The assertions are read once for all that is read of them, and so are the facts that are written of them
+        survey = ::Parfe::TypeChecker::SMT::Survey.new()
+        typing = query_types(prepared.assertions, survey)
+        theories = theory_facts(prepared, typing, survey)
+        declared = query_declarations(prepared, typing, theories, survey)
         variables = typing.variables
         applications = typing.applications
         integers = theories.integers
@@ -6116,11 +6099,13 @@ module Parfe
           end
         end
         objects = ::Hash.new()
-        named = ::Hash.new()
+        visited = ::Hash.new()
+        plain = ::Parfe::TypeChecker::SMT::Survey.new()
         assertions.each do |assertion|
-          collect_objects(assertion, objects)
-          ::Parfe::TypeChecker::SMT.names(assertion, named)
+          collect_objects(assertion, objects, visited)
+          plain.add(assertion)
         end
+        named = plain.names
         # The values shown are of the values that the query names: a lemma shows its parameters, which a goal of it can
         # leave out
         kept = ::Array.new()
@@ -6135,8 +6120,7 @@ module Parfe
         shown = kept.map { |index| shown.fetch(index) }.freeze
         # Whether the facts are of `initialize`, which is making its `self`
         making = named.keys.any? { |name| @values.initializing?(name) }
-        applied = ::Hash.new()
-        assertions.each { |assertion| ::Parfe::TypeChecker::SMT.functions(assertion, applied) }
+        applied = plain.functions
         # What a field was where the method began is said only of a field that is read so
         read = assertions.reject { |assertion| unread?(assertion, applied) }
         known = known_objects(read, named.keys, making)
@@ -6147,9 +6131,11 @@ module Parfe
         # changes no answer, as its observers can be any values that they say. A query that is asked again with more
         # where Z3 does not find soon that it cannot hold leaves out the observers that its terms do not read too.
         light = shallow && !(recursion.whole && quantifiers.whole?)
-        expanded = expanded_assertions +
-          observer_facts(observed_states(expanded_assertions), functions_of(expanded_assertions), light ? ::Parfe::TypeChecker::Verifier::OBSERVER_ROUNDS : 1)
-        expanded += data_facts(expanded)
+        survey = ::Parfe::TypeChecker::SMT::Survey.new()
+        expanded_assertions.each { |assertion| survey.add(assertion) }
+        observers = observer_facts(observed_states(survey), survey.functions, light ? ::Parfe::TypeChecker::Verifier::OBSERVER_ROUNDS : 1)
+        observers.each { |fact| survey.add(fact) }
+        expanded = expanded_assertions + observers + data_facts(survey)
         ::Parfe::TypeChecker::Verifier::Prepared.new(assertions: expanded, wanted: wanted, shown: shown, sums: sums.functions, whole: recursion.whole && quantifiers.whole?, left: recursion.left)
       end
 
@@ -6159,20 +6145,16 @@ module Parfe
       # objects that are expanded, leave those formulas out
       private def quantified_refinements(assertions)
 
-        found = ::Hash.new()
-        versioned = ::Array.new()
-        assertions.dup.freeze.each do |assertion|
-          ::Parfe::TypeChecker::SMT.names(assertion, found)
-          collect_applications(assertion, versioned)
-        end
+        survey = ::Parfe::TypeChecker::SMT::Survey.new()
+        assertions.dup.freeze.each { |assertion| survey.add(assertion) }
         typed = ::Array.new()
-        found.each_key do |name|
+        survey.names.each_key do |name|
           declared = @values.type_of(name)
           if declared
             typed << [::Parfe::TypeChecker::SMT.named(name), declared].freeze
           end
         end
-        versioned.uniq.each do |application|
+        survey.applications.each do |application|
           version = @values.version(application.function)
           if version
             typed << [application, version.type].freeze
@@ -6215,20 +6197,40 @@ module Parfe
         index ? object.arguments[index] : nil
       end
 
-      # The names of the values in the assertions, the applications in them, and the facts of their types
-      private def query_types(expanded); expanded.freeze
+      # The names of the values in the assertions, the applications in them, and the facts of their types. The survey,
+      # which has read nothing, reads the assertions.
+      private def query_types(expanded, survey); expanded.freeze
 
-        found = ::Hash.new()
+        expanded.each { |assertion| survey.add(assertion) }
         versioned = ::Array.new()
         observations = ::Array.new()
-        expanded.each do |assertion|
-          ::Parfe::TypeChecker::SMT.names(assertion, found)
-          collect_applications(assertion, versioned)
-          collect_observations(assertion, observations)
+        elements = ::Array.new()
+        looked_up = ::Array.new()
+        selected = ::Array.new()
+        survey.applications.each do |application|
+          function = application.function
+          if @values.version(function)
+            versioned << application
+          end
+          if @values.observer(function)
+            observations << application
+          end
+          if function == "seq.nth".freeze
+            elements << application
+          elsif function == "select".freeze
+            # The values of the maps, `(select (map.of m) k)`
+            if @map_values.key?(application.to_s)
+              looked_up << application
+            end
+            # The members of the sets that are looked up, `(select a x)` of an array `a` of the members of a set
+            if application.arguments.size == 2 && @set_members.key?(application.arguments.fetch(0).to_s)
+              selected << application
+            end
+          end
         end
         applications = ::Array.new()
         applications.concat(versioned)
-        variables = found.keys.select { |name| !@values.type_of(name).nil? }.freeze
+        variables = survey.names.keys.select { |name| !@values.type_of(name).nil? }.freeze
         type_facts = variables.filter_map do |name|
           declared = @values.type_of(name)
           declared ? type_fact(::Parfe::TypeChecker::SMT.named(name), declared, false) : nil
@@ -6237,8 +6239,8 @@ module Parfe
         # the type of the field where the formula writes the value only, as `x` of `x is Integer ⇒ Box(x).value = x`: it
         # is of the type where what it is written with is, which says nothing new, and with which Z3 finds the values
         # of a counterexample sooner
-        applications.uniq.freeze.each do |application|
-          version = application.is_a?(::Parfe::TypeChecker::SMT::Apply) ? @values.version(application.function) : nil
+        versioned.dup.freeze.each do |application|
+          version = @values.version(application.function)
           if version && written_field?(application)
             argument = written_with(application, version.family)
             if argument
@@ -6251,25 +6253,24 @@ module Parfe
         end
         # The values of the measures that call themselves are of their types
         recursive = ::Array.new()
-        expanded.each { |assertion| collect_recursive(assertion, recursive) }
-        recursive.uniq.freeze.each do |application|
+        read = ::Hash.new()
+        expanded.each { |assertion| collect_recursive(assertion, recursive, read) }
+        recursive.dup.freeze.each do |application|
           function = @recursions.function(application.function)
           if function && function.sort == "Value".freeze
             type_facts << type_fact(application, function.type, false)
             applications << application
           end
         end
-        observations.uniq.freeze.each do |observation|
-          observed_type = observation.is_a?(::Parfe::TypeChecker::SMT::Apply) ? @values.observer(observation.function) : nil
+        observations.dup.freeze.each do |observation|
+          observed_type = @values.observer(observation.function)
           if observed_type
             type_facts << type_fact(observation, observed_type, false)
           end
           applications << observation
         end
         # An element of a sequence is of the type of its elements, when its index is within the size
-        elements = ::Array.new()
-        expanded.each { |assertion| collect_elements(assertion, elements) }
-        elements.uniq.freeze.each do |element|
+        elements.dup.freeze.each do |element|
           element_type = @elements[element.to_s]
           sequence = element.arguments[0]
           index = element.arguments[1]
@@ -6280,9 +6281,7 @@ module Parfe
           applications << element
         end
         # A value of a map is nil, or of the type of its values
-        looked_up = ::Array.new()
-        expanded.each { |assertion| collect_map_values(assertion, looked_up) }
-        looked_up.uniq.freeze.each do |looked|
+        looked_up.dup.freeze.each do |looked|
           value_type = @map_values[looked.to_s]
           if value_type
             type_facts << ::Parfe::TypeChecker::SMT.implication(::Parfe::TypeChecker::SMT.negation(::Parfe::TypeChecker::SMT.equality(looked, nil_value)), type_fact(looked, value_type, false))
@@ -6290,9 +6289,7 @@ module Parfe
           applications << looked
         end
         # A member of a set is of the type of its members
-        selected = ::Array.new()
-        expanded.each { |assertion| collect_members(assertion, selected) }
-        selected.uniq.freeze.each do |selection|
+        selected.dup.freeze.each do |selection|
           member_type = @set_members[selection.arguments.fetch(0).to_s]
           member = selection.arguments.fetch(1)
           if member_type
@@ -6303,66 +6300,85 @@ module Parfe
         ::Parfe::TypeChecker::Verifier::Typing.new(variables: variables, applications: applications, facts: type_facts)
       end
 
-      # The assertions with the facts of their types and of the theories that they read
-      private def theory_facts(prepared, typing)
+      # The assertions with the facts of their types and of the theories that they read. The survey, which has read
+      # the assertions, reads the facts.
+      private def theory_facts(prepared, typing, survey)
 
         expanded = prepared.assertions
         shown = prepared.shown
         variables = typing.variables
-        applications = typing.applications
+        applications = typing.applications.uniq
         type_facts = typing.facts
+        type_facts.each { |fact| survey.add(fact) }
         integers = ::Array.new()
         sequences = ::Array.new()
         texts = ::Array.new()
         maps = ::Array.new()
         sets = ::Array.new()
-        used = ::Hash.new()
-        (expanded + type_facts).freeze.each do |assertion|
-          collect_integers(assertion, integers)
-          collect_sequences(assertion, sequences)
-          collect_texts(assertion, texts)
-          collect_maps(assertion, maps)
-          collect_sets(assertion, sets)
-          ::Parfe::TypeChecker::SMT.functions(assertion, used)
+        survey.applications.each do |application|
+          function = application.function
+          if function == "v.int".freeze
+            integers << application
+          elsif function == "v.seq".freeze
+            sequences << application
+          elsif function == "v.text".freeze
+            texts << application
+          elsif function == "v.map".freeze
+            maps << application
+          elsif function == "v.set".freeze
+            sets << application
+          end
         end
         # The values shown are asked for their numbers and their characters, which can be of a sequence that no assertion
         # reads, as the size of one in a field of a `data`
+        asked = ::Hash.new()
         shown.each do |term|
           collect_integers(term, integers)
           collect_texts(term, texts)
-          ::Parfe::TypeChecker::SMT.functions(term, used)
+          ::Parfe::TypeChecker::SMT.functions(term, asked)
         end
-        numbered = !integers.empty? || used.key?("int.of".freeze)
-        sequenced = !sequences.empty? || used.key?("seq.of".freeze)
-        written = !texts.empty? || used.key?("text.of".freeze)
-        mapped = !maps.empty? || used.key?("map.of".freeze)
-        setted = !sets.empty? || used.key?("set.of".freeze)
-        all = expanded + type_facts + (numbered ? integer_facts(integers.uniq, variables, applications.uniq) : [].freeze) +
-          (sequenced ? sequence_facts(sequences.uniq, variables, applications.uniq) : [].freeze) +
-          (written ? text_facts(texts.uniq, variables, applications.uniq) : [].freeze) +
-          (mapped ? map_facts(maps.uniq, variables, applications.uniq) : [].freeze) +
-          (setted ? set_facts(sets.uniq, variables, applications.uniq) : [].freeze) + created_facts(variables, applications.uniq) +
-          owned_facts(applications.uniq)
-        all += rank_facts(all)
+        used = survey.functions
+        numbered = !integers.empty? || used.key?("int.of".freeze) || asked.key?("int.of".freeze)
+        sequenced = !sequences.empty? || used.key?("seq.of".freeze) || asked.key?("seq.of".freeze)
+        written = !texts.empty? || used.key?("text.of".freeze) || asked.key?("text.of".freeze)
+        mapped = !maps.empty? || used.key?("map.of".freeze) || asked.key?("map.of".freeze)
+        setted = !sets.empty? || used.key?("set.of".freeze) || asked.key?("set.of".freeze)
+        theories = ::Array.new()
+        if numbered
+          theories.concat(integer_facts(integers.uniq, variables, applications))
+        end
+        if sequenced
+          theories.concat(sequence_facts(sequences, variables, applications))
+        end
+        if written
+          theories.concat(text_facts(texts.uniq, variables, applications))
+        end
+        if mapped
+          theories.concat(map_facts(maps, variables, applications))
+        end
+        if setted
+          theories.concat(set_facts(sets, variables, applications))
+        end
+        theories.concat(created_facts(variables, applications))
+        theories.concat(owned_facts(applications))
+        theories.each { |fact| survey.add(fact) }
+        ranks = rank_facts(survey)
+        ranks.each { |fact| survey.add(fact) }
+        all = expanded + type_facts + theories + ranks
         ::Parfe::TypeChecker::Verifier::Theories.new(all: all, integers: integers.dup, numbered: numbered, sequenced: sequenced, written: written, mapped: mapped, setted: setted)
       end
 
       # The commands that declare the sorts, the constants, and the functions of the query
-      private def query_declarations(prepared, typing, theories)
+      private def query_declarations(prepared, typing, theories, survey)
 
-        all = theories.all
         variables = typing.variables
         numbered = theories.numbered
         sequenced = theories.sequenced
         written = theories.written
         mapped = theories.mapped
         setted = theories.setted
-        names = ::Hash.new()
-        functions = ::Hash.new()
-        all.each do |assertion|
-          ::Parfe::TypeChecker::SMT.names(assertion, names)
-          ::Parfe::TypeChecker::SMT.functions(assertion, functions)
-        end
+        names = survey.names
+        functions = survey.functions
         constants = (["v.nil".freeze, "v.true".freeze, "v.false".freeze].freeze + names.keys.select { |name| name.start_with?("v.:".freeze) }).uniq.freeze
         predicates = functions.keys.select { |name| name.start_with?("is ".freeze) }.freeze
         paths = predicates.map { |name| name.delete_prefix("is ".freeze).split("::".freeze).map { |part| part.to_sym }.freeze }
@@ -6711,22 +6727,9 @@ module Parfe
       end
 
       # The states that the observations of the terms read, as `(Array#.3 xs)` of `(Array#size (Array#.3 xs))`
-      private def observed_states(terms)
-        observations = ::Array.new()
-        terms.dup.freeze.each { |term| collect_observations(term, observations) }
+      private def observed_states(survey)
+        observations = survey.applications.select { |application| !@values.observer(application.function).nil? }
         observations.filter_map { |observation| observation.arguments[0] }.uniq
-      end
-
-      # The observations `(Array#size s)` in the term
-      private def collect_observations(subject, observations)
-
-
-        if subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
-          if @values.observer(subject.function)
-            observations << subject
-          end
-          subject.arguments.each { |argument| collect_observations(argument, observations) }
-        end
       end
 
       # The integers `(v.int n)` in the term
@@ -6866,66 +6869,6 @@ module Parfe
         end
       end
 
-      # The sequences `(v.seq s)` in the term
-      private def collect_sequences(subject, sequences)
-
-
-        if subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
-          if subject.function == "v.seq".freeze
-            sequences << subject
-          end
-          subject.arguments.each { |argument| collect_sequences(argument, sequences) }
-        end
-      end
-
-      # The maps `(v.map a)` in the term
-      private def collect_maps(subject, maps)
-
-
-        if subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
-          if subject.function == "v.map".freeze
-            maps << subject
-          end
-          subject.arguments.each { |argument| collect_maps(argument, maps) }
-        end
-      end
-
-      # The sets `(v.set a)` in the term
-      private def collect_sets(subject, sets)
-
-
-        if subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
-          if subject.function == "v.set".freeze
-            sets << subject
-          end
-          subject.arguments.each { |argument| collect_sets(argument, sets) }
-        end
-      end
-
-      # The members of the sets that the term looks up, `(select a x)` of an array `a` of the members of a set
-      private def collect_members(subject, found)
-
-
-        if subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
-          if subject.function == "select".freeze && subject.arguments.size == 2 && @set_members.key?(subject.arguments.fetch(0).to_s)
-            found << subject
-          end
-          subject.arguments.each { |argument| collect_members(argument, found) }
-        end
-      end
-
-      # The values of the maps, `(select (map.of m) k)`, in the term
-      private def collect_map_values(subject, found)
-
-
-        if subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
-          if subject.function == "select".freeze && @map_values.key?(subject.to_s)
-            found << subject
-          end
-          subject.arguments.each { |argument| collect_map_values(argument, found) }
-        end
-      end
-
       # The texts `(v.text t)` in the term
       private def collect_texts(subject, texts)
 
@@ -6977,31 +6920,19 @@ module Parfe
         function.delete_prefix("data.".freeze).split("::".freeze).map { |part| part.to_sym }
       end
 
-      private def collect_data(subject, written)
-
-
-        if subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
-          if subject.function.start_with?("data.".freeze)
-            written << subject
-          end
-          subject.arguments.each { |argument| collect_data(argument, written) }
-        end
-      end
-
       # What the values of `data` written with their fields are, in the assertions that have one: its fields are the
       # ones it is written with, and a value of its `data` in the assertions is the one with its fields
-      private def data_facts(given)
+      private def data_facts(survey)
 
-        assertions = given.dup.freeze
-        written = ::Array.new()
-        assertions.each { |assertion| collect_data(assertion, written) }
+        read = survey.applications.freeze
+        written = read.select { |application| application.function.start_with?("data.".freeze) }
         if written.empty?
           return ::Array.new()
         end
         state = ::Parfe::TypeChecker::Locals.empty(@values)
         facts = ::Array.new()
         fields = ::Hash.new()
-        written.uniq.each do |term|
+        written.each do |term|
           path = data_path(term.function).freeze
           unless fields.key?(path)
             fields[path] = data_fields(path)
@@ -7014,27 +6945,19 @@ module Parfe
             end
           end
         end
-        names = ::Hash.new()
-        applications = ::Array.new()
-        elements = ::Array.new()
-        assertions.each do |assertion|
-          ::Parfe::TypeChecker::SMT.names(assertion, names)
-          collect_applications(assertion, applications)
-          collect_elements(assertion, elements)
-        end
-        names.each_key do |name|
+        survey.names.each_key do |name|
           declared = @values.type_of(name)
           if declared
             facts.concat(whole_facts(::Parfe::TypeChecker::SMT.named(name), declared, nil, fields, state))
           end
         end
-        applications.uniq.freeze.each do |application|
-          version = application.is_a?(::Parfe::TypeChecker::SMT::Apply) ? @values.version(application.function) : nil
+        read.each do |application|
+          version = @values.version(application.function)
           if version
             facts.concat(whole_facts(application, version.type, nil, fields, state))
           end
         end
-        elements.uniq.freeze.each do |element|
+        read.select { |application| application.function == "seq.nth".freeze }.freeze.each do |element|
           element_type = @elements[element.to_s]
           sequence = element.arguments[0]
           index = element.arguments[1]
@@ -7070,18 +6993,6 @@ module Parfe
           end
           equal = ::Parfe::TypeChecker::SMT.equality(term, whole)
           premises.empty? ? equal : ::Parfe::TypeChecker::SMT.implication(::Parfe::TypeChecker::SMT.conjunction(premises), equal)
-        end
-      end
-
-      # The elements `(seq.nth s i)` in the term
-      private def collect_elements(subject, elements)
-
-
-        if subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
-          if subject.function == "seq.nth".freeze
-            elements << subject
-          end
-          subject.arguments.each { |argument| collect_elements(argument, elements) }
         end
       end
 
@@ -7185,12 +7096,17 @@ module Parfe
 
       # The objects that the versions of each field are applied to, except the version of the frozen objects, which
       # does not change: what the others have for an object that only it is applied to is not read
-      private def collect_objects(subject, objects)
+      private def collect_objects(subject, objects, visited)
 
 
         unless subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
           return
         end
+        # A term that is read has its objects found
+        if visited.key?(subject)
+          return
+        end
+        visited[subject] = true
         version = @values.version(subject.function)
         object = subject.arguments[0]
         if version && object && !@values.frozen_version?(subject.function)
@@ -7203,11 +7119,11 @@ module Parfe
           # The object that changes, and the receiver of the call
           changed = subject.arguments[2]
           if changed
-            collect_objects(changed, objects)
+            collect_objects(changed, objects, visited)
           end
           return
         end
-        subject.arguments.each { |argument| collect_objects(argument, objects) }
+        subject.arguments.each { |argument| collect_objects(argument, objects, visited) }
       end
 
       # Whether the assertion is `=old` of a version that nothing reads
@@ -7223,8 +7139,12 @@ module Parfe
         unless assertions.any? { |assertion| assertion.is_a?(::Parfe::TypeChecker::SMT::Apply) && assertion.function == "=old".freeze }
           return nil
         end
-        values = ::Array.new()
-        assertions.dup.freeze.each { |assertion| collect_values(assertion, values) }
+        # The values of the fields and the elements of the sequences in the assertions, which can be objects
+        survey = ::Parfe::TypeChecker::SMT::Survey.new()
+        assertions.dup.freeze.each { |assertion| survey.add(assertion) }
+        values = survey.applications.select do |application|
+          application.function == "seq.nth".freeze || (application.arguments.size == 1 && !@values.version(application.function).nil?)
+        end
         all = ::Array.new()
         all.concat(values)
         names.each do |name|
@@ -7238,19 +7158,6 @@ module Parfe
           old: candidates.select { |value| @values.old?(value, making) },
           made: candidates.filter_map { |value| value.is_a?(::Parfe::TypeChecker::SMT::Name) && @values.made?(value.name) ? value : nil }
         )
-      end
-
-      # The values of the fields and the elements of the sequences in the term, which can be objects
-      private def collect_values(subject, values)
-
-
-        unless subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
-          return
-        end
-        if subject.function == "seq.nth".freeze || (subject.arguments.size == 1 && @values.version(subject.function))
-          values << subject
-        end
-        subject.arguments.each { |argument| collect_values(argument, values) }
       end
 
       # `=frame`, `=same`, `=kept`, and `=old` for the objects. `making` is whether the facts are of `initialize`.
@@ -7595,35 +7502,28 @@ module Parfe
         !time.nil? && !known.nil? && known < time
       end
 
-      # The terms that apply the versions of fields
       # The calls of the measures that call themselves, without the variables of the terms, whose names begin with `?`.
-      # Whether the term has such a variable.
-      private def collect_recursive(subject, found)
+      # Whether the term has such a variable. `read` has it of the terms that are read, whose calls are found.
+      private def collect_recursive(subject, found, read)
 
 
         case subject
         when ::Parfe::TypeChecker::SMT::Apply
+          known = read[subject]
+          unless known.nil?
+            return known
+          end
           bound = false
-          subject.arguments.each { |argument| bound = collect_recursive(argument, found) || bound }
+          subject.arguments.each { |argument| bound = collect_recursive(argument, found, read) || bound }
           if !bound && @recursions.function(subject.function)
             found << subject
           end
+          read[subject] = bound
           bound
         when ::Parfe::TypeChecker::SMT::Name
           subject.name.start_with?("?".freeze)
         else
           ::Parfe::TypeChecker::SMT.bound?(subject)
-        end
-      end
-
-      private def collect_applications(subject, applications)
-
-
-        if subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
-          if @values.version(subject.function)
-            applications << subject
-          end
-          subject.arguments.each { |argument| collect_applications(argument, applications) }
         end
       end
 

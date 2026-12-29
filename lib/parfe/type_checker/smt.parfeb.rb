@@ -571,6 +571,93 @@ module Parfe
         end
       end
 
+      # The names and the functions in the terms of a query, as `names` and `functions` find them, and the applications
+      # in the terms, outside the quantifiers and the sums, each once, in the order that the terms have them first, an
+      # application before those in its arguments. A query has the same terms in many places, and a walk of each of
+      # its assertions reads a term as many times: this reads it once, and not again where another term has it.
+      class Survey
+
+
+
+        # The applications that are read, outside the quantifiers and the sums, and in them only
+
+
+
+        def initialize
+          @names = ::Hash.new()
+          @functions = ::Hash.new()
+          @applications = ::Array.new()
+          @listed = ::Hash.new()
+          @bound = ::Hash.new()
+        end
+
+        # Reads the term, after those that are read
+        def add(subject)
+
+          read(subject, false)
+        end
+
+        def names
+          @names
+        end
+
+        def functions
+          @functions
+        end
+
+        def applications
+          @applications.dup
+        end
+
+        # `inside` is whether the term is in a quantifier or a sum
+        private def read(subject, inside)
+
+
+          case subject
+          when ::Parfe::TypeChecker::SMT::Name
+            @names[subject.name] = true
+          when ::Parfe::TypeChecker::SMT::Apply
+            # A term that a hash has leaves its size as it was
+            if inside
+              known = @bound.size
+              if @listed.key?(subject)
+                return
+              end
+              @bound[subject] = true
+              if @bound.size == known
+                return
+              end
+            else
+              known = @listed.size
+              @listed[subject] = true
+              if @listed.size == known
+                return
+              end
+              @applications << subject
+            end
+            @functions[subject.function] = true
+            subject.arguments.each { |argument| read(argument, inside) }
+          when ::Parfe::TypeChecker::SMT::Quantifier
+            low = subject.low
+            high = subject.high
+            set = subject.set
+            if low
+              read(low, true)
+            end
+            if high
+              read(high, true)
+            end
+            if set
+              read(set, true)
+            end
+            read(subject.body, true)
+          when ::Parfe::TypeChecker::SMT::Sum
+            read(subject.sequence, true)
+            read(subject.body, true)
+          end
+        end
+      end
+
       # The term with `value` for the variable of a quantifier or of a sum, which is a name. `origins` takes the
       # elements `(seq.nth s i)` that are written so, as pairs of the two terms in SMT-LIB: the new one and the one it
       # is written for.

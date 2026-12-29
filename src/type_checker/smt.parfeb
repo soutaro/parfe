@@ -571,6 +571,93 @@ module Parfe
         end
       end
 
+      # The names and the functions in the terms of a query, as `names` and `functions` find them, and the applications
+      # in the terms, outside the quantifiers and the sums, each once, in the order that the terms have them first, an
+      # application before those in its arguments. A query has the same terms in many places, and a walk of each of
+      # its assertions reads a term as many times: this reads it once, and not again where another term has it.
+      class Survey
+        let @names :: own Hash⟨frozen String, bool⟩
+        let @functions :: own Hash⟨frozen String, bool⟩
+        let @applications :: own Array⟨Apply⟩
+        # The applications that are read, outside the quantifiers and the sums, and in them only
+        let @listed :: own Hash⟨Apply, bool⟩
+        let @bound :: own Hash⟨Apply, bool⟩
+
+        def initialize → void
+          @names = new Hash()
+          @functions = new Hash()
+          @applications = new Array()
+          @listed = new Hash()
+          @bound = new Hash()
+        end
+
+        # Reads the term, after those that are read
+        def add(subject :: term) → void
+          modifies self
+          read(subject, false)
+        end
+
+        def names → view Hash⟨frozen String, bool⟩
+          @names
+        end
+
+        def functions → view Hash⟨frozen String, bool⟩
+          @functions
+        end
+
+        def applications → fresh Array⟨Apply⟩
+          @applications.dup
+        end
+
+        # `inside` is whether the term is in a quantifier or a sum
+        private def read(subject :: term, inside :: bool) → void
+          modifies self
+          decreases subject
+          case subject
+          when Name
+            @names[subject.name] = true
+          when Apply
+            # A term that a hash has leaves its size as it was
+            if inside
+              let known = @bound.size
+              if @listed.key?(subject)
+                return
+              end
+              @bound[subject] = true
+              if @bound.size == known
+                return
+              end
+            else
+              let known = @listed.size
+              @listed[subject] = true
+              if @listed.size == known
+                return
+              end
+              @applications << subject
+            end
+            @functions[subject.function] = true
+            subject.arguments.each { |argument| read(argument, inside) }
+          when Quantifier
+            let low = subject.low
+            let high = subject.high
+            let set = subject.set
+            if low
+              read(low, true)
+            end
+            if high
+              read(high, true)
+            end
+            if set
+              read(set, true)
+            end
+            read(subject.body, true)
+          when Sum
+            read(subject.sequence, true)
+            read(subject.body, true)
+          end
+        end
+      end
+
       # The term with `value` for the variable of a quantifier or of a sum, which is a name. `origins` takes the
       # elements `(seq.nth s i)` that are written so, as pairs of the two terms in SMT-LIB: the new one and the one it
       # is written for.
