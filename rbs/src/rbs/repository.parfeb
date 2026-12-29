@@ -1,0 +1,148 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Repository
+    let @roots :: own Array⟨Root⟩
+    let @logger :: Logger
+
+    # The folders of the libraries that were asked for since the last root was added
+    untracked var @read :: own Hash⟨Symbol, frozen Array⟨Folder⟩⟩
+
+    model roots = @roots
+
+    invariant ∀ x ∈ @read->entries. @read->entries[x]->elements = offered(roots, x, roots.size)
+
+    # `v` is the best of the first `i` versions
+    measure best_of(version :: Gem::Version?, versions :: seq⟨Gem::Version⟩, i :: Integer, v :: Gem::Version) → bool ≜
+      if version = nil
+        then ∀ j ∈ 0...i. versions[j]->rank ≤ v->rank
+        else if v->rank ≤ version->rank
+          then ∀ j ∈ 0...i. versions[j]->rank ≤ version->rank ⇒ versions[j]->rank ≤ v->rank
+          else ∀ j ∈ 0...i. v->rank ≤ versions[j]->rank
+
+    # A version of the rank of the best one is as good
+    lemma as_good: ∀ version :: Gem::Version?, versions :: seq⟨Gem::Version⟩, v, w :: Gem::Version.
+      best(version, versions, v) ∧ w ∈ versions ∧ w->rank = v->rank ⇒ best(version, versions, w)
+    end
+
+    def initialize(logger:)
+      @roots = new Array⟨Root⟩
+      @logger = logger
+      @read = new Hash⟨Symbol, frozen Array⟨Folder⟩⟩
+    end
+
+    def add_root(root)
+      @read = new Hash⟨Symbol, frozen Array⟨Folder⟩⟩
+      @roots << root
+    end
+
+    def folders(name)
+      let read = @read[name]
+      return read if read
+      let folders = collect(name)
+      @read[name] = folders
+      folders
+    end
+
+    def find(name, version)
+      let all = folders(name)
+      return nil if all.empty?
+      let versions = all.map { |folder| folder.version }.freeze
+      let release = version ? version.release : nil
+      let best = Repository.find_best_version(release, versions)
+      var i = all.size
+      while i > 0
+        invariant 0 ≤ i ≤ all.size
+        invariant last_of(all->elements, best->rank, all.size) = last_of(
+          all->elements,
+          best->rank,
+          i
+        )
+        invariant ∀ j ∈ i...all.size. versions->elements[j]->rank ≠ best->rank
+        decreases i
+        let folder = all.fetch(i - 1)
+        if best <= folder.version && folder.version <= best
+          assert versions->elements[i - 1] = folder.version
+          assert best(release, versions->elements, folder.version)
+            by as_good(release, versions->elements, best, folder.version)
+          return folder
+        end
+        i -= 1
+      end
+      nil
+    end
+
+    def self.find_best_version(version, candidates)
+      var found = candidates.fetch(0)
+      var i = 1
+      while i < candidates.size
+        invariant 1 ≤ i ≤ candidates.size
+        invariant found ∈ candidates->elements
+        invariant best_of(version, candidates->elements, i, found)
+        decreases candidates.size - i
+        let v = candidates.fetch(i)
+        if version.nil?
+          found = v if found < v
+        elsif v <= version
+          found = v if version < found || found < v
+        else
+          found = v if version < found && v < found
+        end
+        i += 1
+      end
+      found
+    end
+
+    # Reads the folders of the releases of the library from the roots
+    private def collect(name :: Symbol) → frozen Array⟨Folder⟩
+      raises  SystemCallError
+      ensures result->elements = offered(roots, name, roots.size)
+      var all = [] :: frozen Array⟨Folder⟩
+      var i = 0
+      while i < @roots.size
+        invariant 0 ≤ i ≤ roots.size
+        invariant all->elements = offered(roots, name, i)
+        decreases roots.size - i
+        let found = releases_of(@roots.fetch(i).folders(name))
+        report(name, all, found)
+        all = (all + found).freeze
+        i += 1
+      end
+      all
+    end
+
+    # The folders that are of releases
+    private def releases_of(folders :: frozen Array⟨Folder⟩) → frozen Array⟨Folder⟩
+      ensures result->elements = releases(folders->elements, folders.size)
+      let kept = new Array⟨Folder⟩
+      var i = 0
+      while i < folders.size
+        invariant 0 ≤ i ≤ folders.size
+        invariant kept->elements = releases(folders->elements, i)
+        decreases folders.size - i
+        let folder = folders.fetch(i)
+        kept << folder unless folder.version.prerelease?
+        i += 1
+      end
+      kept
+    end
+
+    # Writes each of the folders that is of a version that a root before has
+    private def report(
+      name :: Symbol,
+      before :: frozen Array⟨Folder⟩,
+      added :: frozen Array⟨Folder⟩
+    ) → void
+      added.each do |folder|
+        let version = folder.version.to_s
+        let same = before.select { |other| other.version.to_s == version }
+        let previous = same.last
+        if previous
+          @logger.info(
+            "Overwriting gem RBS in repository: gem=#{name}, prev_path=#{previous.path}, new_path=#{folder.path}"
+          )
+        end
+      end
+    end
+  end
+end

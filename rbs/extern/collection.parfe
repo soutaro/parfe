@@ -1,4 +1,4 @@
-# The classes of Ruby, of the gem, and of the layer that the generator of lockfiles and the installation name
+# The classes of the gem and of the layer that the generator of lockfiles and the installation name
 extern
   # A library of a version, which has a manifest.yaml in a source. Only the contracts write it.
   model data release(name :: Symbol, version :: text)
@@ -7,32 +7,6 @@ extern
   measure held(items :: seq⟨RBS::Collection::Directory::Item⟩, i :: Integer) → set⟨release⟩ ≜
     if 0 ≤ i < items.size then {items[i]->library} ∪ held(items, i + 1) else ∅
     decreases items.size - i
-
-  module Gem
-    # A version of a gem
-    class Version
-      # Where the version is in the order of the versions: the contracts compare two versions by it
-      model rank :: Integer
-
-      # The version as it is written
-      model label :: text
-
-      def <=(other :: Version) → bool
-        ensures result ⇔ rank ≤ other->rank
-
-      def <(other :: Version) → bool
-        ensures result ⇔ rank < other->rank
-
-      def to_s → frozen String
-        ensures result->text = label
-    end
-  end
-
-  class Logger
-    def warn(message :: view String) → bool
-
-    def info(message :: view String) → bool
-  end
 
   module RBS
     class CLI

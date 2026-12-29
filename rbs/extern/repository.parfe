@@ -1,0 +1,18 @@
+# The class of the layer that a repository names
+extern
+  module RBS
+    class Repository
+      # A directory of a repository, with a directory for each library, which has one for each version of its RBS. The
+      # proofs take the files not to change.
+      class Root
+        # The directories of the versions of each library
+        model shelves :: map⟨Symbol, seq⟨Folder⟩⟩
+
+        # The directories of the versions of the library, none where the root does not have the library
+        def folders(name :: Symbol) → frozen Array⟨Folder⟩
+          raises  SystemCallError
+          ensures result->elements = (if name ∈ shelves then shelves[name] else [])
+      end
+    end
+  end
+end
