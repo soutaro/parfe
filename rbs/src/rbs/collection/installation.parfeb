@@ -1,0 +1,120 @@
+# shareable_constant_value: literal
+
+module RBS
+  module Collection
+    class Installation
+      let @libraries :: frozen Hash⟨Symbol, Library⟩
+
+      attr_reader :libraries
+
+      def initialize(libraries:)
+        @libraries = libraries
+      end
+
+      def available?(directory)
+        return false unless directory.exist?
+        let names = @libraries.keys
+        var i = 0
+        while i < names.size
+          invariant 0 ≤ i ≤ names.size
+          invariant ∀ j ∈ 0...i.
+            names->elements[j] ∈ @libraries->entries ⇒
+              placed(directory, names->elements[j], @libraries->entries[names->elements[j]])
+          decreases names.size - i
+          let name = names.fetch(i)
+          let library = @libraries[name]
+          if library
+            let kind = library.source.kind
+            if kind == :git
+              return false unless directory.copy?(name, library.version, library.source)
+            elsif kind == :local
+              return false unless directory.link?(name, library.version)
+            end
+          end
+          i += 1
+        end
+        true
+      end
+
+      def install(directory, stdout)
+        directory.create
+        let selected = stocked_names
+        let names = @libraries.keys
+        var i = 0
+        while i < names.size
+          invariant 0 ≤ i ≤ names.size
+          invariant directory->present
+          invariant ∀ j ∈ 0...i.
+            names->elements[j] ∈ @libraries->entries ∧ names->elements[j] ∈ selected->elements ⇒
+              placed(directory, names->elements[j], @libraries->entries[names->elements[j]])
+          decreases names.size - i
+          let name = names.fetch(i)
+          let library = @libraries[name]
+          if library && selected.include?(name)
+            library.source.install(directory, name, library.version, stdout)
+          end
+          i += 1
+        end
+        new CLI::ColoredIO(stdout: stdout).puts_green(
+          "It's done! #{selected.size} gems' RBSs now installed."
+        )
+      end
+
+      def clean(directory)
+        sweep(directory, directory.items, 0)
+      end
+
+      # The names of the libraries that their sources have the RBS of: the sources are asked before a library is
+      # installed
+      private def stocked_names → frozen Set⟨Symbol⟩
+        raises  StandardError
+        ensures ∀ x ∈ result->elements. x ∈ libraries->entries ⇒ stocked(x, libraries->entries[x])
+        ensures ∀ x ∈ libraries->entries. stocked(x, libraries->entries[x]) ⇒ x ∈ result->elements
+        let names = @libraries.keys
+        let selected = new Set⟨Symbol⟩
+        var i = 0
+        while i < names.size
+          invariant 0 ≤ i ≤ names.size
+          invariant ∀ x ∈ selected->elements.
+            x ∈ @libraries->entries ⇒ stocked(x, @libraries->entries[x])
+          invariant ∀ j ∈ 0...i.
+            names->elements[j] ∈ @libraries->entries ∧
+              stocked(names->elements[j], @libraries->entries[names->elements[j]]) ⇒
+              names->elements[j] ∈ selected->elements
+          decreases names.size - i
+          let name = names.fetch(i)
+          let library = @libraries[name]
+          if library
+            selected << name if library.source.stocks?(name, library.version)
+          end
+          i += 1
+        end
+        selected
+      end
+
+      # Removes what the directory has of the items from the one at `i` that are not of the libraries
+      private def sweep(
+        directory :: Directory,
+        items :: frozen Array⟨Directory::Item⟩,
+        i :: Integer
+      ) → void
+        requires  0 ≤ i ≤ items.size
+        modifies  directory
+        raises    StandardError
+        decreases items.size - i
+        ensures   directory->present′ = directory->present
+        ensures   ∀ x ∈ libraries->entries.
+          placed(directory, x, libraries->entries[x]) ⇒ placed(directory, x, libraries->entries[x])′
+        ensures   ∀ r ∈ directory->kept′.
+          r ∈ directory->kept ∧ (wanted(libraries->entries, r) ∨ r ∉ held(items->elements, i))
+        ensures   ∀ r ∈ directory->kept. wanted(libraries->entries, r) ⇒ r ∈ directory->kept′
+        if i < items.size
+          let item = items.fetch(i)
+          let library = @libraries[item.name]
+          directory.remove(item) unless library && item.of?(library.version)
+          sweep(directory, items, i + 1)
+        end
+      end
+    end
+  end
+end

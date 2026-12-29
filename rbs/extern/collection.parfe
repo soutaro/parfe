@@ -1,7 +1,12 @@
-# The classes of Ruby and of the layer that the generator of lockfiles names
+# The classes of Ruby, of the gem, and of the layer that the generator of lockfiles and the installation name
 extern
   # A library of a version, which has a manifest.yaml in a source. Only the contracts write it.
   model data release(name :: Symbol, version :: text)
+
+  # The libraries of the items of a directory, from the item at `i`
+  measure held(items :: seq⟨RBS::Collection::Directory::Item⟩, i :: Integer) → set⟨release⟩ ≜
+    if 0 ≤ i < items.size then {items[i]->library} ∪ held(items, i + 1) else ∅
+    decreases items.size - i
 
   module Gem
     # A version of a gem
@@ -30,6 +35,16 @@ extern
   end
 
   module RBS
+    class CLI
+      # Writes to an output, with colors where it is a terminal
+      class ColoredIO
+        def initialize(stdout: :: Object) → void
+
+        def puts_green(string :: view String) → void
+          raises StandardError
+      end
+    end
+
     module Collection
       module Sources
         # A source of the gem, which the generator of lockfiles asks by the names of the libraries as symbols. It
@@ -63,7 +78,114 @@ extern
             raises  Config::LockfileGenerator::Failure
             ensures let key = release(name, version->text) in
               key ∈ manifests ⇒ (∀ d ∈ manifests[key]. d ∈ result->elements)
+
+          # What `install` leaves in a directory: a copy of the RBS of a library, with the source that it is of, a
+          # link to it, or nothing
+          model kind :: :git | :local | :other
+
+          # What a copy says of the source that it is of: the entry of the source in a lockfile
+          model origin :: text
+
+          # The libraries of the versions that it has the RBS of
+          model stock :: set⟨release⟩
+
+          def kind → :git | :local | :other
+            ensures result = kind
+
+          # Whether it has the RBS of the version of the library
+          def stocks?(name :: Symbol, version :: view String) → bool
+            raises  StandardError
+            ensures result ⇔ release(name, version->text) ∈ stock
+
+          # Installs the RBS of the version of the library in the directory, in the place of what the directory has
+          # of it, and writes what it does to `stdout`
+          def install(
+            directory :: Directory,
+            name :: Symbol,
+            version :: view String,
+            stdout :: Object
+          ) → void
+            requires directory->present
+            requires release(name, version->text) ∈ stock
+            modifies directory
+            raises   StandardError
+            ensures  directory->present′
+            ensures  let r = release(name, version->text) in
+              kind = :git ⇒
+                directory->copies′ = directory->copies + {r => origin} ∧
+                  directory->links′ = directory->links - {r} ∧
+                  directory->kept′ = directory->kept ∪ {r}
+            ensures  let r = release(name, version->text) in
+              kind = :local ⇒
+                directory->links′ = directory->links ∪ {r} ∧
+                  directory->copies′ = directory->copies - {r} ∧
+                  directory->kept′ = directory->kept ∪ {r}
+            ensures  kind = :other ⇒
+              directory->links′ = directory->links ∧
+                directory->copies′ = directory->copies ∧
+                directory->kept′ = directory->kept
         end
+      end
+
+      # The directory of a collection, where the RBS of the libraries of a lockfile is installed: the files, as the
+      # contracts read them
+      class Directory
+        # Whether the directory is there
+        model present :: bool
+
+        # The libraries that it has a link to the RBS of
+        model links :: set⟨release⟩
+
+        # The libraries that it has a copy of the RBS of, each with what the copy says of the source that it is of
+        model copies :: map⟨release, text⟩
+
+        # The libraries that it has anything of, a link, a copy, or another file
+        model kept :: set⟨release⟩
+
+        # What a directory has of a library of a version
+        class Item
+          model library :: release
+
+          def name → Symbol
+            ensures result = library.name
+
+          # Whether it is of the version
+          def of?(version :: view String) → bool
+            ensures result ⇔ library.version = version->text
+        end
+
+        def exist? → bool
+          ensures result = present
+
+        # Makes the directory where it is not there
+        def create → void
+          modifies self
+          raises   StandardError
+          ensures  present′ ∧ links′ = links ∧ copies′ = copies ∧ kept′ = kept
+
+        # Whether it has a link to the RBS of the version of the library
+        def link?(name :: Symbol, version :: view String) → bool
+          ensures result ⇔ release(name, version->text) ∈ links
+
+        # Whether it has a copy of the RBS of the version of the library that says that it is of the source
+        def copy?(name :: Symbol, version :: view String, source :: Sources::Reader) → bool
+          raises  StandardError
+          ensures let r = release(name, version->text) in
+            result ⇔ r ∈ copies ∧ copies[r] = source->origin
+
+        # What it has, of each library of a version
+        def items → frozen Array⟨Item⟩
+          raises  StandardError
+          ensures kept = held(result->elements, 0)
+
+        # Removes what it has of the library of the item
+        def remove(item :: Item) → void
+          modifies self
+          raises   StandardError
+          ensures  present′ = present
+          ensures  kept′ = kept - {item->library} ∧
+            links′ = links - {item->library} ∧
+            copies′ = copies - {item->library}
       end
     end
   end
