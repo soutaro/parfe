@@ -697,8 +697,11 @@ module Parfe
         end
 
         # Whether the commands, the declarations and the assertions, are satisfiable, with the values of the terms,
-        # written in SMT-LIB, when they are
-        def check(commands :: view Array⟨view String⟩, terms :: view Array⟨view String⟩) → Answer
+        # written in SMT-LIB, when they are. Z3 is given the commands again, after `(reset)`, where it does not answer
+        # within the limit of its resources, and then once more without the limit, for the ten seconds of its timeout,
+        # where the caller is `patient`: one that only tries whether Z3 shows something, and goes on without it where
+        # Z3 does not, is not, so what it finds is the same on a slower machine.
+        def check(commands :: view Array⟨view String⟩, terms :: view Array⟨view String⟩, patient = true :: bool) → Answer
           let problem = "#{commands.join("\n")}\n"
           # The limit is of `(check-sat)` only: Z3 has it for each command, and for those after `(reset)` too
           var lines = @pipe.ask("(push 1)\n#{problem}(set-option :rlimit #{@limit})\n(check-sat)\n(set-option :rlimit 0)\n(echo \"end\")\n", "end")
@@ -714,7 +717,7 @@ module Parfe
             end
             status = status_of(lines)
           end
-          if status == :unknown
+          if status == :unknown && patient
             lines = @pipe.ask("(reset)\n#{OPTIONS}(push 1)\n#{problem}(check-sat)\n(echo \"end\")\n", "end")
             unless lines
               return failed

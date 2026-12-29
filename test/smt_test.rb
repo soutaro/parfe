@@ -187,4 +187,27 @@ class SMTTest < Minitest::Test
       solver.close
     end
   end
+
+  # A caller that is not patient is not answered where Z3 does not answer with the limit of its resources
+  def test_solver_does_not_wait
+    solver = ::Parfe::TypeChecker::SMT::Solver.new(limit: 1)
+    begin
+      product = ["(declare-const x Int)", "(declare-const y Int)", "(assert (= (* x y) 91))"]
+      answer = solver.check(product + ["(assert (< 1 x y))"], ["x", "y"], false)
+      assert_equal :unknown, answer.status, answer.message
+      assert_empty answer.values
+      answer = solver.check(product + ["(assert (< 13 x y))"], [], false)
+      assert_equal :unknown, answer.status, answer.message
+
+      # The queries after it do not see it, and a patient one is answered
+      answer = solver.check(["(declare-const x Int)", "(assert (< 1 x 3))"], ["x"])
+      assert_equal :sat, answer.status, answer.message
+      assert_equal({ "x" => "2" }, answer.values)
+      answer = solver.check(product + ["(assert (< 1 x y))"], ["x", "y"])
+      assert_equal :sat, answer.status, answer.message
+      assert_equal({ "x" => "7", "y" => "13" }, answer.values)
+    ensure
+      solver.close
+    end
+  end
 end

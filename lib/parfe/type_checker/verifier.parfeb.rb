@@ -5764,10 +5764,18 @@ module Parfe
         query(facts, ::Parfe::TypeChecker::SMT.negation(goal), labels.values.uniq)
       end
 
-      # Whether the fact can hold with the facts: it can unless Z3 shows that it cannot
+      # Whether Z3 shows that the facts imply the goal within the limits of its resources: a check that goes on without
+      # it where Z3 does not, as with a type that is wider, does not wait for an answer as a proof does
+      def shows?(facts, goal)
+
+        query(facts, ::Parfe::TypeChecker::SMT.negation(goal), [].freeze, false).status == :unsat
+      end
+
+      # Whether the fact can hold with the facts: it can unless Z3 shows, within the limits of its resources, that it
+      # cannot
       def possible?(facts, fact)
 
-        query(facts, fact, [].freeze).status != :unsat
+        query(facts, fact, [].freeze, false).status != :unsat
       end
 
       # What a formula reads where a method began of an object that is not known to have been there then, or to be
@@ -5928,14 +5936,15 @@ module Parfe
       # this writes, and the measures of the calls of the goal only: most proofs need no more, as those of a loop, whose
       # invariant is one of the facts, and all the rounds can write ten times as many assertions. Where Z3 does not find
       # soon that the first ones cannot hold, which says that all of them cannot, it is asked again with those of the
-      # calls of the facts, and then with all the rounds.
-      private def query(facts, goal, asked)
+      # calls of the facts, and then with all the rounds, for which it is given its ten seconds where the caller is
+      # `patient`.
+      private def query(facts, goal, asked, patient = true)
 
         given = (facts + [goal].freeze).freeze
         count = @values.count
         first = prepared_query(given, asked, goal, true)
         if first.whole
-          return answered(first)
+          return answered(first, patient)
         end
         if refuted?(first)
           return ::Parfe::TypeChecker::SMT::Answer.new(status: :unsat, values: {}.freeze, message: nil)
@@ -5947,7 +5956,7 @@ module Parfe
           end
           @values.forget_after(count)
         end
-        answered(prepared_query(given, asked, nil, false))
+        answered(prepared_query(given, asked, nil, false), patient)
       end
 
       private def refuted?(prepared)
@@ -5956,11 +5965,11 @@ module Parfe
       end
 
       # What Z3 answers for the query
-      private def answered(prepared)
+      private def answered(prepared, patient)
 
         written = written_query(prepared)
         quoted = written.constants.map { |name| ::Parfe::TypeChecker::SMT.quote(name).dup.freeze }
-        answer = @solver.check(written.commands, written.asked + quoted)
+        answer = @solver.check(written.commands, written.asked + quoted, patient)
         with_values(answer, prepared, written.queried, written.asked, written.constants)
       end
 
