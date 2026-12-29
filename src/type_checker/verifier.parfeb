@@ -6048,8 +6048,10 @@ module Parfe
         let text_names = new Hash⟨frozen String, SMT::Name⟩()
         let texts_written = new Hash⟨SMT::Apply, SMT::term⟩()
         let classes_written = new Hash⟨SMT::Apply, SMT::term⟩()
+        # A query without texts has none to name
         let asserted = (class_facts(paths, constants, listed, intervals) + all).freeze.map do |assertion|
-          "(assert #{SMT.shared_text(numbered_classes(name_texts(assertion, text_names, texts_written), intervals, classes_written))})"
+          let named = written ? name_texts(assertion, text_names, texts_written) : assertion
+          "(assert #{SMT.shared_text(numbered_classes(named, intervals, classes_written))})"
         end
         # The numbers of the values shown, which are integers
         let numbers = numbered ? shown.flat_map { |term| ([SMT.apply("int.of", [term]), instance_of([:Integer], term)] :: frozen Array⟨SMT::term⟩) } : ([] :: frozen Array⟨SMT::term⟩)
@@ -6629,7 +6631,18 @@ module Parfe
 
       # Whether the terms are the objects of the others
       private def same_terms?(terms :: view Array⟨SMT::term⟩, others :: view Array⟨SMT::term⟩) → bool
-        terms.size == others.size && terms.each_with_index.all? { |term, index| term.equal?(others.fetch(index)) }
+        unless terms.size == others.size
+          return false
+        end
+        var index = 0
+        while index < terms.size
+          decreases terms.size - index
+          unless terms.fetch(index).equal?(others.fetch(index))
+            return false
+          end
+          index += 1
+        end
+        true
       end
 
       # The functions that the terms apply

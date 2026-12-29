@@ -6048,8 +6048,10 @@ module Parfe
         text_names = ::Hash.new()
         texts_written = ::Hash.new()
         classes_written = ::Hash.new()
+        # A query without texts has none to name
         asserted = (class_facts(paths, constants, listed, intervals) + all).freeze.map do |assertion|
-          "(assert #{::Parfe::TypeChecker::SMT.shared_text(numbered_classes(name_texts(assertion, text_names, texts_written), intervals, classes_written))})"
+          named = written ? name_texts(assertion, text_names, texts_written) : assertion
+          "(assert #{::Parfe::TypeChecker::SMT.shared_text(numbered_classes(named, intervals, classes_written))})"
         end
         # The numbers of the values shown, which are integers
         numbers = numbered ? shown.flat_map { |term| ([::Parfe::TypeChecker::SMT.apply("int.of".freeze, [term].freeze), instance_of([:Integer].freeze, term)].freeze) } : ([].freeze)
@@ -6629,7 +6631,18 @@ module Parfe
 
       # Whether the terms are the objects of the others
       private def same_terms?(terms, others)
-        terms.size == others.size && terms.each_with_index.all? { |term, index| term.equal?(others.fetch(index)) }
+        unless terms.size == others.size
+          return false
+        end
+        index = 0
+        while index < terms.size
+
+          unless terms.fetch(index).equal?(others.fetch(index))
+            return false
+          end
+          index += 1
+        end
+        true
       end
 
       # The functions that the terms apply
