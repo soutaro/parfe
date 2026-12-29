@@ -1,0 +1,1025 @@
+# shareable_constant_value: literal
+
+module RBS
+  module Collection
+    class Config
+      class LockfileGenerator
+        # The standard libraries that used to be bundled in rbs-gem and are now maintained in their own gems, each with
+        # the versions of the gem that ship the type definitions, or nil where no released version ships them yet
+        ALUMNI_STDLIBS = {
+          "mutex_m" => ">= 0.3.0",
+          "abbrev" => nil,
+          "base64" => ">= 0.3.0",
+          "benchmark" => nil,
+          "bigdecimal" => ">= 4.1.0",
+          "csv" => nil,
+          "logger" => nil,
+          "minitest" => nil,
+          "net-smtp" => nil,
+          "nkf" => ">= 0.3.0",
+          "observable" => nil,
+          "cgi" => nil,
+          "pstore" => nil,
+          "json" => nil,
+          "tsort" => nil
+        } :: frozen Hash⟨frozen String, frozen String?⟩
+
+        # The standard libraries of `ALUMNI_STDLIBS` whose gems have other names
+        ALUMNI_GEM_NAMES = {
+          "observable" => "observer"
+        } :: frozen Hash⟨frozen String, frozen String⟩
+
+        NONGEM_STDLIBS = [
+          "cgi-escape",
+          "coverage",
+          "monitor",
+          "objspace",
+          "pathname",
+          "pty",
+          "ripper",
+          "socket"
+        ].to_set.freeze :: frozen Set⟨frozen String⟩
+
+        let @project :: Project
+        let @logger :: Logger
+        let @gemfile_lock :: frozen String
+        var @locked :: frozen Hash⟨Symbol, Library⟩
+        var @followed :: frozen Set⟨Symbol⟩
+        var @complete :: bool
+
+        model locked = @locked
+        model followed = @followed
+        model complete = @complete
+
+        attr_reader :project
+
+        def initialize(project:, logger:, gemfile_lock:)
+          @project = project
+          @logger = logger
+          @gemfile_lock = gemfile_lock
+          @locked = new Hash⟨Symbol, Library⟩
+          @followed = new Set⟨Symbol⟩
+          @complete = true
+        end
+
+        # `v` is the best of the first `i` versions
+        measure best_of(installed :: Gem::Version?, versions :: seq⟨Gem::Version⟩, i :: Integer, v :: Gem::Version) → bool ≜
+          if installed = nil
+            then ∀ j ∈ 0...i. versions[j]->rank ≤ v->rank
+            else if v->rank ≤ installed->rank
+              then ∀ j ∈ 0...i. versions[j]->rank ≤ installed->rank ⇒ versions[j]->rank ≤ v->rank
+              else ∀ j ∈ 0...i. v->rank ≤ versions[j]->rank
+
+        # A source that has the library, after sources that do not, is the first that has it
+        lemma first_found: ∀ sources :: seq⟨Sources::Reader⟩, name :: Symbol, i, n :: Integer.
+          0 ≤ i < n ≤ sources.size ∧
+          first_with(sources, name, i) = nil ∧
+          name ∈ sources[i]->versions ⇒
+            first_with(sources, name, n) = sources[i]
+          decreases n
+          if n = i + 1
+            show first_with(sources, name, n) = sources[i]
+          else
+            assert first_with(sources, name, n - 1) = sources[i]
+              by first_found(sources, name, i, n - 1)
+            show first_with(sources, name, n) = sources[i]
+          end
+        end
+
+        def self.find_best_version(installed, versions)
+          var found = versions.fetch(0)
+          var i = 1
+          while i < versions.size
+            invariant 1 ≤ i ≤ versions.size
+            invariant found ∈ versions->elements
+            invariant best_of(installed, versions->elements, i, found)
+            decreases versions.size - i
+            let v = versions.fetch(i)
+            if installed.nil?
+              found = v if found < v
+            elsif v <= installed
+              found = v if installed < found || found < v
+            else
+              found = v if installed < found && v < found
+            end
+            i += 1
+          end
+          found
+        end
+
+        # The gem of rbs_collection.yaml of the name, the last of them
+        private def setting(name :: Symbol) → Entry?
+          ensures result = setting(project.entries->elements, name, project.entries.size)
+          var i = @project.entries.size
+          while i > 0
+            invariant 0 ≤ i ≤ project.entries.size
+            invariant setting(project.entries->elements, name, project.entries.size) = setting(
+              project.entries->elements,
+              name,
+              i
+            )
+            decreases i
+            let entry = @project.entries.fetch(i - 1)
+            return entry if entry.name == name
+            i -= 1
+          end
+          nil
+        end
+
+        # The first of the sources that has the library
+        private def find_source(name :: Symbol) → Sources::Reader?
+          raises  Failure
+          ensures result = first_with(project.sources->elements, name, project.sources.size)
+          var i = 0
+          while i < @project.sources.size
+            invariant 0 ≤ i ≤ project.sources.size
+            invariant first_with(project.sources->elements, name, i) = nil
+            decreases project.sources.size - i
+            let source = @project.sources.fetch(i)
+            if source.has?(name)
+              assert first_with(project.sources->elements, name, project.sources.size) = source
+                by first_found(project.sources->elements, name, i, project.sources.size)
+              return source
+            end
+            i += 1
+          end
+          nil
+        end
+
+        # The source of the library: the one that rbs_collection.yaml says, or the first that has it
+        private def source_for(name :: Symbol) → Sources::Reader?
+          raises  Failure
+          ensures result = source_of(project, name)
+          let entry = setting(name)
+          unless entry.nil?
+            let source = entry.source
+            return source unless source.nil?
+          end
+          find_source(name)
+        end
+
+        # The libraries of `before` are those of `after`, and the gems of `gems` are of `more`
+        measure kept(before :: map⟨Symbol, Library⟩, after :: map⟨Symbol, Library⟩, gems :: set⟨Symbol⟩, more :: set⟨Symbol⟩) → bool ≜
+          before.keys ⊆ after.keys ∧ (∀ x ∈ before. x ∈ after ∧ after[x] = before[x]) ∧ gems ⊆ more
+
+        # The libraries that the first `n` sources have
+        measure offered(sources :: seq⟨Sources::Reader⟩, n :: Integer) → set⟨Symbol⟩ ≜
+          if n ≤ 0 ∨ n > sources.size
+            then ∅
+            else offered(sources, n - 1) ∪ sources[n - 1]->versions.keys
+          decreases n
+
+        # The libraries that the sources of the first `n` gems of rbs_collection.yaml have
+        measure pinned(entries :: seq⟨Entry⟩, n :: Integer) → set⟨Symbol⟩ ≜
+          if n ≤ 0 ∨ n > entries.size
+            then ∅
+            else let source = entries[n - 1].source in
+              if source = nil
+                then pinned(entries, n - 1)
+                else pinned(entries, n - 1) ∪ source->versions.keys
+          decreases n
+
+        # The libraries that can be locked: those of the lockfile before, and those that a source has
+        measure universe(p :: Project) → set⟨Symbol⟩ ≜
+          p.existing->entries.keys ∪ p.stdlib->versions.keys ∪ offered(
+            p.sources->elements,
+            p.sources.size
+          ) ∪ pinned(p.entries->elements, p.entries.size)
+
+        # The first source that has the library is one of the sources that offer it
+        lemma first_offered: ∀ sources :: seq⟨Sources::Reader⟩, name :: Symbol, n :: Integer.
+          0 ≤ n ≤ sources.size ∧
+          first_with(sources, name, n) ≠ nil ∧
+          name ∈ first_with(sources, name, n)->versions ⇒
+            name ∈ offered(sources, n)
+          decreases n
+          if n ≤ 0
+            show false
+          elsif first_with(sources, name, n - 1) ≠ nil
+            assert name ∈ offered(sources, n - 1) by first_offered(sources, name, n - 1)
+            show name ∈ offered(sources, n)
+          else
+            show name ∈ offered(sources, n)
+          end
+        end
+
+        # The source that rbs_collection.yaml says of the library is one of those that it pins
+        lemma setting_pinned: ∀ entries :: seq⟨Entry⟩, name :: Symbol, n :: Integer.
+          0 ≤ n ≤ entries.size ∧
+          setting(entries, name, n) ≠ nil ∧
+          setting(entries, name, n).source ≠ nil ∧
+          name ∈ setting(entries, name, n).source->versions ⇒
+            name ∈ pinned(entries, n)
+          decreases n
+          if n ≤ 0
+            show false
+          elsif entries[n - 1].name = name
+            show name ∈ pinned(entries, n)
+          else
+            assert name ∈ pinned(entries, n - 1) by setting_pinned(entries, name, n - 1)
+            show name ∈ pinned(entries, n)
+          end
+        end
+
+        # A library that its source has can be locked
+        lemma source_offered: ∀ p :: Project, x :: Symbol.
+          source_of(p, x) ≠ nil ∧ x ∈ source_of(p, x)->versions ⇒ x ∈ universe(p)
+          let entry = setting(p.entries->elements, x, p.entries.size)
+          if entry ≠ nil ∧ entry.source ≠ nil
+            assert x ∈ pinned(p.entries->elements, p.entries.size)
+              by setting_pinned(p.entries->elements, x, p.entries.size)
+            show x ∈ universe(p)
+          else
+            assert x ∈ offered(p.sources->elements, p.sources.size)
+              by first_offered(p.sources->elements, x, p.sources.size)
+            show x ∈ universe(p)
+          end
+        end
+
+        # The libraries with one more that is locked to the RBS chosen for it
+        lemma sound_next: ∀ p :: Project, libraries :: map⟨Symbol, Library⟩, x :: Symbol,
+            library :: Library.
+          sound(p, libraries) ∧ chosen(p, x, library) ⇒ sound(p, libraries + {x => library})
+        end
+
+        # Locks the library of a gem, whose dependencies are followed
+        private def lock_gem(name :: Symbol, library :: Library) → void
+          requires name ∉ locked ∧ chosen(project, name, library)
+          modifies @locked, @followed
+          ensures  locked′ = locked + {name => library}
+          ensures  followed′ = (if name ∈ project.specs->entries
+            then followed ∪ {name}
+            else followed)
+          assert sound(project, locked + {name => library})
+            by sound_next(project, locked, name, library)
+          let libraries = @locked.dup
+          libraries[name] = library
+          @locked = libraries
+          unless @project.specs[name].nil?
+            let gems = @followed.dup
+            gems << name
+            @followed = gems
+          end
+        end
+
+        # Locks the library to the standard libraries of rbs-gem
+        private def lock_stdlib(name :: Symbol) → Library
+          requires name ∉ locked
+          modifies @locked
+          ensures  locked′ = locked + {name => result}
+          ensures  result.source = project.stdlib
+          let library = new Library(version: "0", source: @project.stdlib, choice: nil)
+          assert sound(project, locked + {name => library})
+            by sound_next(project, locked, name, library)
+          let libraries = @locked.dup
+          libraries[name] = library
+          @locked = libraries
+          library
+        end
+
+        # Has the dependencies of the gem followed
+        private def follow(name :: Symbol) → void
+          requires name ∈ project.specs->entries ∧
+            (name ∈ locked ∨ unavailable(project, name) ∨ gemspec(project, name))
+          modifies @followed
+          ensures  followed′ = followed ∪ {name}
+          let gems = @followed.dup
+          gems << name
+          @followed = gems
+        end
+
+        # One of the first `n` gems of rbs_collection.yaml of the name says the version
+        measure named(entries :: seq⟨Entry⟩, x :: Symbol, version :: Gem::Version?, n :: Integer) → bool ≜
+          0 < n ≤ entries.size ∧
+            (entries[n - 1].name = x ∧ entries[n - 1].version = version ∨
+              named(entries, x, version, n - 1))
+          decreases n
+
+        # The version that the RBS of the library is chosen for: that of its gem of Gemfile.lock, that of the gem that
+        # took its place, or one that rbs_collection.yaml says
+        measure based(p :: Project, x :: Symbol, version :: Gem::Version?) → bool ≜
+          version = installed(p, x) ∨
+            version = installed(p, gem_of(x)) ∨
+            named(p.entries->elements, x, version, p.entries.size)
+
+        # The best version for a version that rbs_collection.yaml says of the library suits it
+        lemma named_suits: ∀ entries :: seq⟨Entry⟩, x :: Symbol, version :: Gem::Version?,
+            versions :: seq⟨Gem::Version⟩, v :: Gem::Version, n :: Integer.
+          named(entries, x, version, n) ∧ best(version, versions, v) ⇒
+            (∃ entry ∈ entries. entry.name = x ∧ best(entry.version, versions, v))
+          decreases n
+          if n ≤ 0
+            show false
+          elsif entries[n - 1].name = x ∧ entries[n - 1].version = version
+            show ∃ entry ∈ entries. entry.name = x ∧ best(entry.version, versions, v)
+          else
+            show ∃ entry ∈ entries. entry.name = x ∧ best(entry.version, versions, v)
+              by named_suits(entries, x, version, versions, v, n - 1)
+          end
+        end
+
+        # The best version for a version that the RBS of the library is chosen for suits it
+        lemma suited: ∀ p :: Project, x :: Symbol, version :: Gem::Version?,
+            versions :: seq⟨Gem::Version⟩, v :: Gem::Version.
+          based(p, x, version) ∧ best(version, versions, v) ⇒ suits(p, x, versions, v)
+          if version = installed(p, x)
+            show suits(p, x, versions, v)
+          elsif version = installed(p, gem_of(x))
+            show suits(p, x, versions, v)
+          else
+            assert ∃ entry ∈ p.entries->elements. entry.name = x ∧ best(entry.version, versions, v)
+              by named_suits(p.entries->elements, x, version, versions, v, p.entries.size)
+            show suits(p, x, versions, v)
+          end
+        end
+
+        # The libraries of `after` that are not of `before` have the libraries of their manifest.yaml, where `whole`
+        measure fed(whole :: bool, p :: Project, before :: map⟨Symbol, Library⟩, after :: map⟨Symbol, Library⟩) → bool ≜
+          whole ⇒
+            (∀ x ∈ after.
+              x ∉ before ∧ ¬retired(x) ⇒ (∀ d ∈ manifest(after[x], x). supplied(p, d, after)))
+
+        # The gems of `more` that are not of `gems` have the gems that they depend on, where `whole`
+        measure led(whole :: bool, p :: Project, gems :: set⟨Symbol⟩, more :: set⟨Symbol⟩, libraries :: map⟨Symbol, Library⟩) → bool ≜
+          whole ⇒
+            (∀ x ∈ more.
+              x ∉ gems ⇒
+                (∀ d ∈ dependencies(p, x). d ∈ p.specs->entries ⇒ reached(p, d, libraries, more)))
+
+        # The first `n` of the names are supplied, where `whole`
+        measure provided(whole :: bool, p :: Project, names :: seq⟨Symbol⟩, n :: Integer, libraries :: map⟨Symbol, Library⟩) → bool ≜
+          whole ⇒ (∀ j ∈ 0...n. supplied(p, names[j], libraries))
+
+        # The first `n` of the names that are gems of Gemfile.lock are reached, where `whole`
+        measure traced(whole :: bool, p :: Project, names :: seq⟨Symbol⟩, n :: Integer, libraries :: map⟨Symbol, Library⟩, gems :: set⟨Symbol⟩) → bool ≜
+          whole ⇒ (∀ j ∈ 0...n. names[j] ∈ p.specs->entries ⇒ reached(p, names[j], libraries, gems))
+
+        # The first `n` gems of rbs_collection.yaml are reached, where `whole`
+        measure listed(whole :: bool, p :: Project, entries :: seq⟨Entry⟩, n :: Integer, libraries :: map⟨Symbol, Library⟩, gems :: set⟨Symbol⟩) → bool ≜
+          whole ⇒
+            (∀ j ∈ 0...n.
+              entries[j].stdlib ∧ entries[j].ignored ∨ reached(p, entries[j].name, libraries, gems))
+
+        # The first `n` dependencies of Gemfile are reached, where `whole`
+        measure rooted(whole :: bool, p :: Project, roots :: seq⟨Root⟩, n :: Integer, libraries :: map⟨Symbol, Library⟩, gems :: set⟨Symbol⟩) → bool ≜
+          whole ⇒
+            (∀ j ∈ 0...n.
+              roots[j].required ∧ roots[j].name ∈ p.specs->entries ⇒
+                reached(p, roots[j].name, libraries, gems))
+
+        # The libraries after those that are fed, fed in turn
+        lemma fed_more: ∀ w, v :: bool, p :: Project, a, b, c :: map⟨Symbol, Library⟩.
+          (v ⇒ w) ∧ fed(w, p, a, b) ∧ fed(v, p, b, c) ∧ kept(b, c, ∅, ∅) ⇒ fed(v, p, a, c)
+        end
+
+        # The gems after those that are led, led in turn
+        lemma led_more: ∀ w, v :: bool, p :: Project, f, g, h :: set⟨Symbol⟩,
+            l, m :: map⟨Symbol, Library⟩.
+          (v ⇒ w) ∧ led(w, p, f, g, l) ∧ led(v, p, g, h, m) ∧ kept(l, m, g, h) ⇒ led(v, p, f, h, m)
+        end
+
+        # A library that has the libraries of its manifest.yaml is fed with the libraries after it
+        lemma fed_with: ∀ w :: bool, p :: Project, before, after :: map⟨Symbol, Library⟩,
+            name :: Symbol, library :: Library.
+          name ∈ after ∧
+          after[name] = library ∧
+          fed(w, p, before + {name => library}, after) ∧
+          (retired(name) ∨ (w ⇒ (∀ d ∈ manifest(library, name). supplied(p, d, after)))) ⇒
+            fed(w, p, before, after)
+        end
+
+        # A gem that has the gems that it depends on is led with the gems after it
+        lemma led_with: ∀ w :: bool, p :: Project, gems, more :: set⟨Symbol⟩, name :: Symbol,
+            libraries :: map⟨Symbol, Library⟩.
+          led(w, p, gems, more, libraries) ∧
+          (w ⇒
+            (∀ d ∈ dependencies(p, name). d ∈ p.specs->entries ⇒ reached(p, d, libraries, more))) ⇒
+            led(w, p, gems - {name}, more, libraries)
+        end
+
+        # The gems that are led are led after more of them
+        lemma led_less: ∀ w :: bool, p :: Project, gems, wider, more :: set⟨Symbol⟩,
+            libraries :: map⟨Symbol, Library⟩.
+          gems ⊆ wider ∧ led(w, p, gems, more, libraries) ⇒ led(w, p, wider, more, libraries)
+        end
+
+        # The gems after a gem that is locked, and then the gem with those that it depends on
+        lemma led_joined: ∀ w, v :: bool, p :: Project, f, g, h :: set⟨Symbol⟩, name :: Symbol,
+            l, m :: map⟨Symbol, Library⟩.
+          (v ⇒ w) ∧ led(w, p, f ∪ {name}, g, l) ∧ led(v, p, g - {name}, h, m) ∧ kept(l, m, g, h) ⇒
+            led(v, p, f, h, m)
+        end
+
+        # The libraries of a set whose members are all of the names
+        lemma provided_all: ∀ w :: bool, p :: Project, names :: seq⟨Symbol⟩, all :: set⟨Symbol⟩,
+            libraries :: map⟨Symbol, Library⟩.
+          provided(w, p, names, names.size, libraries) ∧ (∀ d ∈ all. d ∈ names) ⇒
+            w ⇒ (∀ d ∈ all. supplied(p, d, libraries))
+        end
+
+        # The gems of a set whose members are all of the names
+        lemma traced_all: ∀ w :: bool, p :: Project, names :: seq⟨Symbol⟩, all :: set⟨Symbol⟩,
+            libraries :: map⟨Symbol, Library⟩, gems :: set⟨Symbol⟩.
+          traced(w, p, names, names.size, libraries, gems) ∧ (∀ d ∈ all. d ∈ names) ⇒
+            w ⇒ (∀ d ∈ all. d ∈ p.specs->entries ⇒ reached(p, d, libraries, gems))
+        end
+
+        # One more of the names is supplied
+        lemma provided_next: ∀ w, v :: bool, p :: Project, names :: seq⟨Symbol⟩, n :: Integer,
+            l, m :: map⟨Symbol, Library⟩.
+          (v ⇒ w) ∧
+          0 ≤ n < names.size ∧
+          provided(w, p, names, n, l) ∧
+          kept(l, m, ∅, ∅) ∧
+          (v ⇒ supplied(p, names[n], m)) ⇒
+            provided(v, p, names, n + 1, m)
+        end
+
+        # One more of the names is reached
+        lemma traced_next: ∀ w, v :: bool, p :: Project, names :: seq⟨Symbol⟩, n :: Integer,
+            l, m :: map⟨Symbol, Library⟩, g, h :: set⟨Symbol⟩.
+          (v ⇒ w) ∧
+          0 ≤ n < names.size ∧
+          traced(w, p, names, n, l, g) ∧
+          kept(l, m, g, h) ∧
+          (v ⇒ names[n] ∈ p.specs->entries ⇒ reached(p, names[n], m, h)) ⇒
+            traced(v, p, names, n + 1, m, h)
+        end
+
+        # One more gem of rbs_collection.yaml is reached
+        lemma listed_next: ∀ w, v :: bool, p :: Project, entries :: seq⟨Entry⟩, n :: Integer,
+            l, m :: map⟨Symbol, Library⟩, g, h :: set⟨Symbol⟩.
+          (v ⇒ w) ∧
+          0 ≤ n < entries.size ∧
+          listed(w, p, entries, n, l, g) ∧
+          kept(l, m, g, h) ∧
+          (v ⇒ entries[n].stdlib ∧ entries[n].ignored ∨ reached(p, entries[n].name, m, h)) ⇒
+            listed(v, p, entries, n + 1, m, h)
+        end
+
+        # The gems of rbs_collection.yaml stay reached where libraries are locked and gems are followed
+        lemma listed_kept: ∀ w, v :: bool, p :: Project, entries :: seq⟨Entry⟩, n :: Integer,
+            l, m :: map⟨Symbol, Library⟩, g, h :: set⟨Symbol⟩.
+          (v ⇒ w) ∧ listed(w, p, entries, n, l, g) ∧ kept(l, m, g, h) ⇒
+            listed(v, p, entries, n, m, h)
+        end
+
+        # One more dependency of Gemfile is reached
+        lemma rooted_next: ∀ w, v :: bool, p :: Project, roots :: seq⟨Root⟩, n :: Integer,
+            l, m :: map⟨Symbol, Library⟩, g, h :: set⟨Symbol⟩.
+          (v ⇒ w) ∧
+          0 ≤ n < roots.size ∧
+          rooted(w, p, roots, n, l, g) ∧
+          kept(l, m, g, h) ∧
+          (v ⇒
+            roots[n].required ∧ roots[n].name ∈ p.specs->entries ⇒
+            reached(p, roots[n].name, m, h)) ⇒
+            rooted(v, p, roots, n + 1, m, h)
+        end
+
+        # Nothing is missing where all that the project names is reached, and what is locked and followed has what it needs
+        lemma closed_of: ∀ w :: bool, p :: Project, libraries :: map⟨Symbol, Library⟩,
+            gems :: set⟨Symbol⟩.
+          listed(w, p, p.entries->elements, p.entries.size, libraries, gems) ∧
+          rooted(w, p, p.roots->elements, p.roots.size, libraries, gems) ∧
+          fed(w, p, {}, libraries) ∧
+          led(w, p, ∅, gems, libraries) ⇒
+            w ⇒ closed(p, libraries, gems)
+        end
+
+        def libraries
+          @locked
+        end
+
+        def generate
+          let entries = @project.entries
+          var i = 0
+          while i < entries.size
+            invariant 0 ≤ i ≤ entries.size
+            invariant fed(complete, project, {}, locked) ∧
+              led(complete, project, ∅, followed, locked)
+            invariant listed(complete, project, entries->elements, i, locked, followed)
+            decreases entries.size - i
+            let before = @locked
+            let gems = @followed
+            let whole = @complete
+            assign_entry(entries.fetch(i))
+            assert fed(complete, project, {}, locked)
+              by fed_more(whole, complete, project, {}, before->entries, locked)
+            assert led(complete, project, ∅, followed, locked)
+              by led_more(
+                whole,
+                complete,
+                project,
+                ∅,
+                gems->elements,
+                followed,
+                before->entries,
+                locked
+              )
+            assert listed(complete, project, entries->elements, i + 1, locked, followed)
+              by listed_next(
+                whole,
+                complete,
+                project,
+                entries->elements,
+                i,
+                before->entries,
+                locked,
+                gems->elements,
+                followed
+              )
+            i += 1
+          end
+
+          let roots = @project.roots
+          var k = 0
+          while k < roots.size
+            invariant 0 ≤ k ≤ roots.size
+            invariant fed(complete, project, {}, locked) ∧
+              led(complete, project, ∅, followed, locked)
+            invariant listed(complete, project, entries->elements, entries.size, locked, followed)
+            invariant rooted(complete, project, roots->elements, k, locked, followed)
+            decreases roots.size - k
+            let before = @locked
+            let gems = @followed
+            let whole = @complete
+            assign_root(roots.fetch(k))
+            assert fed(complete, project, {}, locked)
+              by fed_more(whole, complete, project, {}, before->entries, locked)
+            assert led(complete, project, ∅, followed, locked)
+              by led_more(
+                whole,
+                complete,
+                project,
+                ∅,
+                gems->elements,
+                followed,
+                before->entries,
+                locked
+              )
+            assert listed(complete, project, entries->elements, entries.size, locked, followed)
+              by listed_kept(
+                whole,
+                complete,
+                project,
+                entries->elements,
+                entries.size,
+                before->entries,
+                locked,
+                gems->elements,
+                followed
+              )
+            assert rooted(complete, project, roots->elements, k + 1, locked, followed)
+              by rooted_next(
+                whole,
+                complete,
+                project,
+                roots->elements,
+                k,
+                before->entries,
+                locked,
+                gems->elements,
+                followed
+              )
+            k += 1
+          end
+          assert complete ⇒ closed(project, locked, followed)
+            by closed_of(complete, project, locked, followed)
+        end
+
+        # A gem of the first `n` of rbs_collection.yaml says its own version
+        lemma named_among: ∀ entries :: seq⟨Entry⟩, entry :: Entry, n :: Integer.
+          n ≤ entries.size ∧ (∃ i ∈ 0...n. entries[i] = entry) ⇒
+            named(entries, entry.name, entry.version, n)
+          decreases n
+          if n ≤ 0
+            show false
+          elsif entries[n - 1] = entry
+            show named(entries, entry.name, entry.version, n)
+          else
+            show named(entries, entry.name, entry.version, n) by named_among(entries, entry, n - 1)
+          end
+        end
+
+        # A gem of rbs_collection.yaml says its own version
+        lemma named_in: ∀ entries :: seq⟨Entry⟩, entry :: Entry.
+          entry ∈ entries ⇒ named(entries, entry.name, entry.version, entries.size)
+          show named(entries, entry.name, entry.version, entries.size)
+            by named_among(entries, entry, entries.size)
+        end
+
+        # Locks the library of a gem of rbs_collection.yaml
+        private def assign_entry(entry :: Entry) → void
+          requires entry ∈ project.entries->elements
+          modifies @locked, @followed, @complete
+          raises   Failure
+          ensures  kept(locked, locked′, followed, followed′) ∧ (complete′ ⇒ complete)
+          ensures  fed(complete′, project, locked, locked′) ∧
+            led(complete′, project, followed, followed′, locked′)
+          ensures  complete′ ⇒
+            entry.stdlib ∧ entry.ignored ∨ reached(project, entry.name, locked′, followed′)
+          if entry.stdlib
+            return if entry.ignored
+            assign_stdlib(entry.name, nil)
+            return
+          end
+          assert based(project, entry.name, entry.version)
+            by named_in(project.entries->elements, entry)
+          assign_gem(entry.name, entry.version, false)
+        end
+
+        # Locks the library of a dependency of Gemfile, but one that is not loaded, or is not of Gemfile.lock
+        private def assign_root(root :: Root) → void
+          requires root ∈ project.roots->elements
+          modifies @locked, @followed, @complete
+          raises   Failure
+          ensures  kept(locked, locked′, followed, followed′) ∧ (complete′ ⇒ complete)
+          ensures  fed(complete′, project, locked, locked′) ∧
+            led(complete′, project, followed, followed′, locked′)
+          ensures  complete′ ⇒
+            root.required ∧ root.name ∈ project.specs->entries ⇒
+            reached(project, root.name, locked′, followed′)
+          return unless root.required
+          let spec = @project.specs[root.name]
+          return if spec.nil?
+          assign_gem(root.name, spec.version, root.gemspec)
+        end
+
+        # Locks the library of the gem, unless rbs_collection.yaml ignores it, with the libraries that its manifest.yaml
+        # names, and then the gems that the gem depends on. `version` is the version that the RBS is chosen for, and
+        # the gem of a gemspec is not locked itself.
+        private def assign_gem(name :: Symbol, version :: Gem::Version?, skip :: bool) → void
+          requires  based(project, name, version)
+          requires  skip ⇒ name ∈ project.specs->entries ∧ gemspec(project, name)
+          modifies  @locked, @followed, @complete
+          raises    Failure ensures kept(locked, locked′, followed, followed′)
+          ensures   kept(locked, locked′, followed, followed′) ∧ (complete′ ⇒ complete)
+          ensures   fed(complete′, project, locked, locked′) ∧
+            led(complete′, project, followed, followed′, locked′)
+          ensures   complete′ ⇒ reached(project, name, locked′, followed′)
+          ensures   complete′ ∧ ¬skip ∧ ¬unavailable(project, name) ⇒
+            supplied(project, name, locked′)
+          decreases universe(project) - locked.keys, project.specs->entries.keys - followed, 2
+          let entry = setting(name)
+          return if !entry.nil? && entry.ignored
+          return unless @locked[name].nil?
+
+          if skip
+            trace(name, false)
+            return
+          end
+
+          let existing = @project.existing[name]
+          unless existing.nil?
+            settle(name, existing)
+            return
+          end
+
+          let source = source_for(name)
+          if source.nil?
+            trace(name, false)
+            return
+          end
+          if source.stdlib?
+            assign_stdlib(name, nil)
+            return
+          end
+          settle(name, pick(name, version, source))
+        end
+
+        # Locks the library of a gem, with the libraries that its manifest.yaml names, and then the gems that the gem
+        # depends on
+        private def settle(name :: Symbol, library :: Library) → void
+          requires  name ∉ locked ∧ chosen(project, name, library) ∧ name ∈ universe(project)
+          modifies  @locked, @followed, @complete
+          raises    Failure ensures kept(locked, locked′, followed, followed′)
+          ensures   kept(locked, locked′, followed, followed′) ∧
+            (complete′ ⇒ complete) ∧
+            name ∈ locked′
+          ensures   fed(complete′, project, locked, locked′) ∧
+            led(complete′, project, followed, followed′, locked′)
+          decreases universe(project) - locked.keys, project.specs->entries.keys - followed, 1
+          let before = @locked
+          let gems = @followed
+          lock(name, library)
+          let first = @locked
+          let marked = @followed
+          let whole = @complete
+          assert universe(project) - first->entries.keys ⊆ universe(
+            project
+          ) - before->entries.keys ∧
+            universe(project) - first->entries.keys ≠ universe(project) - before->entries.keys
+          trace(name, true)
+          assert fed(complete, project, before->entries, locked)
+            by fed_more(whole, complete, project, before->entries, first->entries, locked)
+          assert led(complete, project, gems->elements, followed, locked)
+            by led_joined(
+              whole,
+              complete,
+              project,
+              gems->elements,
+              marked->elements,
+              followed,
+              name,
+              first->entries,
+              locked
+            )
+        end
+
+        # The RBS of the library of the source, of the version that is the best for `version`
+        private def pick(
+          name :: Symbol,
+          version :: Gem::Version?,
+          source :: Sources::Reader
+        ) → Library
+          requires based(project, name, version) ∧
+            source = source_of(project, name) ∧
+            ¬source->stdlib
+          raises   Failure
+          ensures  chosen(project, name, result) ∧ name ∈ universe(project)
+          let versions = source.versions(name)
+          let choice = LockfileGenerator.find_best_version(version, versions)
+          assert suits(project, name, versions->elements, choice)
+            by suited(project, name, version, versions->elements, choice)
+          assert name ∈ universe(project) by source_offered(project, name)
+          new Library(version: choice.to_s, source: source, choice: choice)
+        end
+
+        # Locks the library of a gem, with the libraries that its manifest.yaml names. Where one of them is not found,
+        # it warns, and leaves the others of the manifest.yaml.
+        private def lock(name :: Symbol, library :: Library) → void
+          requires  name ∉ locked ∧ chosen(project, name, library) ∧ name ∈ universe(project)
+          modifies  @locked, @followed, @complete
+          ensures   kept(locked, locked′, followed, followed′) ∧
+            (complete′ ⇒ complete) ∧
+            name ∈ locked′
+          ensures   name ∈ project.specs->entries ⇒ name ∈ followed′
+          ensures   fed(complete′, project, locked, locked′)
+          ensures   led(complete′, project, followed ∪ {name}, followed′, locked′)
+          decreases universe(project) - locked.keys, project.specs->entries.keys - followed, 0
+          let before = @locked
+          let gems = @followed
+          lock_gem(name, library)
+          let marked = @followed
+          begin
+            feed(name, library)
+            assert fed(complete, project, before->entries, locked)
+              by fed_with(complete, project, before->entries, locked, name, library)
+            assert led(complete, project, gems->elements ∪ {name}, followed, locked)
+              by led_less(
+                complete,
+                project,
+                marked->elements,
+                gems->elements ∪ {name},
+                followed,
+                locked
+              )
+          rescue Failure
+            @complete = false
+            @logger.warn(
+              "Cannot find `#{name}-#{library.version}` gem. Using incorrect Bundler context? (#{@gemfile_lock})"
+            )
+          end
+        end
+
+        # Locks the gems that the gem depends on, of a gem that is locked now, `added`, or whose dependencies are not
+        # followed yet
+        private def trace(name :: Symbol, added :: bool) → void
+          requires  added ⇒ name ∈ locked
+          requires  ¬added ⇒ unavailable(project, name) ∨ gemspec(project, name)
+          modifies  @locked, @followed, @complete
+          raises    Failure ensures kept(locked, locked′, followed, followed′)
+          ensures   kept(locked, locked′, followed, followed′) ∧ (complete′ ⇒ complete)
+          ensures   fed(complete′, project, locked, locked′) ∧
+            led(complete′, project, followed, followed′, locked′)
+          ensures   ¬added ∧ name ∈ project.specs->entries ⇒ name ∈ followed′
+          ensures   added ⇒ led(complete′, project, followed - {name}, followed′, locked′)
+          decreases universe(
+            project
+          ) - locked.keys, project.specs->entries.keys - followed, if added then 6 else 0
+          let spec = @project.specs[name]
+          let gems = @followed
+          if spec.nil?
+            unless NONGEM_STDLIBS.include?(name.to_s)
+              @logger.warn(
+                "Cannot find `#{name}` gem. Using incorrect Bundler context? (#{@gemfile_lock})"
+              )
+            end
+          elsif added
+            walk(spec)
+            assert led(complete, project, gems->elements - {name}, followed, locked)
+              by led_with(complete, project, gems->elements, followed, name, locked)
+          elsif !@followed.include?(name)
+            follow(name)
+            let marked = @followed
+            walk(spec)
+            assert led(complete, project, marked->elements - {name}, followed, locked)
+              by led_with(complete, project, marked->elements, followed, name, locked)
+            assert marked->elements - {name} = gems->elements
+          end
+        end
+
+        # Locks the libraries that the manifest.yaml of the library names
+        private def feed(name :: Symbol, library :: Library) → void
+          modifies  @locked, @followed, @complete
+          raises    Failure ensures kept(locked, locked′, followed, followed′)
+          ensures   kept(locked, locked′, followed, followed′) ∧ (complete′ ⇒ complete)
+          ensures   fed(complete′, project, locked, locked′) ∧
+            led(complete′, project, followed, followed′, locked′)
+          ensures   complete′ ⇒ (∀ d ∈ manifest(library, name). supplied(project, d, locked′))
+          decreases universe(project) - locked.keys, project.specs->entries.keys - followed, 4
+          let before = @locked
+          let gems = @followed
+          let whole = @complete
+          let needed = library.source.dependencies_of(name, library.version)
+          var i = 0
+          while i < needed.size
+            invariant 0 ≤ i ≤ needed.size
+            invariant kept(before->entries, locked, gems->elements, followed) ∧ (complete ⇒ whole)
+            invariant fed(complete, project, before->entries, locked)
+            invariant led(complete, project, gems->elements, followed, locked)
+            invariant provided(complete, project, needed->elements, i, locked)
+            decreases needed.size - i
+            let now = @locked
+            let marked = @followed
+            let so_far = @complete
+            assert universe(project) - locked.keys ⊆ universe(project) - before->entries.keys
+            assert project.specs->entries.keys - followed ⊆ project.specs->entries.keys - gems->elements
+            assign_stdlib(needed.fetch(i), name)
+            assert fed(complete, project, before->entries, locked)
+              by fed_more(so_far, complete, project, before->entries, now->entries, locked)
+            assert led(complete, project, gems->elements, followed, locked)
+              by led_more(
+                so_far,
+                complete,
+                project,
+                gems->elements,
+                marked->elements,
+                followed,
+                now->entries,
+                locked
+              )
+            assert provided(complete, project, needed->elements, i + 1, locked)
+              by provided_next(so_far, complete, project, needed->elements, i, now->entries, locked)
+            i += 1
+          end
+          assert complete ⇒ (∀ d ∈ manifest(library, name). supplied(project, d, locked))
+            by provided_all(complete, project, needed->elements, manifest(library, name), locked)
+        end
+
+        # Locks the gems that the gem depends on
+        private def walk(spec :: Spec) → void
+          modifies  @locked, @followed, @complete
+          raises    Failure ensures kept(locked, locked′, followed, followed′)
+          ensures   kept(locked, locked′, followed, followed′) ∧ (complete′ ⇒ complete)
+          ensures   fed(complete′, project, locked, locked′) ∧
+            led(complete′, project, followed, followed′, locked′)
+          ensures   complete′ ⇒
+            (∀ d ∈ spec.dependencies->elements.
+              d ∈ project.specs->entries ⇒ reached(project, d, locked′, followed′))
+          decreases universe(project) - locked.keys, project.specs->entries.keys - followed, 4
+          let before = @locked
+          let gems = @followed
+          let whole = @complete
+          let dependencies = spec.dependencies.to_a
+          var i = 0
+          while i < dependencies.size
+            invariant 0 ≤ i ≤ dependencies.size
+            invariant kept(before->entries, locked, gems->elements, followed) ∧ (complete ⇒ whole)
+            invariant fed(complete, project, before->entries, locked)
+            invariant led(complete, project, gems->elements, followed, locked)
+            invariant traced(complete, project, dependencies->elements, i, locked, followed)
+            decreases dependencies.size - i
+            let dependency = dependencies.fetch(i)
+            let found = @project.specs[dependency]
+            let now = @locked
+            let marked = @followed
+            let so_far = @complete
+            assert universe(project) - locked.keys ⊆ universe(project) - before->entries.keys
+            assert project.specs->entries.keys - followed ⊆ project.specs->entries.keys - gems->elements
+            if found.nil?
+              i += 1
+              next
+            end
+            assign_gem(dependency, found.version, false)
+            assert fed(complete, project, before->entries, locked)
+              by fed_more(so_far, complete, project, before->entries, now->entries, locked)
+            assert led(complete, project, gems->elements, followed, locked)
+              by led_more(
+                so_far,
+                complete,
+                project,
+                gems->elements,
+                marked->elements,
+                followed,
+                now->entries,
+                locked
+              )
+            assert traced(complete, project, dependencies->elements, i + 1, locked, followed)
+              by traced_next(
+                so_far,
+                complete,
+                project,
+                dependencies->elements,
+                i,
+                now->entries,
+                locked,
+                marked->elements,
+                followed
+              )
+            i += 1
+          end
+          assert complete ⇒
+            (∀ d ∈ spec.dependencies->elements.
+              d ∈ project.specs->entries ⇒ reached(project, d, locked, followed))
+            by traced_all(
+              complete,
+              project,
+              dependencies->elements,
+              spec.dependencies->elements,
+              locked,
+              followed
+            )
+        end
+
+        # Locks the library to the standard libraries of rbs-gem, with the libraries that its manifest.yaml names.
+        # `from` is the library whose manifest.yaml names it, or nil of one that rbs_collection.yaml names.
+        private def assign_stdlib(name :: Symbol, from :: Symbol?) → void
+          modifies  @locked, @followed, @complete
+          raises    Failure ensures kept(locked, locked′, followed, followed′)
+          ensures   kept(locked, locked′, followed, followed′) ∧ (complete′ ⇒ complete)
+          ensures   fed(complete′, project, locked, locked′) ∧
+            led(complete′, project, followed, followed′, locked′)
+          ensures   complete′ ⇒ supplied(project, name, locked′)
+          decreases universe(
+            project
+          ) - locked.keys, project.specs->entries.keys - followed, if from = nil then 0 else 3
+          return unless @locked[name].nil?
+          let before = @locked
+          let origin = from.nil? ? "rbs_collection.yaml" : from.to_s
+
+          if name == :"bigdecimal-math" || name == :kconv
+            # These libraries are never released as gems: their type definitions are in the gems of `bigdecimal` and of
+            # `nkf`
+            let parent = name == :kconv ? "nkf" : "bigdecimal"
+            @logger.info(
+              "`#{name}` is included in the RBS dependencies of `#{origin}`, but the type definition as a stdlib in rbs-gem is deprecated. Delete `#{name}` from the RBS dependencies of `#{origin}` and add `#{parent}` (#{ALUMNI_STDLIBS[parent]}) to the dependency of your Ruby program to use the gem-bundled type definition."
+            )
+            let source = find_source(name)
+            lock_stdlib(name) if !source.nil? && source.stdlib?
+            return
+          end
+
+          if name == :set
+            @logger.info(
+              "`#{name}` is a part of the Ruby core library. The dependency to the library can be safely deleted from #{origin}."
+            )
+            return
+          end
+
+          if ALUMNI_STDLIBS.key?(name.to_s)
+            let requirement = ALUMNI_STDLIBS[name.to_s]
+            let gem_name = name == :observable ? :observer : name
+            if from.nil?
+              if requirement.nil?
+                @logger.warn(
+                  "`#{name}` as a stdlib in rbs-gem is deprecated. Delete `#{name}` from the RBS dependencies in your rbs_collection.yaml."
+                )
+              else
+                @logger.warn(
+                  "`#{name}` as a stdlib in rbs-gem is deprecated. Add `#{gem_name}` (#{requirement}) to the dependency of your Ruby program to use the gem-bundled type definition."
+                )
+              end
+            else
+              let source = find_source(name)
+              raise new Failure("") if source.nil?
+              if source.stdlib? && !requirement.nil?
+                @logger.warn(
+                  "`#{name}` is included in the RBS dependencies of `#{from}`, but the type definition as a stdlib in rbs-gem is deprecated. Add `#{gem_name}` (#{requirement}) to the dependency of your Ruby program to use the gem-bundled type definition."
+                )
+              else
+                @logger.info(
+                  "`#{name}` is included in the RBS dependencies of `#{from}`, but the type definition as a stdlib in rbs-gem is deprecated. Delete `#{name}` from the RBS dependencies of `#{from}`."
+                )
+                # The RBS of the version of the gem of Gemfile.lock, and not of the latest one of the source
+                let spec = @project.specs[gem_name]
+                assert ¬unavailable(project, name)
+                assign_gem(name, spec.nil? ? nil : spec.version, false)
+                return
+              end
+            end
+          end
+
+          let library = lock_stdlib(name)
+          unless @project.stdlib.has?(name)
+            raise new Failure("Cannot find `#{name}` from standard libraries")
+          end
+          feed(name, library)
+          assert fed(complete, project, before->entries, locked)
+            by fed_with(complete, project, before->entries, locked, name, library)
+        end
+      end
+    end
+  end
+end

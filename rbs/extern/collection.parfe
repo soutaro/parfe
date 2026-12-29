@@ -1,0 +1,70 @@
+# The classes of Ruby and of the layer that the generator of lockfiles names
+extern
+  # A library of a version, which has a manifest.yaml in a source. Only the contracts write it.
+  model data release(name :: Symbol, version :: text)
+
+  module Gem
+    # A version of a gem
+    class Version
+      # Where the version is in the order of the versions: the contracts compare two versions by it
+      model rank :: Integer
+
+      # The version as it is written
+      model label :: text
+
+      def <=(other :: Version) → bool
+        ensures result ⇔ rank ≤ other->rank
+
+      def <(other :: Version) → bool
+        ensures result ⇔ rank < other->rank
+
+      def to_s → frozen String
+        ensures result->text = label
+    end
+  end
+
+  class Logger
+    def warn(message :: view String) → bool
+
+    def info(message :: view String) → bool
+  end
+
+  module RBS
+    module Collection
+      module Sources
+        # A source of the gem, which the generator of lockfiles asks by the names of the libraries as symbols. It
+        # raises a `Failure` where the source of the gem raises.
+        class Reader
+          # Whether it is the standard libraries of rbs-gem
+          model stdlib :: bool
+
+          # The versions of each library that it has the RBS of
+          model versions :: map⟨Symbol, seq⟨Gem::Version⟩⟩
+
+          # The libraries that the manifest.yaml of the RBS of each library of a version names
+          model manifests :: map⟨release, set⟨Symbol⟩⟩
+
+          def stdlib? → bool
+            ensures result = stdlib
+
+          # Whether it has the RBS of the library
+          def has?(name :: Symbol) → bool
+            raises  Config::LockfileGenerator::Failure
+            ensures result ⇔ name ∈ versions
+
+          # The versions of the library that it has the RBS of, one at least
+          def versions(name :: Symbol) → frozen Array⟨Gem::Version⟩
+            raises  Config::LockfileGenerator::Failure
+            ensures name ∈ versions ∧ result->elements = versions[name] ∧ result.size > 0
+
+          # The libraries that the manifest.yaml of the RBS of the version of the library names, none where it has no
+          # manifest.yaml
+          def dependencies_of(name :: Symbol, version :: view String) → frozen Array⟨Symbol⟩
+            raises  Config::LockfileGenerator::Failure
+            ensures let key = release(name, version->text) in
+              key ∈ manifests ⇒ (∀ d ∈ manifests[key]. d ∈ result->elements)
+        end
+      end
+    end
+  end
+end

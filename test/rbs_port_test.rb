@@ -625,6 +625,78 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  # The generator of lockfiles takes the config and the definition of Bundler of the gem, and writes its lockfile
+  def test_collection
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~'OUTPUT', run_port(<<~'RUBY'))
+      json 0 stdlib
+      web 2.0 local
+      uri 0 stdlib
+      pathname 0 stdlib
+      orm 3.0 local
+      logger 0 stdlib
+      monitor 0 stdlib
+      nosuch 0 stdlib
+      `json` as a stdlib in rbs-gem is deprecated. Delete `json` from the RBS dependencies in your rbs_collection.yaml.
+      `logger` as a stdlib in rbs-gem is deprecated. Delete `logger` from the RBS dependencies in your rbs_collection.yaml.
+      Cannot find `orm-3.0` gem. Using incorrect Bundler context? (DIR/Gemfile.lock)
+      38
+      2.0
+      2.5
+    OUTPUT
+      require "rbs"
+      require "bundler"
+      require "tmpdir"
+      require "stringio"
+
+      Dependency = Struct.new(:name, :autorequire, :source)
+      Spec = Struct.new(:name, :version, :dependencies)
+      Definition = Struct.new(:lockfile, :specs, :dependencies) { def locked_gems = self }
+      needs = ->(*names) { names.map { |name| Dependency.new(name) } }
+
+      Dir.mktmpdir do |dir|
+        dir = Pathname(dir)
+        # A local source with the RBS of `web` 1.0 and 2.0 and of `orm` 3.0, whose manifests name standard libraries
+        { "web/1.0" => %w[uri], "web/2.0" => %w[uri set pathname], "orm/3.0" => %w[logger nosuch date] }.each do |path, libraries|
+          (dir + "source" + path).mkpath
+          (dir + "source" + path + "manifest.yaml").write(YAML.dump("dependencies" => libraries.map { |name| { "name" => name } }))
+        end
+        (dir + "rbs_collection.yaml").write(YAML.dump(
+          "sources" => [{ "type" => "local", "path" => "source" }],
+          "path" => "out",
+          "gems" => [{ "name" => "json", "source" => { "type" => "stdlib" } }, { "name" => "cache", "ignore" => true }]
+        ))
+        (dir + "Gemfile.lock").write("")
+        definition = Definition.new(
+          dir + "Gemfile.lock",
+          [
+            Spec.new("app", Gem::Version.new("0.1"), needs.("web", "orm")),
+            Spec.new("web", Gem::Version.new("2.5"), needs.("rack", "cache")),
+            Spec.new("orm", Gem::Version.new("1.0"), needs.("web")),
+            Spec.new("rack", Gem::Version.new("3.0"), needs.("app")),
+            Spec.new("cache", Gem::Version.new("1.0"), [])
+          ],
+          [Dependency.new("app", nil, Bundler::Source::Gemspec.allocate), Dependency.new("ghost"), Dependency.new("cache", [])]
+        )
+
+        log = StringIO.new
+        RBS.logger_output = log
+        _, lockfile = RBS::Collection::Config.generate_lockfile(config_path: dir + "rbs_collection.yaml", definition: definition)
+        lockfile.gems.each_value { |library| puts "#{library[:name]} #{library[:version]} #{library[:source].to_lockfile["type"]}" }
+        puts log.string.lines.map { |line| line.sub(/\A.*? -- rbs: /, "").gsub(dir.to_s, "DIR") }
+        puts (dir + "rbs_collection.lock.yaml").read.lines.size
+
+        # The lockfile is read again: `web` stays at the version that it has
+        (dir + "source/web/2.5").mkpath
+        _, again = RBS::Collection::Config.generate_lockfile(config_path: dir + "rbs_collection.yaml", definition: definition)
+        puts again.gems.fetch("web")[:version]
+        _, fresh = RBS::Collection::Config.generate_lockfile(config_path: dir + "rbs_collection.yaml", definition: definition, with_lockfile: false)
+        puts fresh.gems.fetch("web")[:version]
+      end
+    RUBY
+  end
+
   private
 
   def run_parfe(command)
