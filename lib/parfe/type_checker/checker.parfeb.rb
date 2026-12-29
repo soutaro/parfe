@@ -314,6 +314,9 @@ module Parfe
       # How deep the walks of the syntax trees go
       DEPTH = 10_000
 
+      # How many times a call knows a postcondition with `∀`, of the values that it has
+      UNIVERSAL_LIMIT = 64
+
 
 
 
@@ -525,12 +528,18 @@ module Parfe
         )
         return_type = method_type.return_type
         result_bound = ::Parfe::TypeChecker::Bound.new(term: @verifier.fresh("result".freeze, return_type), type: @subtyping.bounded(return_type))
+        universals = ::Hash.new()
+        universal_variables(node, types, entry.variables.keys).each do |name, local|
+          universals[name] = ::Parfe::TypeChecker::Bound.new(term: local.value, type: @subtyping.bounded(local.current))
+        end
+        universals.freeze
         node.contract.each do |clause|
           case clause
           when ::Parfe::AST::RequiresNode
             @verifier.check_declared_formula(clause.formula, entry)
           when ::Parfe::AST::EnsuresNode
-            @verifier.check_declared_formula(clause.formula, entry.with(post: pre, result: result_bound, blocks: block_functions(method, nil, false, pre, nil) || entry.blocks))
+            exit = entry.with(post: pre, result: result_bound, blocks: block_functions(method, nil, false, pre, nil) || entry.blocks)
+            @verifier.check_declared_formula(clause.formula, exit.with(variables: exit.variables.merge(universals)))
           when ::Parfe::AST::RaisesNode
             formula = clause.formula
             if formula
@@ -572,6 +581,159 @@ module Parfe
         if node && target.is_a?(::Parfe::AST::Spec::Variable) && extern_method?(method) && !parameter_names(node).include?(target.name) && !definition.models.key?(target.name)
           error("`#{target.name}` is not a parameter, or a model of `#{definition.name.join("::".freeze)}`", target.location)
         end
+      end
+
+      # The variables of `∀` of the postconditions of a method, `ensures ∀ u :: Entry. φ`: each is a value of its type
+      # that was there where the method begins, as a parameter is, and that the body does not know, of which the
+      # postcondition is proved, so it holds of every such value of the type. The formulas of the body name it, as an
+      # `assert` that uses a lemma of it. The values of the type do not change, and a caller knows the postcondition of
+      # the values that it has before the call.
+      private def universal_variables(node, types, parameters)
+
+        variables = ::Hash.new()
+        node.contract.each do |clause|
+          if clause.is_a?(::Parfe::AST::EnsuresNode)
+            if !clause.variables.empty? && (node.modifier == :overridable || node.modifier == :abstract || node.modifier == :override)
+              error("`#{node.name}` is `#{node.modifier}`, and `∀` of a postcondition is of a method that no class overrides", clause.location)
+            elsif !clause.variables.empty? && node.body.nil?
+              error("`∀` of a postcondition is of a method with a body, which proves it".freeze, clause.location)
+            end
+            clause.variables.each do |variable|
+              written = variable.type
+              declared = written ? @definitions.resolve(written, types) : nil
+              existing = variables[variable.name]
+              if written.nil? || declared.nil? || declared.is_a?(::Parfe::TypeChecker::Types::Invalid)
+                next
+              elsif parameters.include?(variable.name)
+                error("`#{variable.name}` is a parameter of `#{node.name}`", variable.location)
+                next
+              elsif existing
+                if existing.declared != declared
+                  error("`#{variable.name}` is `#{existing.declared}` in another postcondition of `#{node.name}`", variable.location)
+                end
+                next
+              end
+              if declared.is_a?(::Parfe::TypeChecker::Types::Refinement)
+                error("a call knows the postcondition of the values of the type that it has: write the condition of `#{variable.name}` on the left of `⇒`", written.location)
+              elsif !changeless?(declared, [].freeze, ::Parfe::TypeChecker::Checker::DEPTH)
+                error(
+                  "`#{variable.name}` is `#{declared}`, whose objects can change: a variable of `∀` of a postcondition is of the values that do not change, as those of a `data` whose fields are such values",
+                  written.location
+                )
+              end
+              value = @verifier.fresh(variable.name.to_s, declared)
+              # The value is one that was there where the method begins
+              @values.declare_entry(value.name)
+              variables[variable.name] = ::Parfe::TypeChecker::Local.new(kind: :let, declared: declared, current: declared, noescape: false, value: value)
+            end
+          end
+        end
+        (variables.dup.freeze).freeze
+      end
+
+      # Whether the values of the type are the same in every state: nil, the booleans, the numbers, the symbols, the
+      # values of the specifications, the frozen collections of such values, and the values of a `data` whose fields
+      # are of such types. `seen` are the `data` that are being read, which have their own values in their fields.
+      private def changeless?(subject, seen, depth); seen.freeze
+
+        if depth <= 0
+          return false
+        end
+        case subject
+        when ::Parfe::TypeChecker::Types::Nil, ::Parfe::TypeChecker::Types::Bool, ::Parfe::TypeChecker::Types::Literal
+          true
+        when ::Parfe::TypeChecker::Types::Alias
+          changeless?(@definitions.expand(subject), seen, depth - 1)
+        when ::Parfe::TypeChecker::Types::Union
+          subject.types.all? { |member| changeless?(member, seen, depth - 1) }
+        when ::Parfe::TypeChecker::Types::Tuple
+          subject.types.all? { |member| changeless?(member, seen, depth - 1) }
+        when ::Parfe::TypeChecker::Types::Refinement
+          changeless?(subject.base, seen, depth - 1)
+        when ::Parfe::TypeChecker::Types::ClassInstance
+          name = subject.name
+          definition = @definitions.class_definition(name)
+          if [[:Integer].freeze, [:Float].freeze, [:Symbol].freeze, [:NilClass].freeze, [:TrueClass].freeze, [:FalseClass].freeze].freeze.include?(name)
+            true
+          elsif [[:seq].freeze, [:text].freeze, [:map].freeze, [:set].freeze].freeze.include?(name)
+            subject.arguments.all? { |argument| changeless?(argument, seen, depth - 1) }
+          elsif definition && definition.kind == :data
+            seen.include?(name) ||
+              (subject.arguments.all? { |argument| changeless?(argument, seen, depth - 1) } &&
+                definition.fields.all? { |field| changeless?(field.type, (seen + [name].freeze).freeze, depth - 1) })
+          elsif subject.ownership == :frozen || subject.ownership == :freezing
+            [[:Array].freeze, [:Hash].freeze, [:Set].freeze, [:String].freeze].freeze.include?(name) && subject.arguments.all? { |argument| changeless?(argument, seen, depth - 1) }
+          else
+            false
+          end
+        else
+          false
+        end
+      end
+
+      # The values that a call has, of which it knows a postcondition with `∀`: the object and the arguments of the
+      # call, as its scope has them, and the variables and `self` of the code of the call. They were there before the
+      # call, as the value that the method proves the postcondition of is: its result is not one of them, as the
+      # method knows the objects that it creates from that value.
+      private def universal_candidates(scope, caller)
+        candidates = ::Array.new()
+        terms = ::Array.new()
+        all = ::Array.new()
+        all.concat(scope.variables.values)
+        all.concat(variable_bounds(caller).values)
+        receiver = scope.receiver
+        caller_receiver = receiver_bound(caller)
+        if receiver
+          all << receiver
+        end
+        if caller_receiver
+          all << caller_receiver
+        end
+        all.each do |bound|
+          text = bound.term.to_s.freeze
+          unless terms.include?(text)
+            terms << text
+            candidates << bound
+          end
+        end
+        candidates
+      end
+
+      # The scopes of a call where it knows a postcondition of its method: the scope of the call, and for a
+      # postcondition with `∀` one for each of the values of the types of its variables that the call has
+      private def universal_scopes(clause, scope, caller)
+        scopes = [scope].freeze
+        if clause.variables.empty?
+          return (scopes).freeze
+        end
+        candidates = universal_candidates(scope, caller).freeze
+        clause.variables.each do |variable|
+          written = variable.type
+          declared = written ? @definitions.resolve(written, scope.type_context) : nil
+          extended = ::Array.new()
+          scopes.each do |inner|
+            candidates.each do |candidate|
+              if declared && extended.size < ::Parfe::TypeChecker::Checker::UNIVERSAL_LIMIT && changeless?(declared, [].freeze, ::Parfe::TypeChecker::Checker::DEPTH) && @subtyping.subtype?(candidate.type, declared)
+                extended << inner.with(variables: inner.variables.merge({ variable.name => candidate }.freeze))
+              end
+            end
+          end
+          scopes = extended.dup.freeze
+        end
+        (scopes).freeze
+      end
+
+      # What a call knows by a postcondition of its method, in the scope of the call
+      private def known_postcondition(clause, scope, caller)
+
+        known = ::Array.new()
+        universal_scopes(clause, scope, caller).each do |inner|
+          term = translate(clause.formula, inner, ::Parfe::Shared::Table.new(), false)
+          if term
+            known << term
+          end
+        end
+        known
       end
 
       # A method of `extern` whose contract says what the state of `self` is after it says that it changes it: the callers
@@ -1285,6 +1447,8 @@ module Parfe
           @values.declare_initializing(made)
           locals = locals.assume(::Parfe::TypeChecker::SMT.negation(::Parfe::TypeChecker::SMT.equality(::Parfe::TypeChecker::SMT.named(made), @verifier.nil_value))).with(unassigned: unassigned_at_entry(definition))
         end
+        contract_types = found.type_context || ::Parfe::TypeChecker::TypeContext.new(scopes: context.scopes, variables: variables)
+        locals = locals.with(ghosts: universal_variables(node, contract_types, locals.variables.keys))
         frame = ::Parfe::TypeChecker::Frame.new(
           method: found,
           node: node,
@@ -1294,7 +1458,7 @@ module Parfe
           invariants: node.singleton || definition.kind == :data ? [].freeze : definition.invariants,
           subclass_invariants: node.singleton ? ([].freeze) : subclass_invariants(definition),
           constraints: constrained?(found) ? class_constraints(definition.self_type) : [].freeze,
-          type_context: found.type_context || ::Parfe::TypeChecker::TypeContext.new(scopes: context.scopes, variables: variables),
+          type_context: contract_types,
           return_type: method_type.return_type
         )
         @method_calls.enter(found)
@@ -6494,10 +6658,7 @@ module Parfe
           scope = ::Parfe::TypeChecker::SpecScope.new(variables: parameters, receiver: bound, state: pre, post: current, result: nil, type_context: type_context, narrowed: {}.freeze)
           node.contract.each do |clause|
             if clause.is_a?(::Parfe::AST::EnsuresNode)
-              term = translate(clause.formula, scope, ::Parfe::Shared::Table.new(), false)
-              if term
-                current = current.assume(term)
-              end
+              known_postcondition(clause, scope, pre).freeze.each { |term| current = current.assume(term) }
             end
           end
         end
@@ -7018,7 +7179,7 @@ module Parfe
         end
         scope = ::Parfe::TypeChecker::SpecScope.new(variables: given, receiver: bound, state: pre, post: returned, result: call.result, type_context: other_types, narrowed: {}.freeze)
         other_node.contract.each do |clause|
-          if clause.is_a?(::Parfe::AST::EnsuresNode)
+          if clause.is_a?(::Parfe::AST::EnsuresNode) && clause.variables.empty?
             prove_compatible(returned, clause.formula, scope, "#{prefix}: it does not ensure `#{text_of(clause.formula)}`, which the parent does", location)
           end
         end
@@ -8163,9 +8324,8 @@ module Parfe
         if method_types
           scope = ::Parfe::TypeChecker::SpecScope.new(variables: parameters, receiver: bound, state: pre, post: current, result: result_bound, type_context: method_types, narrowed: {}.freeze)
           contract.each do |clause|
-            term = clause.is_a?(::Parfe::AST::EnsuresNode) ? translate(clause.formula, scope, ::Parfe::Shared::Table.new(), false) : nil
-            if term
-              returned = returned.assume(term)
+            if clause.is_a?(::Parfe::AST::EnsuresNode)
+              known_postcondition(clause, scope, pre).freeze.each { |term| returned = returned.assume(term) }
             end
           end
         end
@@ -8489,7 +8649,7 @@ module Parfe
       # The postconditions of the method, with what its formula says of its result
       private def postconditions(method, result_type)
         node = method.node
-        written = node ? node.contract.filter_map { |clause| clause.is_a?(::Parfe::AST::EnsuresNode) ? clause.formula : nil }.freeze : ([].freeze)
+        written = node ? node.contract.filter_map { |clause| clause.is_a?(::Parfe::AST::EnsuresNode) && clause.variables.empty? ? clause.formula : nil }.freeze : ([].freeze)
         # The result of a method with a formula is what its formula is
         defined = node ? @verifier.result_formula(node, @subtyping.bounded(result_type)) : nil
         defined ? ((([defined].freeze) + written).freeze).freeze : (written).freeze
@@ -8497,7 +8657,8 @@ module Parfe
 
       # Whether a call of the method knows something by its postconditions
       private def postconditions?(method, result_type)
-        !method.type_context.nil? && !postconditions(method, result_type).empty?
+        node = method.node
+        !method.type_context.nil? && (!postconditions(method, result_type).empty? || (!node.nil? && node.contract.any? { |clause| clause.is_a?(::Parfe::AST::EnsuresNode) }))
       end
 
       # What the postconditions of the method say of a call whose value is `returned`: of the state where the method
@@ -8537,6 +8698,20 @@ module Parfe
             terms << term
           end
         end
+        # A postcondition with `∀` is known of the values that the call has
+        node = method.node
+        if node && !extern_method?(method)
+          node.contract.each do |clause|
+            if clause.is_a?(::Parfe::AST::EnsuresNode) && !clause.variables.empty?
+              universal_scopes(clause, scope, pre).each do |inner|
+                term = translate_given(clause.formula, inner)
+                if term
+                  terms << term
+                end
+              end
+            end
+          end
+        end
         terms
       end
 
@@ -8556,10 +8731,7 @@ module Parfe
         node.contract.each do |clause|
           case clause
           when ::Parfe::AST::EnsuresNode
-            term = translate(clause.formula, left_scope.with(result: returned), ::Parfe::Shared::Table.new(), false)
-            if term
-              after << term
-            end
+            after.concat(known_postcondition(clause, left_scope.with(result: returned), pre))
           when ::Parfe::AST::LeavesNode
             term = translate(clause.formula, left_scope, ::Parfe::Shared::Table.new(), false)
             if term
@@ -11132,6 +11304,10 @@ module Parfe
 
       private def variable_bounds(locals)
         bounds = ::Hash.new()
+        # A variable of the code is nearer than one of `∀` of a postcondition
+        locals.ghosts.each do |name, local|
+          bounds[name] = ::Parfe::TypeChecker::Bound.new(term: local.value, type: @subtyping.bounded(local.current))
+        end
         locals.variables.each do |name, local|
           # The contract reads a value of a type parameter as one of its upper bound
           bounds[name] = ::Parfe::TypeChecker::Bound.new(term: local.value, type: @subtyping.bounded(local.current))

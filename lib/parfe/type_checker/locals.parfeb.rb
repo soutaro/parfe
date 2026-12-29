@@ -39,7 +39,10 @@ module Parfe
     # - `values` names the new values.
     # - `began` is of the state where a method began as the formulas of the state where it leaves read it, and nil of
     #   another state.
-    ::Parfe::TypeChecker::Locals = ::Data.define(:variables, :heap, :facts, :values, :receiver, :owner, :fresh, :taken, :lent, :written, :unassigned, :began); class ::Parfe::TypeChecker::Locals; def initialize(variables:, heap:, facts:, values:, receiver: nil, owner: nil, fresh:, taken: [].freeze, lent: [].freeze, written: [].freeze, unassigned: [].freeze, began: nil) = super(variables: variables.freeze, heap: heap.freeze, facts: facts.freeze, values: values, receiver: receiver.freeze, owner: owner.freeze, fresh: fresh.freeze, taken: taken.freeze, lent: lent.freeze, written: written.freeze, unassigned: unassigned.freeze, began: began)
+    # - `ghosts` are the variables of `∀` of the postconditions of the method, values that the body does not know, which
+    #   only its formulas read.
+    ::Parfe::TypeChecker::Locals = ::Data.define(:variables, :heap, :facts, :values, :receiver, :owner, :fresh, :taken, :lent, :written, :unassigned, :began, :ghosts); class ::Parfe::TypeChecker::Locals; def initialize(variables:, heap:, facts:, values:, receiver: nil, owner: nil, fresh:, taken: [].freeze, lent: [].freeze, written: [].freeze, unassigned: [].freeze, began: nil, ghosts: {}.freeze) = super(variables: variables.freeze, heap: heap.freeze, facts: facts.freeze, values: values, receiver: receiver.freeze, owner: owner.freeze, fresh: fresh.freeze, taken: taken.freeze, lent: lent.freeze, written: written.freeze, unassigned: unassigned.freeze, began: began, ghosts: ghosts.freeze)
+
 
 
 

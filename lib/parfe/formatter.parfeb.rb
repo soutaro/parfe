@@ -1466,6 +1466,11 @@ module Parfe
         return concat("calls #{node.names.join(", ".freeze)} of ", target, having)
       end
       keyword = text(clause_keyword(node).ljust(width) + " ".freeze)
+      if node.is_a?(::Parfe::AST::EnsuresNode) && !node.variables.empty?
+        # `ensures ∀ u :: Entry. φ`, whose formula is in the next lines where the line is too long
+        variables = concat(clause_keyword(node).ljust(width), lemma_variables_doc(node.variables))
+        return group(variables, nest(line, lemma_statement_doc(node.formula, false)))
+      end
       case node
       when ::Parfe::AST::RequiresNode, ::Parfe::AST::EnsuresNode, ::Parfe::AST::InvariantNode
         concat(keyword, spec_doc(node.formula, ::Parfe::Formatter::SPEC_QUANTIFIER))

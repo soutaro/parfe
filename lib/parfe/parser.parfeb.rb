@@ -120,6 +120,9 @@ module Parfe
     # How `expect` describes the tokens that are not symbols
     TOKEN_DESCRIPTIONS = { identifier: "a name".freeze, constant: "a constant name".freeze, label: "a label".freeze, integer: "an integer".freeze }.freeze
 
+    # `∀ u, v :: T.` with no `∈` before the `.` that ends the variables
+    UNIVERSAL = /[ \t]*∀\s*[a-z_][A-Za-z0-9_]*(\s*,\s*[a-z_][A-Za-z0-9_]*)*\s*::((?!\bin\b)[^∈.])*\.\s/
+
     # The clauses in the lines after the signature of a method
     METHOD_CLAUSES = [:requires, :ensures, :modifies, :raises, :decreases, :diverges].freeze
 
@@ -3976,7 +3979,12 @@ module Parfe
         ::Parfe::AST::RequiresNode.new(formula: parse_formula, location: location_from(start))
       when :ensures
         advance(:spec)
-        ::Parfe::AST::EnsuresNode.new(formula: parse_formula, location: location_from(start))
+        # `∀ u :: Entry.`, the variables of the postcondition, and not `∀ x ∈ s.` or `∀ x :: Entry ∈ s.` of a formula
+        variables = [].freeze
+        if looking_at?(::Parfe::Parser::UNIVERSAL)
+          variables = parse_lemma_variables.freeze
+        end
+        ::Parfe::AST::EnsuresNode.new(formula: parse_formula, variables: variables, location: location_from(start))
       when :modifies
         advance(:spec)
         targets = [parse_modifies_target].freeze.dup
@@ -5520,6 +5528,9 @@ module Parfe
         advance(:type)
         ty = parse_type
         switch_mode(:spec)
+      end
+      if ty && peek.type == :"."
+        raise syntax_error("expected `∈`: a variable of every value of its type is one of a lemma, or of a postcondition that begins with it, `ensures ∀ u :: T. φ`".freeze, peek)
       end
       unless peek.type == :"∈" || peek.type == :in
         raise expected("`∈`".freeze)

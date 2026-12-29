@@ -653,8 +653,9 @@ module Parfe
     data RequiresNode(formula :: Spec::node, location :: Location)
     end
 
-    # `ensures result = @balance′`
-    data EnsuresNode(formula :: Spec::node, location :: Location)
+    # `ensures result = @balance′`, and `ensures ∀ u :: Entry. φ`, whose `variables` are of every value of their types,
+    # as those of a lemma
+    data EnsuresNode(formula :: Spec::node, variables = [] :: frozen Array⟨LemmaParameterNode⟩, location :: Location)
     end
 
     # `modifies @balance, from.@balance, xs, state, cart.state`. `targets` are `Spec::InstanceVariable`s,

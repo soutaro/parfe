@@ -1,0 +1,41 @@
+module Steep
+  data Keyword(type :: ty, optional :: bool)
+  end
+
+  # The keyword parameters of a method type: `(a: Integer, ?b: String, **Symbol)`
+  data Keywords(list :: frozen Hash⟨Symbol, Keyword⟩, rest :: ty?)
+    # The type of the argument of the keyword `x`, or nil where it is not taken
+    def takes(x :: Symbol) → ty? ≜ if x ∈ list->entries then list->entries[x].type else rest
+
+    # A call has the keyword `x`
+    def needs?(x :: Symbol) → bool ≜ x ∈ list->entries ∧ ¬list->entries[x].optional
+
+    # The least keywords that cover both: `p | q` takes the keywords of `p` and those of `q`
+    def |(other :: Keywords) → Keywords
+      ensures keywords_covers(result, self) ∧ keywords_covers(result, other)
+      ensures ∀ u :: Keywords.
+        keywords_covers(u, self) ∧ keywords_covers(u, other) ⇒ keywords_covers(u, result)
+
+    # The greatest keywords that both cover: `p & q` takes the keywords of both. It is nil where there are none, as one
+    # needs a keyword that the other does not take.
+    def &(other :: Keywords) → Keywords?
+      ensures result ≠ nil ⇒ keywords_covers(self, result) ∧ keywords_covers(other, result)
+      ensures ∀ l :: Keywords.
+        keywords_covers(self, l) ∧ keywords_covers(other, l) ⇒
+          result ≠ nil ∧ keywords_covers(result, l)
+
+    # The parameters take the keywords `args`, whose values are objects of the classes
+    measure keywords_accepts(k :: Keywords, args :: map⟨Symbol, Symbol⟩) → bool ≜
+      (∀ x ∈ k.list->entries. k.needs?(x) ⇒ x ∈ args) ∧
+        (∀ x ∈ args. let t = k.takes(x) in t ≠ nil ∧ has(t, args[x]))
+
+    # `p` takes all the keywords that `q` does, by their types
+    measure keywords_covers(p :: Keywords, q :: Keywords) → bool ≜
+      (∀ x ∈ p.list->entries. p.needs?(x) ⇒ q.needs?(x)) ∧
+        (∀ x ∈ q.list->entries. let t = p.takes(x) in t ≠ nil ∧ below(q.list->entries[x].type, t)) ∧
+        (q.rest ≠ nil ⇒
+          p.rest ≠ nil ∧
+            below(q.rest, p.rest) ∧
+            (∀ x ∈ p.list->entries. x ∉ q.list->entries ⇒ below(q.rest, p.list->entries[x].type)))
+  end
+end

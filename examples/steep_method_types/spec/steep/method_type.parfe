@@ -1,0 +1,133 @@
+import Steep::Params::{params_accepts, params_covers}
+
+# The types of the methods of Ruby, as Steep has them, with their unions, their intersections, and the types of two
+# overloads that it checks a body with
+module Steep
+  # The parameters and the type of the result: `(Integer) -> String`
+  data Function(params :: Params, return_type :: ty)
+  end
+
+  # The block of a method: `{ (Integer) [self: String] -> Symbol }`, or `?{ … }` of one that can be left out. The block
+  # runs with an object of `self_type` as `self`, and with the `self` of where it is written where `self_type` is nil.
+  data Block(type :: Function, optional :: bool, self_type :: ty?)
+  end
+
+  # A call of a method: the positional arguments, objects of the classes `args`, the keywords `names`, and a block or
+  # none
+  model data call(args :: seq⟨Symbol⟩, names :: map⟨Symbol, Symbol⟩, block :: bool)
+
+  # `(Integer) { (String) -> Symbol } -> Float`
+  #
+  # `|`, `&`, and `+` give a type of two, each a bound of the two in an order:
+  #
+  #            the bound      of the types             in the order   there is one
+  #   a | b    the least      above `a` and `b`        `subtype`      where a type is above both
+  #   a & b    the greatest   below `a` and `b`        `subtype`      where a type is below both
+  #   a + b    the least      wider than `a` and `b`   `wider`        always
+  #
+  # A bound is one of the types that are each above the other, which an order does not tell apart: a contract says
+  # which type a method returns but for those. The three methods come first, then the orders, `subtype` and `wider`,
+  # and then `accepts` and `yields`, with the lemmas that say in the terms of calls what the orders are good for: by
+  # `subtype_accepts`, a call that `a | b` takes is one that `a` and `b` take, and by `wider_accepts`, `a + b` takes
+  # the calls of `a` and of `b`.
+  data MethodType(type :: Function, block :: Block?)
+    # `a | b` is the least type of which `a` and `b` are subtypes: the type of `x.m` where `x` is an object of one of two
+    # classes. It is nil where no type is above both.
+    def |(other :: MethodType) → MethodType?
+      ensures result ≠ nil ⇒ subtype(self, result) ∧ subtype(other, result)
+      ensures ∀ u :: MethodType.
+        subtype(self, u) ∧ subtype(other, u) ⇒ result ≠ nil ∧ subtype(result, u)
+
+    # `a & b` is the greatest type that is a subtype of `a` and of `b`. It is nil where no type is below both.
+    def &(other :: MethodType) → MethodType?
+      ensures result ≠ nil ⇒ subtype(result, self) ∧ subtype(result, other)
+      ensures ∀ l :: MethodType.
+        subtype(l, self) ∧ subtype(l, other) ⇒ result ≠ nil ∧ subtype(l, result)
+
+    # `a + b` is the type that Steep checks the body of a `def` with, where the method has the overloads `a` and `b`:
+    # the least type that is wider than `a` and than `b` in every part. There is always one. The body takes the calls
+    # of `a` and of `b`, and it returns, and gives its block, what one of the two says, which can be the other one
+    # than that of the call: a body whose result depends on the overload of the call is not checked without checking
+    # it once for each.
+    def +(other :: MethodType) → MethodType
+      ensures wider(self, result) ∧ wider(other, result)
+      ensures ∀ u :: MethodType. wider(self, u) ∧ wider(other, u) ⇒ wider(result, u)
+
+    # `a <: b`: a method of the type `a` is one of the type `b`, as Steep says it, by the parts of the two types
+    measure subtype(a :: MethodType, b :: MethodType) → bool ≜
+      function_below(a.type, b.type) ∧ block_below(a.block, b.block)
+
+    # `f <: g`
+    measure function_below(f :: Function, g :: Function) → bool ≜
+      params_covers(f.params, g.params) ∧ below(f.return_type, g.return_type)
+
+    # A method with the block `a` is one with the block `b`: it is called with a block where `b` says, and calls it as `b`
+    # says
+    measure block_below(a :: Block?, b :: Block?) → bool ≜
+      if b = nil
+        then a = nil ∨ a.optional
+        else a ≠ nil ∧
+          (b.optional ⇒ a.optional) ∧
+          function_below(b.type, a.type) ∧
+          self_below(a.self_type, b.self_type)
+
+    # `s <: t` of the `self` of a block
+    measure self_below(s :: ty?, t :: ty?) → bool ≜
+      if s = nil then t = nil ∨ t is Top else t ≠ nil ∧ below(s, t)
+
+    # `r` is wider than `a` in every part: it takes the calls of `a`, returns what `a` does, and has the block of `a`,
+    # which it calls as `a` does. `a <: b` is not so: there `a` takes the calls of `b`, and `b` returns what `a` does.
+    measure wider(a :: MethodType, r :: MethodType) → bool ≜
+      params_covers(r.type.params, a.type.params) ∧
+        below(a.type.return_type, r.type.return_type) ∧
+        block_wider(a.block, r.block)
+
+    # A block is given to `r` or not as it is to `a`, and where it is, `r` calls it as `a` does
+    measure block_wider(a :: Block?, r :: Block?) → bool ≜
+      if a = nil
+        then r = nil ∨ r.optional
+        else r ≠ nil ∧
+          (a.optional ⇒ r.optional) ∧
+          params_covers(r.type.params, a.type.params) ∧
+          below(a.type.return_type, r.type.return_type) ∧
+          (a.self_type = nil ∨ r.self_type ≠ nil ∧ below(a.self_type, r.self_type))
+
+    # The method takes the call
+    measure accepts(m :: MethodType, c :: call) → bool ≜
+      params_accepts(m.type.params, c.args, c.names) ∧
+        (if c.block then m.block ≠ nil else m.block = nil ∨ m.block.optional)
+
+    # The method can call the block with the arguments, and with an object of the class `receiver` as `self`, or with the
+    # `self` of where the block is written, nil
+    measure yields(b :: Block, args :: seq⟨Symbol⟩, names :: map⟨Symbol, Symbol⟩, receiver :: Symbol?) → bool ≜
+      params_accepts(b.type.params, args, names) ∧
+        (if receiver = nil
+          then b.self_type = nil ∨ b.self_type is Top
+          else b.self_type ≠ nil ∧ has(b.self_type, receiver))
+
+    # What `a <: b` is good for: a method of the type `a` takes the calls of `b`, returns what `b` says, calls the block
+    # as `b` says, and takes what a block of `b` returns
+    lemma subtype_accepts: ∀ a, b :: MethodType, c :: call.
+      subtype(a, b) ∧ accepts(b, c) ⇒ accepts(a, c)
+
+    lemma subtype_returns: ∀ a, b :: MethodType, x :: Symbol.
+      subtype(a, b) ∧ has(a.type.return_type, x) ⇒ has(b.type.return_type, x)
+
+    lemma subtype_yields: ∀ a, b :: MethodType, args :: seq⟨Symbol⟩, names :: map⟨Symbol, Symbol⟩,
+        receiver :: Symbol?.
+      subtype(a, b) ∧ a.block ≠ nil ∧ b.block ≠ nil ∧ yields(a.block, args, names, receiver) ⇒
+        yields(b.block, args, names, receiver)
+
+    lemma subtype_takes: ∀ a, b :: MethodType, x :: Symbol.
+      subtype(a, b) ∧ a.block ≠ nil ∧ b.block ≠ nil ∧ has(b.block.type.return_type, x) ⇒
+        has(a.block.type.return_type, x)
+
+    # What `wider(a, r)` is good for: a body that is checked with `r` takes the calls of `a`, and what `a` returns is
+    # what `r` says
+    lemma wider_accepts: ∀ a, r :: MethodType, c :: call.
+      wider(a, r) ∧ accepts(a, c) ⇒ accepts(r, c)
+
+    lemma wider_returns: ∀ a, r :: MethodType, x :: Symbol.
+      wider(a, r) ∧ has(a.type.return_type, x) ⇒ has(r.type.return_type, x)
+  end
+end

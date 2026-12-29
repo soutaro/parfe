@@ -1,0 +1,67 @@
+import Steep::{Block, Function, Keyword, Keywords, MethodType, Optional, Params, Positional, Required}
+import Steep::{Rest, Type, Writer}
+
+# Prints the unions and the intersections of the types of some methods, and the types that their bodies are checked with
+let integer = Type.of(:Integer)
+let string = Type.of(:String)
+let symbol = Type.of(:Symbol)
+let no_keywords = new Keywords(list: {}, rest: nil)
+
+# `()`, `(Integer, ?size: Integer)`, `(?Integer, ?String)`, and `(*Symbol)`
+let none = new Params(positional: nil, keywords: no_keywords)
+let sized = new Params(
+  positional: new Required(type: integer, tail: nil),
+  keywords: new Keywords(list: { size: new Keyword(type: integer, optional: true) }, rest: nil)
+)
+let two = new Params(
+  positional: new Optional(type: integer, tail: new Optional(type: string, tail: nil)),
+  keywords: no_keywords
+)
+let many = new Params(positional: new Rest(type: symbol), keywords: no_keywords)
+
+# `(?(Integer | Symbol), ?(String | Symbol), *Symbol)`, what `two` or `many` takes
+let either = new Params(
+  positional: Positional.union(two.positional, many.positional),
+  keywords: no_keywords
+)
+
+let block_of_two = new Block(
+  type: new Function(params: two, return_type: string),
+  optional: true,
+  self_type: string
+)
+let block_of_many = new Block(
+  type: new Function(params: many, return_type: string),
+  optional: false,
+  self_type: nil
+)
+
+let pairs = [
+  [
+    new MethodType(type: new Function(params: two, return_type: integer), block: nil),
+    new MethodType(type: new Function(params: many, return_type: string), block: nil)
+  ],
+  [
+    new MethodType(type: new Function(params: sized, return_type: integer), block: nil),
+    new MethodType(type: new Function(params: either, return_type: string), block: nil)
+  ],
+  [
+    new MethodType(type: new Function(params: sized, return_type: integer), block: nil),
+    new MethodType(type: new Function(params: none, return_type: integer), block: block_of_many)
+  ],
+  [
+    new MethodType(type: new Function(params: none, return_type: integer), block: block_of_two),
+    new MethodType(type: new Function(params: none, return_type: integer), block: block_of_many)
+  ]
+] :: frozen Array⟨[MethodType, MethodType]⟩
+pairs.each do |a, b|
+  let union = a | b
+  let intersection = a & b
+  let overload = a + b
+  puts "a:     #{Writer.method_type(a)}"
+  puts "b:     #{Writer.method_type(b)}"
+  puts "a | b: #{union ? Writer.method_type(union) : "none"}"
+  puts "a & b: #{intersection ? Writer.method_type(intersection) : "none"}"
+  puts "a + b: #{Writer.method_type(overload)}"
+  puts
+end

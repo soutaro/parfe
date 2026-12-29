@@ -1,0 +1,27 @@
+import Steep::Positional::{positional_accepts, positional_covers}
+import Steep::Keywords::{keywords_accepts, keywords_covers}
+
+module Steep
+  data Params(positional :: positional, keywords :: Keywords)
+    # The least parameters that cover both: `p | q` takes the calls of `p` and those of `q`
+    def |(other :: Params) → Params
+      ensures params_covers(result, self) ∧ params_covers(result, other)
+      ensures ∀ u :: Params.
+        params_covers(u, self) ∧ params_covers(u, other) ⇒ params_covers(u, result)
+
+    # The greatest parameters that both cover: `p & q` takes the calls of both. It is nil where there are none, as one
+    # needs an argument that the other does not take.
+    def &(other :: Params) → Params?
+      ensures result ≠ nil ⇒ params_covers(self, result) ∧ params_covers(other, result)
+      ensures ∀ l :: Params.
+        params_covers(self, l) ∧ params_covers(other, l) ⇒ result ≠ nil ∧ params_covers(result, l)
+
+    # A call can have the arguments, which are objects of the classes `args`, and the keywords `names`
+    measure params_accepts(p :: Params, args :: seq⟨Symbol⟩, names :: map⟨Symbol, Symbol⟩) → bool ≜
+      positional_accepts(p.positional, args, 0) ∧ keywords_accepts(p.keywords, names)
+
+    # `p` accepts all the calls that `q` does, by their types
+    measure params_covers(p :: Params, q :: Params) → bool ≜
+      positional_covers(p.positional, q.positional) ∧ keywords_covers(p.keywords, q.keywords)
+  end
+end

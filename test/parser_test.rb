@@ -901,6 +901,39 @@ class ParserTest < Minitest::Test
       PARFE
     )
 
+    # `∀` with the variables and their types, as those of a lemma, begins a postcondition, whose formula is the
+    # rest. A `∀` of the elements of a sequence is of the formula.
+    assert_equal(
+      [
+        [:EnsuresNode, {
+          formula: binary(:"⇒", [:Call, { name: :within, arguments: [[:Self], spec_var(:u)] }], [:Call, { name: :within, arguments: [[:Result], spec_var(:u)] }]),
+          variables: [
+            [:LemmaParameterNode, { name: :u, type: named(:Span) }],
+            [:LemmaParameterNode, { name: :v, type: named(:Span) }],
+            [:LemmaParameterNode, { name: :n, type: named(:Integer) }]
+          ]
+        }],
+        [:EnsuresNode, {
+          formula: [:Quantifier, {
+            kind: :forall, binders: [[:Binder, { name: :x, type: named(:Integer), domain: spec_var(:xs) }]], body: compare(spec_var(:x), :>, spec_int(0))
+          }]
+        }]
+      ],
+      statement(<<~PARFE)[1][:contract]
+        def join(other :: Span) → Span
+          ensures ∀ u, v :: Span, n :: Integer. within(self, u) ⇒ within(result, u)
+          ensures ∀ x :: Integer ∈ xs. x > 0
+          self
+        end
+      PARFE
+    )
+    universal = "expected `∈`: a variable of every value of its type is one of a lemma, or of a postcondition that begins with it, `ensures ∀ u :: T. φ`"
+    assert_syntax_error universal, "def f → Integer\n  requires ∀ u :: Integer. u = u\n  1\nend"
+    assert_syntax_error universal, "def f → Integer\n  ensures result > 0 ∧ ∀ u :: Integer. u = u\n  1\nend"
+    assert_syntax_error universal, "def f → Integer\n  ensures ∀ u :: Integer. ∀ v :: Integer. u = v\n  1\nend"
+    assert_syntax_error universal, "def f → Integer\n  raises Failed ensures ∀ u :: Integer. u = u\n  1\nend"
+    assert_syntax_error "expected `∈`, but found `.`", "def f → Integer\n  ensures ∀ u. u = u\n  1\nend"
+
     # A method without body ends at its last clause
     node = parse("abstract def foo → Integer?
   ensures result ≠ nil
@@ -1593,7 +1626,10 @@ end"
     assert_syntax_error "expected `.` and a space after the binders, but found `=`", "assert Σ x ∈ s = 0"
     assert_syntax_error "expected `∈`, but found `.`", "assert (Σ x. x) = 0"
     assert_syntax_error "expected `∈`, but found `]`", "assert [x | x] = s"
-    assert_syntax_error "expected `∈`, but found `.`", "assert ∀ x :: Integer. x > 0"
+    assert_syntax_error(
+      "expected `∈`: a variable of every value of its type is one of a lemma, or of a postcondition that begins with it, `ensures ∀ u :: T. φ`",
+      "assert ∀ x :: Integer. x > 0"
+    )
     assert_syntax_error "expected a type, but found `∈`", "assert ∀ x :: ∈ s. x > 0"
     assert_syntax_error "expected a name, but found `1`", "assert [x | 1 ∈ s] = s"
     assert_syntax_error "expected `]`, but found `,`", "assert [x + y | x ∈ s, y ∈ t] = s"

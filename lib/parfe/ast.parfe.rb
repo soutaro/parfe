@@ -653,8 +653,9 @@ module Parfe
     ::Parfe::AST::RequiresNode = ::Data.define(:formula, :location); class ::Parfe::AST::RequiresNode
     end
 
-    # `ensures result = @balance′`
-    ::Parfe::AST::EnsuresNode = ::Data.define(:formula, :location); class ::Parfe::AST::EnsuresNode
+    # `ensures result = @balance′`, and `ensures ∀ u :: Entry. φ`, whose `variables` are of every value of their types,
+    # as those of a lemma
+    ::Parfe::AST::EnsuresNode = ::Data.define(:formula, :variables, :location); class ::Parfe::AST::EnsuresNode; def initialize(formula:, variables: [].freeze, location:) = super(formula: formula, variables: variables.freeze, location: location)
     end
 
     # `modifies @balance, from.@balance, xs, state, cart.state`. `targets` are `Spec::InstanceVariable`s,
