@@ -198,6 +198,7 @@ module Parfe
       let @measure_calls :: own MeasureCalls
       let @recursions :: own Recursions
       let @recursing :: own Array⟨Recursing⟩
+      let @recursed :: own Hash⟨RecursedKey, Recursed⟩
       let @defining_groups :: own Array⟨DefiningGroup⟩
       var @ending :: frozen Array⟨frozen String⟩
       let @defining :: own Array⟨frozen Array⟨Symbol⟩⟩
@@ -274,6 +275,8 @@ module Parfe
         @recursions = new Recursions()
         # The groups whose terms are being read, with the states: a call of a measure of one is of its placeholder
         @recursing = new Array()
+        # The terms of the groups that are read, by the groups and what they read of the states
+        @recursed = new Hash()
         # The same of the groups of the methods whose formulas call each other
         @defining_groups = new Array⟨DefiningGroup⟩()
         # The functions of the group whose calls are proved to end, which the queries do not say what they are of
@@ -3137,6 +3140,27 @@ module Parfe
       data Recursing(group :: frozen Array⟨MeasureDefinition⟩, state :: Locals)
       end
 
+      # What the terms of a group of measures that are read in a state are found again by
+      data RecursedKey(
+        measures :: frozen Array⟨frozen Array⟨Symbol⟩⟩,
+        defining :: frozen Array⟨frozen Array⟨Symbol⟩⟩,
+        heap :: frozen Hash⟨frozen String, frozen String⟩,
+        began :: Began?
+      )
+      end
+
+      # The terms of a group of measures as they are read in a state: the names of their functions, and what the
+      # reading added to the logs of the formulas, which the checker reads
+      data Recursed(
+        functions :: frozen Hash⟨frozen Array⟨Symbol⟩, frozen String⟩,
+        ghost_reads :: Integer,
+        compared :: frozen Array⟨[Types::ty, Types::ty]⟩,
+        block_compared :: frozen Array⟨[Types::ty, Types::ty]⟩,
+        hash_keys :: frozen Array⟨Types::ty⟩,
+        hash_values :: frozen Array⟨Types::ty⟩
+      )
+      end
+
       attr_reader :ghost_reads, :compared, :block_compared, :hash_keys, :hash_values
 
       # Reports the errors of the declaration of a measure, with any values of the types of its parameters, and of its
@@ -3285,6 +3309,10 @@ module Parfe
 
       # The names of the functions of the measures of the group in the state, by the names of the measures. While the
       # terms of the group are read in the state, they are the placeholders.
+      #
+      # The terms are read once for the states with the same versions of the fields: a call of a measure of the group
+      # in such a state is of the functions that the first one read, and the logs of the formulas get what that reading
+      # added to them.
       private def recursive_functions(group :: frozen Array⟨MeasureDefinition⟩, state :: Locals) → view Hash⟨frozen Array⟨Symbol⟩, frozen String⟩ | nil
         modifies self
         if @recursing.any? { |entry| entry.group.equal?(group) && entry.state.equal?(state) }
@@ -3292,6 +3320,23 @@ module Parfe
           group.each { |member| placeholders[member.name] = Recursions.placeholder(member.name) }
           return placeholders
         end
+        let key = recursed_key(group, state)
+        let known = key ? @recursed[key] : nil
+        if known
+          @ghost_reads += known.ghost_reads
+          @compared.concat(known.compared)
+          @block_compared.concat(known.block_compared)
+          @hash_keys.concat(known.hash_keys)
+          @hash_values.concat(known.hash_values)
+          return known.functions
+        end
+        let ghost_reads = @ghost_reads
+        let compared = @compared.size
+        let block_compared = @block_compared.size
+        let hash_keys = @hash_keys.size
+        let hash_values = @hash_values.size
+        let errors = @diagnostics.size
+        let count = @values.count
         @recursing << new Recursing(group: group, state: state)
         let collecting = @collecting
         @collecting = nil
@@ -3303,7 +3348,28 @@ module Parfe
         if templates.size < group.size
           return nil
         end
-        @recursions.define(templates)
+        let functions = @recursions.define(templates)
+        # A reading that reports an error, or names a value, is not the same the next time
+        if key && @diagnostics.size == errors && @values.count == count
+          @recursed[key] = new Recursed(
+            functions: functions, ghost_reads: @ghost_reads - ghost_reads, compared: @compared.drop(compared),
+            block_compared: @block_compared.drop(block_compared), hash_keys: @hash_keys.drop(hash_keys),
+            hash_values: @hash_values.drop(hash_values)
+          )
+        end
+        functions
+      end
+
+      # What the terms of the group in the state are kept by: the names of its measures, the methods whose formulas are
+      # being read, a call of which is an error, and what a term reads of the state, the versions of its fields. It is
+      # nil where the terms are read again: where a formula is read to find the methods that it calls, or where it is
+      # declared, which read it in another way, and in the formulas of the methods that call each other, whose calls
+      # are their placeholders in one state only.
+      private def recursed_key(group :: frozen Array⟨MeasureDefinition⟩, state :: Locals) → RecursedKey?
+        if !@probing.nil? || @declaring || @given || !@defining_groups.empty?
+          return nil
+        end
+        new RecursedKey(measures: group.map { |member| member.name }, defining: @defining.dup, heap: state.heap, began: state.began)
       end
 
       # The term of a measure of a group in the state, with the names of its parameters in the queries
@@ -3569,26 +3635,20 @@ module Parfe
       # and its elements are values of `data` or tuples, which are not arrays or hashes that change: it does not have
       # itself, and neither does a frozen hash, of its values. The value of a key that a hash does not have is nil,
       # which is not smaller.
-      private def rank_facts(given :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+      private def rank_facts(survey :: view SMT::Survey) → fresh Array⟨SMT::term⟩
         modifies self
-        let assertions = given.dup.freeze
-        let used = new Hash⟨frozen String, bool⟩()
-        assertions.each { |assertion| SMT.functions(assertion, used) }
-        unless used.key?("rank.of")
+        unless survey.functions.key?("rank.of")
           return new Array⟨SMT::term⟩()
         end
-        let applications = new Array⟨SMT::Apply⟩()
-        assertions.each { |assertion| collect_applications(assertion, applications) }
-        let facts = applications.uniq.filter_map do |application|
+        let applications = survey.applications.freeze
+        let facts = applications.select { |application| !@values.version(application.function).nil? }.filter_map do |application|
           let owner = data_field(application)
           if owner
             let object = application.arguments.fetch(0)
             SMT.implication(instance_of(owner, object), SMT.apply("<", [SMT.apply("rank.of", [application]), SMT.apply("rank.of", [object])]))
           end
         end
-        let elements = new Array⟨SMT::Apply⟩()
-        assertions.each { |assertion| collect_elements(assertion, elements) }
-        elements.uniq.freeze.each do |element|
+        applications.select { |application| application.function == "seq.nth" }.freeze.each do |element|
           let sequence = element.arguments[0]
           let index = element.arguments[1]
           let array = sequence ? frozen_elements(sequence) : nil
@@ -3607,9 +3667,7 @@ module Parfe
           array_facts(array, element, within, facts)
         end
         # A value of a frozen hash, which is not nil, as that of a key that the hash does not have is
-        let values = new Array⟨SMT::Apply⟩()
-        assertions.each { |assertion| collect_selects(assertion, values) }
-        values.uniq.freeze.each do |value|
+        applications.select { |application| application.function == "select" && application.arguments.size == 2 }.freeze.each do |value|
           let map = value.arguments[0]
           let hash = map ? frozen_entries(map) : nil
           unless hash
@@ -3642,17 +3700,6 @@ module Parfe
         if owner
           let object = parts.fetch(0)
           facts << SMT.implication(SMT.conjunction(holding + [instance_of(owner, object)]), SMT.apply("<", [SMT.apply("rank.of", [element]), SMT.apply("rank.of", [object])]))
-        end
-      end
-
-      private def collect_selects(subject :: SMT::term, values :: Array⟨SMT::Apply⟩) → void
-        modifies values
-        decreases subject
-        if subject.is_a?(SMT::Apply)
-          if subject.function == "select" && subject.arguments.size == 2
-            values << subject
-          end
-          subject.arguments.each { |argument| collect_selects(argument, values) }
         end
       end
 
@@ -5764,10 +5811,18 @@ module Parfe
         query(facts, SMT.negation(goal), labels.values.uniq)
       end
 
-      # Whether the fact can hold with the facts: it can unless Z3 shows that it cannot
+      # Whether Z3 shows that the facts imply the goal within the limits of its resources: a check that goes on without
+      # it where Z3 does not, as with a type that is wider, does not wait for an answer as a proof does
+      def shows?(facts :: view Array⟨SMT::term⟩, goal :: SMT::term) → bool
+        modifies self
+        query(facts, SMT.negation(goal), [], false).status == :unsat
+      end
+
+      # Whether the fact can hold with the facts: it can unless Z3 shows, within the limits of its resources, that it
+      # cannot
       def possible?(facts :: view Array⟨SMT::term⟩, fact :: SMT::term) → bool
         modifies self
-        query(facts, fact, []).status != :unsat
+        query(facts, fact, [], false).status != :unsat
       end
 
       # What a formula reads where a method began of an object that is not known to have been there then, or to be
@@ -5928,14 +5983,15 @@ module Parfe
       # this writes, and the measures of the calls of the goal only: most proofs need no more, as those of a loop, whose
       # invariant is one of the facts, and all the rounds can write ten times as many assertions. Where Z3 does not find
       # soon that the first ones cannot hold, which says that all of them cannot, it is asked again with those of the
-      # calls of the facts, and then with all the rounds.
-      private def query(facts :: view Array⟨SMT::term⟩, goal :: SMT::term, asked :: view Array⟨SMT::term⟩) → SMT::Answer
+      # calls of the facts, and then with all the rounds, for which it is given its ten seconds where the caller is
+      # `patient`.
+      private def query(facts :: view Array⟨SMT::term⟩, goal :: SMT::term, asked :: view Array⟨SMT::term⟩, patient = true :: bool) → SMT::Answer
         modifies self
         let given = (facts + [goal]).freeze
         let count = @values.count
         let first = prepared_query(given, asked, goal, true)
         if first.whole
-          return answered(first)
+          return answered(first, patient)
         end
         if refuted?(first)
           return new SMT::Answer(status: :unsat, values: {}, message: nil)
@@ -5947,7 +6003,7 @@ module Parfe
           end
           @values.forget_after(count)
         end
-        answered(prepared_query(given, asked, nil, false))
+        answered(prepared_query(given, asked, nil, false), patient)
       end
 
       private def refuted?(prepared :: Prepared) → bool
@@ -5956,11 +6012,11 @@ module Parfe
       end
 
       # What Z3 answers for the query
-      private def answered(prepared :: Prepared) → SMT::Answer
+      private def answered(prepared :: Prepared, patient :: bool) → SMT::Answer
         modifies self
         let written = written_query(prepared)
         let quoted = written.constants.map { |name| SMT.quote(name).dup.freeze }
-        let answer = @solver.check(written.commands, written.asked + quoted)
+        let answer = @solver.check(written.commands, written.asked + quoted, patient)
         with_values(answer, prepared, written.queried, written.asked, written.constants)
       end
 
@@ -5968,9 +6024,11 @@ module Parfe
       # names, the facts of their types, and the facts of the classes
       private def written_query(prepared :: Prepared) → Written
         modifies self
-        let typing = query_types(prepared.assertions)
-        let theories = theory_facts(prepared, typing)
-        let declared = query_declarations(prepared, typing, theories)
+        # The assertions are read once for all that is read of them, and so are the facts that are written of them
+        let survey = new SMT::Survey()
+        let typing = query_types(prepared.assertions, survey)
+        let theories = theory_facts(prepared, typing, survey)
+        let declared = query_declarations(prepared, typing, theories, survey)
         let variables = typing.variables
         let applications = typing.applications
         let integers = theories.integers
@@ -5990,8 +6048,10 @@ module Parfe
         let text_names = new Hash⟨frozen String, SMT::Name⟩()
         let texts_written = new Hash⟨SMT::Apply, SMT::term⟩()
         let classes_written = new Hash⟨SMT::Apply, SMT::term⟩()
+        # A query without texts has none to name
         let asserted = (class_facts(paths, constants, listed, intervals) + all).freeze.map do |assertion|
-          "(assert #{SMT.shared_text(numbered_classes(name_texts(assertion, text_names, texts_written), intervals, classes_written))})"
+          let named = written ? name_texts(assertion, text_names, texts_written) : assertion
+          "(assert #{SMT.shared_text(numbered_classes(named, intervals, classes_written))})"
         end
         # The numbers of the values shown, which are integers
         let numbers = numbered ? shown.flat_map { |term| ([SMT.apply("int.of", [term]), instance_of([:Integer], term)] :: frozen Array⟨SMT::term⟩) } : ([] :: frozen Array⟨SMT::term⟩)
@@ -6041,11 +6101,13 @@ module Parfe
           end
         end
         let objects = new Hash⟨frozen String, Array⟨SMT::term⟩⟩()
-        let named = new Hash⟨frozen String, bool⟩()
+        let visited = new Hash⟨SMT::Apply, bool⟩()
+        let plain = new SMT::Survey()
         assertions.each do |assertion|
-          collect_objects(assertion, objects)
-          SMT.names(assertion, named)
+          collect_objects(assertion, objects, visited)
+          plain.add(assertion)
         end
+        let named = plain.names
         # The values shown are of the values that the query names: a lemma shows its parameters, which a goal of it can
         # leave out
         let kept = new Array⟨Integer⟩()
@@ -6060,8 +6122,7 @@ module Parfe
         shown = kept.map { |index| shown.fetch(index) }.freeze
         # Whether the facts are of `initialize`, which is making its `self`
         let making = named.keys.any? { |name| @values.initializing?(name) }
-        let applied = new Hash⟨frozen String, bool⟩()
-        assertions.each { |assertion| SMT.functions(assertion, applied) }
+        let applied = plain.functions
         # What a field was where the method began is said only of a field that is read so
         let read = assertions.reject { |assertion| unread?(assertion, applied) }
         let known = known_objects(read, named.keys, making)
@@ -6072,9 +6133,11 @@ module Parfe
         # changes no answer, as its observers can be any values that they say. A query that is asked again with more
         # where Z3 does not find soon that it cannot hold leaves out the observers that its terms do not read too.
         let light = shallow && !(recursion.whole && quantifiers.whole?)
-        var expanded = expanded_assertions +
-          observer_facts(observed_states(expanded_assertions), functions_of(expanded_assertions), light ? OBSERVER_ROUNDS : 1)
-        expanded += data_facts(expanded)
+        let survey = new SMT::Survey()
+        expanded_assertions.each { |assertion| survey.add(assertion) }
+        let observers = observer_facts(observed_states(survey), survey.functions, light ? OBSERVER_ROUNDS : 1)
+        observers.each { |fact| survey.add(fact) }
+        let expanded = expanded_assertions + observers + data_facts(survey)
         new Prepared(assertions: expanded, wanted: wanted, shown: shown, sums: sums.functions, whole: recursion.whole && quantifiers.whole?, left: recursion.left)
       end
 
@@ -6084,20 +6147,16 @@ module Parfe
       # objects that are expanded, leave those formulas out
       private def quantified_refinements(assertions :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         modifies self
-        let found = new Hash⟨frozen String, bool⟩()
-        let versioned = new Array⟨SMT::Apply⟩()
-        assertions.dup.freeze.each do |assertion|
-          SMT.names(assertion, found)
-          collect_applications(assertion, versioned)
-        end
+        let survey = new SMT::Survey()
+        assertions.dup.freeze.each { |assertion| survey.add(assertion) }
         let typed = new Array⟨[SMT::term, Types::ty]⟩()
-        found.each_key do |name|
+        survey.names.each_key do |name|
           let declared = @values.type_of(name)
           if declared
             typed << [SMT.named(name), declared]
           end
         end
-        versioned.uniq.each do |application|
+        survey.applications.each do |application|
           let version = @values.version(application.function)
           if version
             typed << [application, version.type]
@@ -6140,20 +6199,40 @@ module Parfe
         index ? object.arguments[index] : nil
       end
 
-      # The names of the values in the assertions, the applications in them, and the facts of their types
-      private def query_types(expanded :: frozen Array⟨SMT::term⟩) → Typing
-        modifies self
-        let found = new Hash⟨frozen String, bool⟩()
+      # The names of the values in the assertions, the applications in them, and the facts of their types. The survey,
+      # which has read nothing, reads the assertions.
+      private def query_types(expanded :: frozen Array⟨SMT::term⟩, survey :: SMT::Survey) → Typing
+        modifies self, survey
+        expanded.each { |assertion| survey.add(assertion) }
         let versioned = new Array⟨SMT::Apply⟩()
         let observations = new Array⟨SMT::Apply⟩()
-        expanded.each do |assertion|
-          SMT.names(assertion, found)
-          collect_applications(assertion, versioned)
-          collect_observations(assertion, observations)
+        let elements = new Array⟨SMT::Apply⟩()
+        let looked_up = new Array⟨SMT::Apply⟩()
+        let selected = new Array⟨SMT::Apply⟩()
+        survey.applications.each do |application|
+          let function = application.function
+          if @values.version(function)
+            versioned << application
+          end
+          if @values.observer(function)
+            observations << application
+          end
+          if function == "seq.nth"
+            elements << application
+          elsif function == "select"
+            # The values of the maps, `(select (map.of m) k)`
+            if @map_values.key?(application.to_s)
+              looked_up << application
+            end
+            # The members of the sets that are looked up, `(select a x)` of an array `a` of the members of a set
+            if application.arguments.size == 2 && @set_members.key?(application.arguments.fetch(0).to_s)
+              selected << application
+            end
+          end
         end
         let applications = new Array⟨SMT::term⟩()
         applications.concat(versioned)
-        let variables = found.keys.select { |name| !@values.type_of(name).nil? }.freeze
+        let variables = survey.names.keys.select { |name| !@values.type_of(name).nil? }.freeze
         let type_facts = variables.filter_map do |name|
           let declared = @values.type_of(name)
           declared ? type_fact(SMT.named(name), declared, false) : nil
@@ -6162,8 +6241,8 @@ module Parfe
         # the type of the field where the formula writes the value only, as `x` of `x is Integer ⇒ Box(x).value = x`: it
         # is of the type where what it is written with is, which says nothing new, and with which Z3 finds the values
         # of a counterexample sooner
-        applications.uniq.freeze.each do |application|
-          let version = application.is_a?(SMT::Apply) ? @values.version(application.function) : nil
+        versioned.dup.freeze.each do |application|
+          let version = @values.version(application.function)
           if version && written_field?(application)
             let argument = written_with(application, version.family)
             if argument
@@ -6176,25 +6255,24 @@ module Parfe
         end
         # The values of the measures that call themselves are of their types
         let recursive = new Array⟨SMT::Apply⟩()
-        expanded.each { |assertion| collect_recursive(assertion, recursive) }
-        recursive.uniq.freeze.each do |application|
+        let read = new Hash⟨SMT::Apply, bool⟩()
+        expanded.each { |assertion| collect_recursive(assertion, recursive, read) }
+        recursive.dup.freeze.each do |application|
           let function = @recursions.function(application.function)
           if function && function.sort == "Value"
             type_facts << type_fact(application, function.type, false)
             applications << application
           end
         end
-        observations.uniq.freeze.each do |observation|
-          let observed_type = observation.is_a?(SMT::Apply) ? @values.observer(observation.function) : nil
+        observations.dup.freeze.each do |observation|
+          let observed_type = @values.observer(observation.function)
           if observed_type
             type_facts << type_fact(observation, observed_type, false)
           end
           applications << observation
         end
         # An element of a sequence is of the type of its elements, when its index is within the size
-        let elements = new Array⟨SMT::Apply⟩()
-        expanded.each { |assertion| collect_elements(assertion, elements) }
-        elements.uniq.freeze.each do |element|
+        elements.dup.freeze.each do |element|
           let element_type = @elements[element.to_s]
           let sequence = element.arguments[0]
           let index = element.arguments[1]
@@ -6205,9 +6283,7 @@ module Parfe
           applications << element
         end
         # A value of a map is nil, or of the type of its values
-        let looked_up = new Array⟨SMT::Apply⟩()
-        expanded.each { |assertion| collect_map_values(assertion, looked_up) }
-        looked_up.uniq.freeze.each do |looked|
+        looked_up.dup.freeze.each do |looked|
           let value_type = @map_values[looked.to_s]
           if value_type
             type_facts << SMT.implication(SMT.negation(SMT.equality(looked, nil_value)), type_fact(looked, value_type, false))
@@ -6215,9 +6291,7 @@ module Parfe
           applications << looked
         end
         # A member of a set is of the type of its members
-        let selected = new Array⟨SMT::Apply⟩()
-        expanded.each { |assertion| collect_members(assertion, selected) }
-        selected.uniq.freeze.each do |selection|
+        selected.dup.freeze.each do |selection|
           let member_type = @set_members[selection.arguments.fetch(0).to_s]
           let member = selection.arguments.fetch(1)
           if member_type
@@ -6228,66 +6302,85 @@ module Parfe
         new Typing(variables: variables, applications: applications, facts: type_facts)
       end
 
-      # The assertions with the facts of their types and of the theories that they read
-      private def theory_facts(prepared :: Prepared, typing :: Typing) → Theories
-        modifies self
+      # The assertions with the facts of their types and of the theories that they read. The survey, which has read
+      # the assertions, reads the facts.
+      private def theory_facts(prepared :: Prepared, typing :: Typing, survey :: SMT::Survey) → Theories
+        modifies self, survey
         let expanded = prepared.assertions
         let shown = prepared.shown
         let variables = typing.variables
-        let applications = typing.applications
+        let applications = typing.applications.uniq
         let type_facts = typing.facts
+        type_facts.each { |fact| survey.add(fact) }
         let integers = new Array⟨SMT::Apply⟩()
         let sequences = new Array⟨SMT::Apply⟩()
         let texts = new Array⟨SMT::Apply⟩()
         let maps = new Array⟨SMT::Apply⟩()
         let sets = new Array⟨SMT::Apply⟩()
-        let used = new Hash⟨frozen String, bool⟩()
-        (expanded + type_facts).freeze.each do |assertion|
-          collect_integers(assertion, integers)
-          collect_sequences(assertion, sequences)
-          collect_texts(assertion, texts)
-          collect_maps(assertion, maps)
-          collect_sets(assertion, sets)
-          SMT.functions(assertion, used)
+        survey.applications.each do |application|
+          let function = application.function
+          if function == "v.int"
+            integers << application
+          elsif function == "v.seq"
+            sequences << application
+          elsif function == "v.text"
+            texts << application
+          elsif function == "v.map"
+            maps << application
+          elsif function == "v.set"
+            sets << application
+          end
         end
         # The values shown are asked for their numbers and their characters, which can be of a sequence that no assertion
         # reads, as the size of one in a field of a `data`
+        let asked = new Hash⟨frozen String, bool⟩()
         shown.each do |term|
           collect_integers(term, integers)
           collect_texts(term, texts)
-          SMT.functions(term, used)
+          SMT.functions(term, asked)
         end
-        let numbered = !integers.empty? || used.key?("int.of")
-        let sequenced = !sequences.empty? || used.key?("seq.of")
-        let written = !texts.empty? || used.key?("text.of")
-        let mapped = !maps.empty? || used.key?("map.of")
-        let setted = !sets.empty? || used.key?("set.of")
-        var all = expanded + type_facts + (numbered ? integer_facts(integers.uniq, variables, applications.uniq) : []) +
-          (sequenced ? sequence_facts(sequences.uniq, variables, applications.uniq) : []) +
-          (written ? text_facts(texts.uniq, variables, applications.uniq) : []) +
-          (mapped ? map_facts(maps.uniq, variables, applications.uniq) : []) +
-          (setted ? set_facts(sets.uniq, variables, applications.uniq) : []) + created_facts(variables, applications.uniq) +
-          owned_facts(applications.uniq)
-        all += rank_facts(all)
+        let used = survey.functions
+        let numbered = !integers.empty? || used.key?("int.of") || asked.key?("int.of")
+        let sequenced = !sequences.empty? || used.key?("seq.of") || asked.key?("seq.of")
+        let written = !texts.empty? || used.key?("text.of") || asked.key?("text.of")
+        let mapped = !maps.empty? || used.key?("map.of") || asked.key?("map.of")
+        let setted = !sets.empty? || used.key?("set.of") || asked.key?("set.of")
+        let theories = new Array⟨SMT::term⟩()
+        if numbered
+          theories.concat(integer_facts(integers.uniq, variables, applications))
+        end
+        if sequenced
+          theories.concat(sequence_facts(sequences, variables, applications))
+        end
+        if written
+          theories.concat(text_facts(texts.uniq, variables, applications))
+        end
+        if mapped
+          theories.concat(map_facts(maps, variables, applications))
+        end
+        if setted
+          theories.concat(set_facts(sets, variables, applications))
+        end
+        theories.concat(created_facts(variables, applications))
+        theories.concat(owned_facts(applications))
+        theories.each { |fact| survey.add(fact) }
+        let ranks = rank_facts(survey)
+        ranks.each { |fact| survey.add(fact) }
+        let all = expanded + type_facts + theories + ranks
         new Theories(all: all, integers: integers.dup, numbered: numbered, sequenced: sequenced, written: written, mapped: mapped, setted: setted)
       end
 
       # The commands that declare the sorts, the constants, and the functions of the query
-      private def query_declarations(prepared :: Prepared, typing :: Typing, theories :: Theories) → Declared
+      private def query_declarations(prepared :: Prepared, typing :: Typing, theories :: Theories, survey :: view SMT::Survey) → Declared
         modifies self
-        let all = theories.all
         let variables = typing.variables
         let numbered = theories.numbered
         let sequenced = theories.sequenced
         let written = theories.written
         let mapped = theories.mapped
         let setted = theories.setted
-        let names = new Hash⟨frozen String, bool⟩()
-        let functions = new Hash⟨frozen String, bool⟩()
-        all.each do |assertion|
-          SMT.names(assertion, names)
-          SMT.functions(assertion, functions)
-        end
+        let names = survey.names
+        let functions = survey.functions
         let constants = (["v.nil", "v.true", "v.false"] + names.keys.select { |name| name.start_with?("v.:") }).uniq.freeze
         let predicates = functions.keys.select { |name| name.start_with?("is ") }.freeze
         let paths = predicates.map { |name| name.delete_prefix("is ").split("::").map { |part| part.to_sym }.freeze }
@@ -6538,7 +6631,18 @@ module Parfe
 
       # Whether the terms are the objects of the others
       private def same_terms?(terms :: view Array⟨SMT::term⟩, others :: view Array⟨SMT::term⟩) → bool
-        terms.size == others.size && terms.each_with_index.all? { |term, index| term.equal?(others.fetch(index)) }
+        unless terms.size == others.size
+          return false
+        end
+        var index = 0
+        while index < terms.size
+          decreases terms.size - index
+          unless terms.fetch(index).equal?(others.fetch(index))
+            return false
+          end
+          index += 1
+        end
+        true
       end
 
       # The functions that the terms apply
@@ -6636,22 +6740,9 @@ module Parfe
       end
 
       # The states that the observations of the terms read, as `(Array#.3 xs)` of `(Array#size (Array#.3 xs))`
-      private def observed_states(terms :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
-        let observations = new Array⟨SMT::Apply⟩()
-        terms.dup.freeze.each { |term| collect_observations(term, observations) }
+      private def observed_states(survey :: view SMT::Survey) → fresh Array⟨SMT::term⟩
+        let observations = survey.applications.select { |application| !@values.observer(application.function).nil? }
         observations.filter_map { |observation| observation.arguments[0] }.uniq
-      end
-
-      # The observations `(Array#size s)` in the term
-      private def collect_observations(subject :: SMT::term, observations :: Array⟨SMT::Apply⟩) → void
-        modifies observations
-        decreases subject
-        if subject.is_a?(SMT::Apply)
-          if @values.observer(subject.function)
-            observations << subject
-          end
-          subject.arguments.each { |argument| collect_observations(argument, observations) }
-        end
       end
 
       # The integers `(v.int n)` in the term
@@ -6791,66 +6882,6 @@ module Parfe
         end
       end
 
-      # The sequences `(v.seq s)` in the term
-      private def collect_sequences(subject :: SMT::term, sequences :: Array⟨SMT::Apply⟩) → void
-        modifies sequences
-        decreases subject
-        if subject.is_a?(SMT::Apply)
-          if subject.function == "v.seq"
-            sequences << subject
-          end
-          subject.arguments.each { |argument| collect_sequences(argument, sequences) }
-        end
-      end
-
-      # The maps `(v.map a)` in the term
-      private def collect_maps(subject :: SMT::term, maps :: Array⟨SMT::Apply⟩) → void
-        modifies maps
-        decreases subject
-        if subject.is_a?(SMT::Apply)
-          if subject.function == "v.map"
-            maps << subject
-          end
-          subject.arguments.each { |argument| collect_maps(argument, maps) }
-        end
-      end
-
-      # The sets `(v.set a)` in the term
-      private def collect_sets(subject :: SMT::term, sets :: Array⟨SMT::Apply⟩) → void
-        modifies sets
-        decreases subject
-        if subject.is_a?(SMT::Apply)
-          if subject.function == "v.set"
-            sets << subject
-          end
-          subject.arguments.each { |argument| collect_sets(argument, sets) }
-        end
-      end
-
-      # The members of the sets that the term looks up, `(select a x)` of an array `a` of the members of a set
-      private def collect_members(subject :: SMT::term, found :: Array⟨SMT::Apply⟩) → void
-        modifies found
-        decreases subject
-        if subject.is_a?(SMT::Apply)
-          if subject.function == "select" && subject.arguments.size == 2 && @set_members.key?(subject.arguments.fetch(0).to_s)
-            found << subject
-          end
-          subject.arguments.each { |argument| collect_members(argument, found) }
-        end
-      end
-
-      # The values of the maps, `(select (map.of m) k)`, in the term
-      private def collect_map_values(subject :: SMT::term, found :: Array⟨SMT::Apply⟩) → void
-        modifies found
-        decreases subject
-        if subject.is_a?(SMT::Apply)
-          if subject.function == "select" && @map_values.key?(subject.to_s)
-            found << subject
-          end
-          subject.arguments.each { |argument| collect_map_values(argument, found) }
-        end
-      end
-
       # The texts `(v.text t)` in the term
       private def collect_texts(subject :: SMT::term, texts :: Array⟨SMT::Apply⟩) → void
         modifies texts
@@ -6902,31 +6933,19 @@ module Parfe
         function.delete_prefix("data.").split("::").map { |part| part.to_sym }
       end
 
-      private def collect_data(subject :: SMT::term, written :: Array⟨SMT::Apply⟩) → void
-        modifies written
-        decreases subject
-        if subject.is_a?(SMT::Apply)
-          if subject.function.start_with?("data.")
-            written << subject
-          end
-          subject.arguments.each { |argument| collect_data(argument, written) }
-        end
-      end
-
       # What the values of `data` written with their fields are, in the assertions that have one: its fields are the
       # ones it is written with, and a value of its `data` in the assertions is the one with its fields
-      private def data_facts(given :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+      private def data_facts(survey :: view SMT::Survey) → fresh Array⟨SMT::term⟩
         modifies self
-        let assertions = given.dup.freeze
-        let written = new Array⟨SMT::Apply⟩()
-        assertions.each { |assertion| collect_data(assertion, written) }
+        let read = survey.applications.freeze
+        let written = read.select { |application| application.function.start_with?("data.") }
         if written.empty?
           return new Array⟨SMT::term⟩()
         end
         let state = Locals.empty(@values)
         let facts = new Array⟨SMT::term⟩()
         let fields = new Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨DataField⟩⟩()
-        written.uniq.each do |term|
+        written.each do |term|
           let path = data_path(term.function).freeze
           unless fields.key?(path)
             fields[path] = data_fields(path)
@@ -6939,27 +6958,19 @@ module Parfe
             end
           end
         end
-        let names = new Hash⟨frozen String, bool⟩()
-        let applications = new Array⟨SMT::Apply⟩()
-        let elements = new Array⟨SMT::Apply⟩()
-        assertions.each do |assertion|
-          SMT.names(assertion, names)
-          collect_applications(assertion, applications)
-          collect_elements(assertion, elements)
-        end
-        names.each_key do |name|
+        survey.names.each_key do |name|
           let declared = @values.type_of(name)
           if declared
             facts.concat(whole_facts(SMT.named(name), declared, nil, fields, state))
           end
         end
-        applications.uniq.freeze.each do |application|
-          let version = application.is_a?(SMT::Apply) ? @values.version(application.function) : nil
+        read.each do |application|
+          let version = @values.version(application.function)
           if version
             facts.concat(whole_facts(application, version.type, nil, fields, state))
           end
         end
-        elements.uniq.freeze.each do |element|
+        read.select { |application| application.function == "seq.nth" }.freeze.each do |element|
           let element_type = @elements[element.to_s]
           let sequence = element.arguments[0]
           let index = element.arguments[1]
@@ -6995,18 +7006,6 @@ module Parfe
           end
           let equal = SMT.equality(term, whole)
           premises.empty? ? equal : SMT.implication(SMT.conjunction(premises), equal)
-        end
-      end
-
-      # The elements `(seq.nth s i)` in the term
-      private def collect_elements(subject :: SMT::term, elements :: Array⟨SMT::Apply⟩) → void
-        modifies elements
-        decreases subject
-        if subject.is_a?(SMT::Apply)
-          if subject.function == "seq.nth"
-            elements << subject
-          end
-          subject.arguments.each { |argument| collect_elements(argument, elements) }
         end
       end
 
@@ -7110,12 +7109,17 @@ module Parfe
 
       # The objects that the versions of each field are applied to, except the version of the frozen objects, which
       # does not change: what the others have for an object that only it is applied to is not read
-      private def collect_objects(subject :: SMT::term, objects :: Hash⟨frozen String, Array⟨SMT::term⟩⟩) → void
-        modifies objects
+      private def collect_objects(subject :: SMT::term, objects :: Hash⟨frozen String, Array⟨SMT::term⟩⟩, visited :: Hash⟨SMT::Apply, bool⟩) → void
+        modifies objects, visited
         decreases subject
         unless subject.is_a?(SMT::Apply)
           return
         end
+        # A term that is read has its objects found
+        if visited.key?(subject)
+          return
+        end
+        visited[subject] = true
         let version = @values.version(subject.function)
         let object = subject.arguments[0]
         if version && object && !@values.frozen_version?(subject.function)
@@ -7128,11 +7132,11 @@ module Parfe
           # The object that changes, and the receiver of the call
           let changed = subject.arguments[2]
           if changed
-            collect_objects(changed, objects)
+            collect_objects(changed, objects, visited)
           end
           return
         end
-        subject.arguments.each { |argument| collect_objects(argument, objects) }
+        subject.arguments.each { |argument| collect_objects(argument, objects, visited) }
       end
 
       # Whether the assertion is `=old` of a version that nothing reads
@@ -7148,8 +7152,12 @@ module Parfe
         unless assertions.any? { |assertion| assertion.is_a?(SMT::Apply) && assertion.function == "=old" }
           return nil
         end
-        let values = new Array⟨SMT::Apply⟩()
-        assertions.dup.freeze.each { |assertion| collect_values(assertion, values) }
+        # The values of the fields and the elements of the sequences in the assertions, which can be objects
+        let survey = new SMT::Survey()
+        assertions.dup.freeze.each { |assertion| survey.add(assertion) }
+        let values = survey.applications.select do |application|
+          application.function == "seq.nth" || (application.arguments.size == 1 && !@values.version(application.function).nil?)
+        end
         let all = new Array⟨SMT::term⟩()
         all.concat(values)
         names.each do |name|
@@ -7163,19 +7171,6 @@ module Parfe
           old: candidates.select { |value| @values.old?(value, making) },
           made: candidates.filter_map { |value| value.is_a?(SMT::Name) && @values.made?(value.name) ? value : nil }
         )
-      end
-
-      # The values of the fields and the elements of the sequences in the term, which can be objects
-      private def collect_values(subject :: SMT::term, values :: Array⟨SMT::Apply⟩) → void
-        modifies values
-        decreases subject
-        unless subject.is_a?(SMT::Apply)
-          return
-        end
-        if subject.function == "seq.nth" || (subject.arguments.size == 1 && @values.version(subject.function))
-          values << subject
-        end
-        subject.arguments.each { |argument| collect_values(argument, values) }
       end
 
       # `=frame`, `=same`, `=kept`, and `=old` for the objects. `making` is whether the facts are of `initialize`.
@@ -7520,35 +7515,28 @@ module Parfe
         !time.nil? && !known.nil? && known < time
       end
 
-      # The terms that apply the versions of fields
       # The calls of the measures that call themselves, without the variables of the terms, whose names begin with `?`.
-      # Whether the term has such a variable.
-      private def collect_recursive(subject :: SMT::term, found :: Array⟨SMT::Apply⟩) → bool
-        modifies found
+      # Whether the term has such a variable. `read` has it of the terms that are read, whose calls are found.
+      private def collect_recursive(subject :: SMT::term, found :: Array⟨SMT::Apply⟩, read :: Hash⟨SMT::Apply, bool⟩) → bool
+        modifies found, read
         decreases subject
         case subject
         when SMT::Apply
+          let known = read[subject]
+          unless known.nil?
+            return known
+          end
           var bound = false
-          subject.arguments.each { |argument| bound = collect_recursive(argument, found) || bound }
+          subject.arguments.each { |argument| bound = collect_recursive(argument, found, read) || bound }
           if !bound && @recursions.function(subject.function)
             found << subject
           end
+          read[subject] = bound
           bound
         when SMT::Name
           subject.name.start_with?("?")
         else
           SMT.bound?(subject)
-        end
-      end
-
-      private def collect_applications(subject :: SMT::term, applications :: Array⟨SMT::Apply⟩) → void
-        modifies applications
-        decreases subject
-        if subject.is_a?(SMT::Apply)
-          if @values.version(subject.function)
-            applications << subject
-          end
-          subject.arguments.each { |argument| collect_applications(argument, applications) }
         end
       end
 

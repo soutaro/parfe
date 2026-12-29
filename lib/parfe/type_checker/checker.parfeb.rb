@@ -5174,7 +5174,7 @@ module Parfe
           return nil
         end
         goal = @verifier.within_size(receiver_type, receiver, index, locals)
-        unless goal && @verifier.prove(locals.facts, goal).status == :unsat
+        unless goal && @verifier.shows?(locals.facts, goal)
           return nil
         end
         element = ::Parfe::TypeChecker::Types.union(members(method_type.return_type).reject { |member| member.is_a?(::Parfe::TypeChecker::Types::Nil) })
