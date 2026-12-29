@@ -3,54 +3,12 @@
 # Takes the place of `rbs/collection/config/lockfile_generator` of the gem: the class of the port, with `generate` of
 # the class as the gem has it, which reads the project for the generator of the port, has it locked, and writes the
 # lockfile. The generator of the port names the libraries by symbols, and asks the sources of the gem through
-# `Sources::Reader`. No proof reads this file.
+# `Sources::Reader` of `rbs/collection`. No proof reads this file.
 
 require_relative "../../../../build/loader"
 
 module RBS
   module Collection
-    module Sources
-      # A source of the gem, as the generator of the port asks it: by the names of the libraries as symbols, with a
-      # `Failure` where the source raises. The proofs take a source to answer the same each time it is asked.
-      class Reader
-        Failure = Config::LockfileGenerator::Failure
-
-        # The source of the gem
-        attr_reader :source
-
-        def initialize(source)
-          @source = source
-        end
-
-        def stdlib?
-          @source.is_a?(Stdlib)
-        end
-
-        def has?(name)
-          @source.has?(name.to_s, nil) ? true : false
-        rescue StandardError => error
-          raise Failure, error.message
-        end
-
-        def versions(name)
-          versions = @source.versions(name.to_s).map { |version| Gem::Version.create(version) }.freeze
-          # The gem raises without a message where a source has no version of a library that it has
-          raise Failure, "" if versions.empty?
-          versions
-        rescue Failure
-          raise
-        rescue StandardError => error
-          raise Failure, error.message
-        end
-
-        def dependencies_of(name, version)
-          (@source.dependencies_of(name.to_s, version) || []).map { |dependency| dependency["name"].to_sym }.freeze
-        rescue StandardError => error
-          raise Failure, error.message
-        end
-      end
-    end
-
     class Config
       class LockfileGenerator
         class GemfileLockMismatchError < StandardError

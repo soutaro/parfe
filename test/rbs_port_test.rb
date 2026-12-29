@@ -697,6 +697,116 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  # The installer and the cleaner of the gem have the port install the RBS of the libraries of a lockfile and clean
+  # the directory of its collection, and the lockfile asks it whether the collection is available
+  def test_collection_installation
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~'OUTPUT', run_port(<<~'RUBY'))
+      not available
+      Installing web:2.0 (DIR/source/web/2.0)
+      Installing orm:3.0 (orm@REVISION)
+      Using uri:0 (STDLIB/uri/0)
+      It's done! 3 gems' RBSs now installed.
+      not available
+      orm/3.0, web/2.0 (link)
+      available
+      Using web:2.0 (DIR/source/web/2.0)
+      Using orm:3.0 (orm@REVISION)
+      Using uri:0 (STDLIB/uri/0)
+      It's done! 3 gems' RBSs now installed.
+      old/0.1, orm/2.0, orm/3.0, web/1.0 (link), web/2.0 (link)
+      orm/3.0, web/2.0 (link)
+      available
+      not available
+      Using web:2.0 (DIR/source/web/2.0)
+      Updating orm:3.0 from git source
+      It's done! 2 gems' RBSs now installed.
+      available
+      orm/3.0 (link), web/2.0 (link)
+      RuntimeError
+
+    OUTPUT
+      require "rbs"
+      require "tmpdir"
+      require "stringio"
+
+      Dir.mktmpdir do |dir|
+        dir = Pathname(dir).realpath
+        ENV["XDG_CACHE_HOME"] = (dir + "cache").to_s
+        # A local source with the RBS of `web` 1.0 and 2.0, and a repository of git with that of `orm` 3.0
+        %w[web/1.0 web/2.0].each do |path|
+          (dir + "source" + path).mkpath
+          (dir + "source" + path + "web.rbs").write("class Web\nend\n")
+        end
+        (dir + "remote/gems/orm/3.0").mkpath
+        (dir + "remote/gems/orm/3.0/orm.rbs").write("class ORM\nend\n")
+        git = ["git", "-C", (dir + "remote").to_s, "-c", "user.name=port", "-c", "user.email=port@example.com", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"]
+        system(*git, "init", "-q") && system(*git, "add", ".") && system(*git, "commit", "-q", "-m", "RBS") or abort "git fails"
+        revision = IO.popen([*git, "rev-parse", "HEAD"], &:read).chomp
+
+        local = -> { { "type" => "local", "path" => "source" } }
+        libraries = [
+          { "name" => "web", "version" => "2.0", "source" => local.() },
+          { "name" => "orm", "version" => "3.0", "source" => { "type" => "git", "name" => "remote", "revision" => revision, "remote" => (dir + "remote").to_s, "repo_dir" => "gems" } },
+          { "name" => "uri", "version" => "0", "source" => { "type" => "stdlib" } },
+          { "name" => "ghost", "version" => "1.0", "source" => local.() }
+        ]
+        lockfile_path = dir + "rbs_collection.lock.yaml"
+        write = ->(gems) { lockfile_path.write(YAML.dump("path" => "out", "gems" => gems)) }
+        available = -> do
+          RBS::Collection::Config::Lockfile.from_lockfile(lockfile_path: lockfile_path, data: YAML.load_file(lockfile_path)).check_rbs_availability!
+          "available"
+        rescue RBS::Collection::Config::CollectionNotAvailable
+          "not available"
+        end
+        install = -> do
+          stdout = StringIO.new
+          RBS::Collection::Installer.new(lockfile_path: lockfile_path, stdout: stdout).install_from_lockfile
+          puts stdout.string.lines.map { |line| line.gsub(dir.to_s, "DIR").gsub(revision[0..10], "REVISION").sub(%r{\(\S*/stdlib/}, "(STDLIB/") }
+        end
+        files = -> { puts (dir + "out").glob("*/*").map { |path| "#{path.relative_path_from(dir + "out")}#{" (link)" if path.symlink?}" }.sort.join(", ") }
+
+        # No source has `ghost`, so the collection is not available after the others are installed
+        write.(libraries)
+        puts available.()
+        install.()
+        puts available.()
+        files.()
+
+        # Without it, the collection is available, and what is installed is used
+        write.(libraries.first(3))
+        puts available.()
+        install.()
+
+        # What is not of the lockfile is removed, and the collection is still available
+        (dir + "out/old/0.1").mkpath
+        File.symlink((dir + "source/web/1.0").to_s, (dir + "out/web/1.0").to_s)
+        (dir + "out/orm/2.0").mkpath
+        files.()
+        RBS::Collection::Cleaner.new(lockfile_path: lockfile_path).clean
+        files.()
+        puts available.()
+
+        # `orm` from the local source: the copy is not what the lockfile says, until it is installed again
+        write.([libraries[0], { "name" => "orm", "version" => "3.0", "source" => local.() }])
+        (dir + "source/orm/3.0").mkpath
+        puts available.()
+        install.()
+        puts available.()
+        files.()
+
+        # A file that is not a directory or a link stops the cleaner
+        (dir + "out/web/notes").write("")
+        begin
+          RBS::Collection::Cleaner.new(lockfile_path: lockfile_path).clean
+        rescue RuntimeError => error
+          puts error.class, error.message
+        end
+      end
+    RUBY
+  end
+
   private
 
   def run_parfe(command)

@@ -1,0 +1,62 @@
+# shareable_constant_value: literal
+
+module RBS
+  module Collection
+    # The libraries of a lockfile, whose RBS is installed in the directory of a collection
+    class Installation
+      # A library of a lockfile: its version, and the source that has its RBS
+      data Library(version :: frozen String, source :: Sources::Reader)
+      end
+
+      # The directory has the RBS of the library `x` as its source installs it: a copy that says that it is of the
+      # source, a link, or nothing
+      measure placed(directory :: Directory, x :: Symbol, library :: Library) → bool ≜
+        let r = release(x, library.version->text) in
+          (library.source->kind = :git ⇒
+            r ∈ directory->copies ∧ directory->copies[r] = library.source->origin) ∧
+          (library.source->kind = :local ⇒ r ∈ directory->links)
+
+      # The directory is there, with the RBS of each of the libraries: what `rbs collection install` is to leave,
+      # and what loading the collection asks for
+      measure available(libraries :: map⟨Symbol, Library⟩, directory :: Directory) → bool ≜
+        directory->present ∧ (∀ x ∈ libraries. placed(directory, x, libraries[x]))
+
+      # The source of the library `x` has the RBS of its version
+      measure stocked(x :: Symbol, library :: Library) → bool ≜
+        release(x, library.version->text) ∈ library.source->stock
+
+      # A library of a version in a directory is one of the libraries
+      measure wanted(libraries :: map⟨Symbol, Library⟩, r :: release) → bool ≜
+        r.name ∈ libraries ∧ libraries[r.name].version->text = r.version
+
+      # The libraries, by their names
+      def libraries → frozen Hash⟨Symbol, Library⟩
+
+      def initialize(libraries: :: frozen Hash⟨Symbol, Library⟩) → void
+        ensures self.libraries′ = libraries
+
+      # Whether the directory has the RBS of the libraries
+      def available?(directory :: Directory) → bool
+        raises  StandardError
+        ensures result ⇔ available(libraries->entries, directory)
+
+      # Installs the RBS of the libraries that their sources have in the directory, and writes how many they are to
+      # `stdout`: the directory has the RBS of the libraries after it where the sources have them all
+      def install(directory :: Directory, stdout :: Object) → void
+        modifies directory
+        raises   StandardError
+        ensures  (∀ x ∈ libraries->entries. stocked(x, libraries->entries[x])) ⇒
+          available(libraries->entries, directory)′
+
+      # Removes what the directory has of a library that is not one of the libraries, or of another version of one:
+      # a directory that has the RBS of the libraries still has it, and nothing else is left
+      def clean(directory :: Directory) → void
+        modifies directory
+        raises   StandardError
+        ensures  available(libraries->entries, directory) ⇒
+          available(libraries->entries, directory)′
+        ensures  ∀ r ∈ directory->kept′. wanted(libraries->entries, r)
+        ensures  ∀ r ∈ directory->kept. wanted(libraries->entries, r) ⇒ r ∈ directory->kept′
+    end
+  end
+end
