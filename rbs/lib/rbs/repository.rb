@@ -38,6 +38,10 @@ module RBS
       def info(message)
         RBS.logger.info(message)
       end
+
+      def warn(message)
+        RBS.logger.warn(message)
+      end
     end
 
     VersionPath = Struct.new(:gem, :version, :path, keyword_init: true)

@@ -1,0 +1,38 @@
+# The class of the layer that the libraries of a loader name
+extern
+  module RBS
+    class EnvironmentLoader
+      class Libraries
+        # What has the RBS of libraries: the gems that are installed, the standard libraries of rbs-gem, or a
+        # repository. The proofs take it to answer the same each time it is asked while a library is added.
+        class Source
+          # The directory of the RBS of each library that it has
+          model folders :: map⟨Library, Pathname⟩
+
+          # The libraries that the manifest.yaml of each library that it has names
+          model needs :: map⟨Library, set⟨Library⟩⟩
+
+          # The libraries that any manifest.yaml names
+          model named :: set⟨Library⟩
+
+          # The version of each gem that is installed with its RBS
+          model current :: map⟨Symbol, Symbol⟩
+
+          def folder(library :: Library) → Pathname?
+            raises  StandardError
+            ensures result = folders[library]
+
+          # The libraries that the manifest.yaml of the library names, or nil where it does not have the library
+          def dependencies(library :: Library) → frozen Set⟨Library⟩?
+            raises  StandardError
+            ensures result = nil ⇔ library ∉ needs
+            ensures result ≠ nil ⇒ result->elements = needs[library] ∧ result->elements ⊆ named
+
+          def version(name :: Symbol) → Symbol?
+            raises  StandardError
+            ensures result = current[name]
+        end
+      end
+    end
+  end
+end

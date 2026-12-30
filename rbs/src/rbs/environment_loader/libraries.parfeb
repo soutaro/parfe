@@ -1,0 +1,100 @@
+# shareable_constant_value: literal
+
+module RBS
+  class EnvironmentLoader
+    class Libraries
+      let @gems :: Source
+      let @stdlib :: Source
+      let @repository :: Source
+      let @logger :: Logger
+      var @libraries :: frozen Set⟨Library⟩
+
+      model libraries = @libraries
+
+      attr_reader :gems, :stdlib, :repository
+
+      def initialize(gems:, stdlib:, repository:, logger:)
+        @gems = gems
+        @stdlib = stdlib
+        @repository = repository
+        @logger = logger
+        @libraries = new Set⟨Library⟩
+      end
+
+      def to_set
+        @libraries
+      end
+
+      def add(library)
+        return if @libraries.include?(library)
+        put(library)
+        follow(library)
+      end
+
+      def add_locked(library)
+        put(library)
+      end
+
+      def add_locked_gem(library)
+        let installed = @gems.folder(library) ? nil : @gems.version(library.name)
+        if installed
+          @logger.warn(
+            "Loading type definition from gem `#{library.name}-#{installed}` because locked version `#{library.version}` is unavailable. Try `rbs collection update` to fix the (potential) issue."
+          )
+          put(new Library(name: library.name, version: installed))
+        else
+          put(library)
+        end
+      end
+
+      def folder(library)
+        @gems.folder(library) || @repository.folder(library)
+      end
+
+      private def put(library :: Library) → void
+        modifies @libraries
+        ensures  libraries′ = libraries ∪ {library}
+        let libraries = @libraries.dup
+        libraries << library
+        @libraries = libraries
+      end
+
+      # Adds what the library, which is added, needs
+      private def follow(library :: Library) → void
+        requires  library ∈ libraries
+        modifies  @libraries
+        raises    StandardError
+        decreases gems->named ∪ stdlib->named - libraries
+        ensures   libraries ⊆ libraries′ ∧ (∀ x ∈ needed(gems, stdlib, library). x ∈ libraries′)
+        ensures   complete(gems, stdlib, libraries, libraries′)
+        ensures   ∀ all :: set⟨Library⟩.
+          libraries ⊆ all ∧
+          (∀ x ∈ needed(gems, stdlib, library). x ∈ all) ∧
+          complete(gems, stdlib, libraries, all) ⇒
+            libraries′ ⊆ all
+        let needs = @gems.dependencies(library) || @stdlib.dependencies(library)
+        return if needs.nil?
+        let before = @libraries
+        let names = needs.to_a.freeze
+        var i = 0
+        while i < names.size
+          invariant 0 ≤ i ≤ names.size
+          invariant before->elements ⊆ libraries
+          invariant ∀ j ∈ 0...i. names->elements[j] ∈ libraries
+          invariant complete(gems, stdlib, before->elements, libraries)
+          invariant before->elements ⊆ all ∧
+            (∀ x ∈ needed(gems, stdlib, library). x ∈ all) ∧
+            complete(gems, stdlib, before->elements, all) ⇒
+            libraries ⊆ all
+          decreases names.size - i
+          let need = names.fetch(i)
+          unless @libraries.include?(need)
+            put(need)
+            follow(need)
+          end
+          i += 1
+        end
+      end
+    end
+  end
+end
