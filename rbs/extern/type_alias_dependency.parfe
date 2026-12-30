@@ -1,0 +1,17 @@
+# The class of the layer that the dependencies of type aliases name
+extern
+  module RBS
+    class TypeAliasDependency
+      # The names of an environment, where a class or a module can have more names than one, by `module Bar = Foo`. The
+      # proofs take them not to change.
+      class Names
+        # The name that each name of what the environment has is the same as, `::Foo::t` of `::Bar::t`
+        model originals :: map⟨TypeName, TypeName⟩
+
+        # The original of the name, or nil where nothing has the name
+        def original(name :: TypeName) → TypeName?
+          ensures result = originals[name]
+      end
+    end
+  end
+end
