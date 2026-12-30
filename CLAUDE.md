@@ -16,7 +16,7 @@ Write everything that goes into the repository in English: code, comments, docum
 
 ## Environment
 
-- Ruby 4.1.0-preview2 (`.ruby-version`), whose Ractors `parfe check` runs in: Ruby 4.1 runs them as fast as processes. If `ruby -v` shows another version, put rbenv's shims first: `export PATH="$(rbenv root)/shims:$PATH"`.
+- Ruby 4.1.0 (`.ruby-version`), whose Ractors `parfe check` runs in: Ruby 4.1 runs them as fast as processes. If `ruby -v` shows another version, put rbenv's shims first: `export PATH="$(rbenv root)/shims:$PATH"`.
 - Z3, the version in `.z3-version`, on `PATH` as `z3`. `bin/setup` checks it. The PyPI package `z3-solver` ships the binary (see README).
 - Talk to Z3 by running `z3 -in` as a child process and exchanging SMT-LIB text. Don't use the C API (libz3, the `z3` gem): it still needs Z3 installed separately, and the text also works with cvc5 and can be saved as `.smt2` to replay a failure.
 
