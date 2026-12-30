@@ -103,20 +103,24 @@ module RBS
     class Record
       prepend NewSet, Enumerators
 
-      # `Record.new` of the gem takes the types of the required keys, or those of all the keys
+      # `Record.new` of the gem takes the types of the required keys, or those of all the keys, as a hash. The parser
+      # calls `initialize` without `new`.
       module Fields
-        def new(all_fields: nil, fields: nil, location:)
-          if fields && all_fields.nil?
-            super(all_fields: fields.transform_values { |type| [type, true] }, location: location)
-          elsif all_fields && fields.nil?
-            super(all_fields: all_fields, location: location)
-          else
-            raise ArgumentError, "only one of `:fields` or `:all_fields` is required"
-          end
+        def initialize(all_fields: nil, fields: nil, field_list: nil, location:)
+          given = [all_fields, fields, field_list].compact
+          raise ArgumentError, "only one of `:fields` or `:all_fields` is required" unless given.size == 1
+
+          field_list ||=
+            if fields
+              fields.map { |key, type| Field.new(key: key, type: type, required: true) }
+            else
+              all_fields.map { |key, (type, required)| Field.new(key: key, type: type, required: required) }
+            end
+          super(field_list: field_list, location: location)
         end
       end
 
-      singleton_class.prepend Fields
+      prepend Fields
 
       def to_json(state = nil)
         { class: :record, fields: fields, optional_fields: optional_fields, location: location }.to_json(state)

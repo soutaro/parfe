@@ -50,7 +50,7 @@ module RBS
       subst(by.types - names, by.of_instance, by.of_class)
 
     # Whether `r` is `t` with the types that a substitution gives the type variables, `instance`, and `class` in it:
-    # what `sub` of a substitution gives. It says of a record that `r` is one too, and not what the types in it are.
+    # what `sub` of a substitution gives
     measure substituted(t :: t, r :: t, by :: subst) → bool ≜
       (t is Bases::Bool ∨
         t is Bases::Void ∨
@@ -103,7 +103,11 @@ module RBS
             substituted_first(t.types, r.types, t.types.size, by)) ∧
         (t is Optional ⇒
           r is Optional ∧ r.location = t.location ∧ substituted(t.type, r.type, by)) ∧
-        (t is Record ⇒ r is Record ∧ r.location = t.location) ∧
+        (t is Record ⇒
+          r is Record ∧
+            r.location = t.location ∧
+            r.field_list.size = t.field_list.size ∧
+            substituted_fields(t.field_list, r.field_list, t.field_list.size, by)) ∧
         (t is Proc ⇒
           r is Proc ∧
             r.location = t.location ∧
@@ -119,6 +123,19 @@ module RBS
         else substituted_first(ts, rs, n - 1, by) ∧
           substituted(ts->elements[n - 1], rs->elements[n - 1], by)
       decreases ts, n
+
+    # The same of the first `n` fields of two records, which have the same keys
+    measure substituted_fields(fs :: frozen Array⟨Record::Field⟩, gs :: frozen Array⟨Record::Field⟩, n :: Integer, by :: subst) → bool ≜
+      if n ≤ 0 ∨ n > fs.size ∨ n > gs.size
+        then n ≤ 0
+        else substituted_fields(fs, gs, n - 1, by) ∧
+          substituted_field(fs->elements[n - 1], gs->elements[n - 1], by)
+      decreases fs, n
+
+    # Whether `g` is the field `f` with the types of a substitution in its type
+    measure substituted_field(f :: Record::Field, g :: Record::Field, by :: subst) → bool ≜
+      g.key = f.key ∧ g.required = f.required ∧ substituted(f.type, g.type, by)
+      decreases f, 0
 
     # Whether `r` is `t` with the types of a substitution, or both are nil
     measure substituted_optional(t :: t?, r :: t?, by :: subst) → bool ≜
@@ -546,8 +563,15 @@ module RBS
     end
 
     # A record, as `{ name: String, ?age: Integer }`: the type of each key, and whether the key is required
-    data Record(all_fields :: frozen Hash⟨Record::key, [t, bool]⟩, location :: Location?)
+    data Record(field_list :: frozen Array⟨Record::Field⟩, location :: Location?)
       type key = Symbol | String | Integer | bool
+
+      # The type of a key, which the record has to have where it is required. No two fields of a record have one key.
+      data Field(key :: key, type :: t, required :: bool)
+      end
+
+      # The types of the keys, each with whether the key is required
+      def all_fields → Hash⟨key, [t, bool]⟩
 
       # The types of the required keys
       def fields → Hash⟨key, t⟩

@@ -920,6 +920,60 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  # The calculator of the gem finds how the type variables occur by the port, in the blocks of proc types too
+  def test_variance_calculator
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~'OUTPUT', run_port(<<~'RUBY'))
+      ::a: A covariant, B contravariant
+      ::b: A invariant
+      ::c: A covariant, B contravariant, not allowed: A, B
+      ::d: A contravariant, B covariant, not allowed: A, B
+      { a: 1, ?"b" => T } == { ?"b" => T, a: 1 }
+      { a: 1, ?"b" => bool }
+      { a: [1, true], "b" => [T, false] }
+      a, b
+      Could not find ::None
+    OUTPUT
+      require "rbs"
+
+      signature = <<~RBS
+        class Box[out X, in Y, Z]
+        end
+        type a[out A, in B] = Box[A, B, 1] | { ?"k" => ^(^(A) -> void) -> void }
+        type b[A] = Box[untyped, A, bool] & ^(A) -> [A]
+        type c[in A, out B] = ^() { (A) -> B } -> void
+        type d[out A, in B] = ^() [self: A] { () [self: B] -> void } -> void
+      RBS
+      buffer = RBS::Buffer.new(name: "a.rbs", content: signature)
+      _, directives, declarations = RBS::Parser.parse_signature(buffer)
+      env = RBS::Environment.new
+      env.add_source(RBS::Source::RBS.new(buffer, directives, declarations))
+      env = env.resolve_type_names
+      calculator = RBS::VarianceCalculator.new(builder: RBS::DefinitionBuilder.new(env: env))
+      env.type_alias_decls.each do |name, entry|
+        result = calculator.in_type_alias(name: name)
+        wrong = result.incompatible?(entry.decl.type_params)
+        puts "#{name}: #{result.each.map { |x, variance| "#{x} #{variance}" }.join(", ")}#{", not allowed: #{wrong.join(", ")}" if wrong}"
+      end
+
+      # The fields of a record are compared by their keys, and not by their order
+      record = RBS::Parser.parse_type('{ a: 1, ?"b" => T }', variables: [:T])
+      other = RBS::Parser.parse_type('{ ?"b" => T, a: 1 }', variables: [:T])
+      puts "#{record} #{record == other && record.hash == other.hash ? "==" : "!="} #{other}"
+      puts record.sub(RBS::Substitution.build([:T], [RBS::Types::Bases::Bool.new(location: nil)]))
+      puts "{ #{record.all_fields.map { |key, (type, required)| "#{key.is_a?(Symbol) ? "#{key}:" : "#{key.inspect} =>"} [#{type}, #{required}]" }.join(", ")} }"
+      puts [*record.fields.keys, *record.optional_fields.keys].join(", ")
+
+      begin
+        type = RBS::Parser.parse_type("::None")
+        calculator.in_type(type, variables: [])
+      rescue RBS::NoTypeFoundError => error
+        puts error.message[/Could not find .*/]
+      end
+    RUBY
+  end
+
   private
 
   def run_parfe(command)
