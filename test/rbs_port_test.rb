@@ -807,6 +807,50 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  # The repository of the gem finds the RBS of a library by the port, of the versions that its directories have
+  def test_repository
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~'OUTPUT', run_port(<<~'RUBY'))
+      nil -> second/web/2.0
+      0.1 -> first/web/1.0
+      1.5 -> second/web/1.2
+      1.10 -> second/web/1.2
+      1.0.0 -> first/web/1.0
+      2.0.pre1 -> second/web/2.0
+      1.0, 1.2, 2.0
+      nil
+      nil
+      Overwriting gem RBS in repository: gem=web, prev_path=DIR/first/web/2.0, new_path=DIR/second/web/2.0
+      third/web/3.0
+    OUTPUT
+      require "rbs"
+      require "tmpdir"
+      require "stringio"
+
+      Dir.mktmpdir do |dir|
+        dir = Pathname(dir)
+        %w[first/web/1.0 first/web/2.0 first/web/3.0.pre1 first/none/_test second/web/1.2 second/web/2.0 third/web/3.0].each { |path| (dir + path).mkpath }
+        log = StringIO.new
+        RBS.logger_output = log
+        RBS.logger_level = :info
+        repository = RBS::Repository.new(no_stdlib: true)
+        repository.add(dir + "first")
+        repository.add(dir + "second")
+        [nil, "0.1", "1.5", "1.10", "1.0.0", "2.0.pre1"].each do |version|
+          puts "#{version || "nil"} -> #{repository.lookup("web", version).relative_path_from(dir)}"
+        end
+        puts repository.gems.fetch("web").version_names.join(", ")
+        p repository.lookup("none", nil), repository.lookup("other", nil)
+        puts log.string.lines.map { |line| line.sub(/\A.*? -- rbs: /, "").gsub(dir.to_s, "DIR") }
+
+        # A directory that is added after the library is looked up is read too
+        repository.add(dir + "third")
+        puts repository.lookup("web", nil).relative_path_from(dir)
+      end
+    RUBY
+  end
+
   private
 
   def run_parfe(command)

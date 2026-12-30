@@ -1,6 +1,8 @@
 # shareable_constant_value: literal
 
 module RBS
+  import Repository::best
+
   module Collection
     class Config
       # Says which RBS the libraries of a project are locked to
@@ -59,17 +61,6 @@ module RBS
         # A gem whose dependencies are followed is locked, has no RBS, or is of a gemspec
         invariant ∀ x ∈ followed.
           x ∈ project.specs->entries ∧ (x ∈ locked ∨ unavailable(project, x) ∨ gemspec(project, x))
-
-        # `v` is the version of the RBS that is chosen for a gem of the version `installed`: the newest one that is not
-        # newer than the gem, the oldest one where all are newer, or the newest one where the version is not known
-        least predicate best(installed :: Gem::Version?, versions :: seq⟨Gem::Version⟩, v :: Gem::Version)
-          | v ∈ versions ∧
-              (if installed = nil
-                then ∀ w ∈ versions. w->rank ≤ v->rank
-                else if v->rank ≤ installed->rank
-                  then ∀ w ∈ versions. w->rank ≤ installed->rank ⇒ w->rank ≤ v->rank
-                  else ∀ w ∈ versions. v->rank ≤ w->rank) ⟹
-            best(installed, versions, v)
 
         # The first of the first `n` sources that has the RBS of the library
         measure first_with(sources :: seq⟨Sources::Reader⟩, name :: Symbol, n :: Integer) → Sources::Reader? ≜
@@ -189,14 +180,6 @@ module RBS
         ) → void
           requires project.stdlib->stdlib
           ensures  self.project′ = project ∧ locked′ = {} ∧ followed′ = ∅ ∧ complete′
-
-        # The version of the RBS for a gem of the version `installed`, of the versions that a source has
-        def self.find_best_version(
-          installed :: Gem::Version?,
-          versions :: frozen Array⟨Gem::Version⟩
-        ) → Gem::Version
-          requires versions.size > 0
-          ensures  best(installed, versions->elements, result)
 
         # The libraries that are locked
         def libraries → frozen Hash⟨Symbol, Library⟩

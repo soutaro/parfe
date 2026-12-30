@@ -1,6 +1,8 @@
 # shareable_constant_value: literal
 
 module RBS
+  import Repository::best
+
   module Collection
     class Config
       class LockfileGenerator
@@ -62,14 +64,6 @@ module RBS
           @complete = true
         end
 
-        # `v` is the best of the first `i` versions
-        measure best_of(installed :: Gem::Version?, versions :: seq⟨Gem::Version⟩, i :: Integer, v :: Gem::Version) → bool ≜
-          if installed = nil
-            then ∀ j ∈ 0...i. versions[j]->rank ≤ v->rank
-            else if v->rank ≤ installed->rank
-              then ∀ j ∈ 0...i. versions[j]->rank ≤ installed->rank ⇒ versions[j]->rank ≤ v->rank
-              else ∀ j ∈ 0...i. v->rank ≤ versions[j]->rank
-
         # A source that has the library, after sources that do not, is the first that has it
         lemma first_found: ∀ sources :: seq⟨Sources::Reader⟩, name :: Symbol, i, n :: Integer.
           0 ≤ i < n ≤ sources.size ∧
@@ -84,27 +78,6 @@ module RBS
               by first_found(sources, name, i, n - 1)
             show first_with(sources, name, n) = sources[i]
           end
-        end
-
-        def self.find_best_version(installed, versions)
-          var found = versions.fetch(0)
-          var i = 1
-          while i < versions.size
-            invariant 1 ≤ i ≤ versions.size
-            invariant found ∈ versions->elements
-            invariant best_of(installed, versions->elements, i, found)
-            decreases versions.size - i
-            let v = versions.fetch(i)
-            if installed.nil?
-              found = v if found < v
-            elsif v <= installed
-              found = v if installed < found || found < v
-            else
-              found = v if installed < found && v < found
-            end
-            i += 1
-          end
-          found
         end
 
         # The gem of rbs_collection.yaml of the name, the last of them
@@ -739,7 +712,7 @@ module RBS
           raises   Failure
           ensures  chosen(project, name, result) ∧ name ∈ universe(project)
           let versions = source.versions(name)
-          let choice = LockfileGenerator.find_best_version(version, versions)
+          let choice = Repository.find_best_version(version, versions)
           assert suits(project, name, versions->elements, choice)
             by suited(project, name, version, versions->elements, choice)
           assert name ∈ universe(project) by source_offered(project, name)
@@ -806,18 +779,21 @@ module RBS
                 "Cannot find `#{name}` gem. Using incorrect Bundler context? (#{@gemfile_lock})"
               )
             end
-          elsif added
+            return
+          end
+          if added
             walk(spec)
             assert led(complete, project, gems->elements - {name}, followed, locked)
               by led_with(complete, project, gems->elements, followed, name, locked)
-          elsif !@followed.include?(name)
-            follow(name)
-            let marked = @followed
-            walk(spec)
-            assert led(complete, project, marked->elements - {name}, followed, locked)
-              by led_with(complete, project, marked->elements, followed, name, locked)
-            assert marked->elements - {name} = gems->elements
+            return
           end
+          return if @followed.include?(name)
+          follow(name)
+          let marked = @followed
+          walk(spec)
+          assert led(complete, project, marked->elements - {name}, followed, locked)
+            by led_with(complete, project, marked->elements, followed, name, locked)
+          assert marked->elements - {name} = gems->elements
         end
 
         # Locks the libraries that the manifest.yaml of the library names

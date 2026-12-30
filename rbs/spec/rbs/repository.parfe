@@ -1,0 +1,88 @@
+# shareable_constant_value: literal
+
+module RBS
+  # The RBS of libraries in directories, the roots, each with the versions that it has of a library
+  class Repository
+    # The directory of the RBS of a version of a library
+    data Folder(version :: Gem::Version, path :: Pathname)
+    end
+
+    # The roots, in the order that they are added in
+    model roots :: seq⟨Root⟩
+
+    # `v` is the best of the versions for `version`: the newest one that is not newer, the oldest one where all are
+    # newer, or the newest one where `version` is nil
+    least predicate best(version :: Gem::Version?, versions :: seq⟨Gem::Version⟩, v :: Gem::Version)
+      | v ∈ versions ∧
+          (if version = nil
+            then ∀ w ∈ versions. w->rank ≤ v->rank
+            else if v->rank ≤ version->rank
+              then ∀ w ∈ versions. w->rank ≤ version->rank ⇒ w->rank ≤ v->rank
+              else ∀ w ∈ versions. v->rank ≤ w->rank) ⟹
+        best(version, versions, v)
+
+    # Those of the first `n` folders that are of releases
+    measure releases(folders :: seq⟨Folder⟩, n :: Integer) → seq⟨Folder⟩ ≜
+      if n ≤ 0 ∨ n > folders.size
+        then []
+        else releases(folders, n - 1) + (if folders[n - 1].version->prerelease
+          then []
+          else [folders[n - 1]])
+      decreases n
+
+    # The folders of the releases of the library that the first `n` roots have, in the order of the roots
+    measure offered(roots :: seq⟨Root⟩, name :: Symbol, n :: Integer) → seq⟨Folder⟩ ≜
+      if n ≤ 0 ∨ n > roots.size
+        then []
+        else let shelves = roots[n - 1]->shelves in
+          offered(roots, name, n - 1) + (if name ∈ shelves
+            then releases(shelves[name], shelves[name].size)
+            else [])
+      decreases n
+
+    # The last of the first `n` folders that is of a version of the rank: 1.0 and 1.0.0 are of one
+    measure last_of(folders :: seq⟨Folder⟩, rank :: Integer, n :: Integer) → Folder? ≜
+      if n ≤ 0 ∨ n > folders.size
+        then nil
+        else if folders[n - 1].version->rank = rank
+          then folders[n - 1]
+          else last_of(folders, rank, n - 1)
+      decreases n
+
+    # A repository without roots, which writes to the logger where a root has a version that one before it has
+    def initialize(logger: :: Logger) → void
+      ensures roots′ = []
+
+    # Adds a root, whose folders take the place of those of the same versions
+    def add_root(root :: Root) → void
+      modifies roots
+      ensures  roots′ = roots + [root]
+
+    # The folders of the releases of the library, of all the roots
+    def folders(name :: Symbol) → frozen Array⟨Folder⟩
+      raises  SystemCallError
+      ensures result->elements = offered(roots, name, roots.size)
+
+    # The folder of the best version of the library for the release of `version`, the last that is added where more
+    # roots have it, or nil where no root has a release of the library
+    def find(name :: Symbol, version :: Gem::Version?) → Folder?
+      raises  SystemCallError
+      ensures let all = offered(roots, name, roots.size) in
+        if result = nil
+          then all = []
+          else best(
+            if version = nil then nil else version->released,
+            [folder.version | folder ∈ all],
+            result.version
+          ) ∧
+            result = last_of(all, result.version->rank, all.size)
+
+    # The best of the versions for `version`
+    def self.find_best_version(
+      version :: Gem::Version?,
+      candidates :: frozen Array⟨Gem::Version⟩
+    ) → Gem::Version
+      requires candidates.size > 0
+      ensures  best(version, candidates->elements, result)
+  end
+end
