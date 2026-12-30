@@ -851,6 +851,75 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  # The loader of the gem asks the port which libraries it loads, with those that they need, and where each of them is
+  def test_environment_loader
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~'OUTPUT', run_port(<<~'RUBY'))
+      web nil, orm nil, log nil
+      web nil, orm nil, log nil, log 9.0
+      web nil, orm nil, log nil, log 9.0, lib 1.0, orm 1.5, none 1.0
+      Loading type definition from gem `orm-1.5` because locked version `7.0` is unavailable. Try `rbs collection update` to fix the (potential) issue.
+      web nil: gems/web-2.0/sig
+      orm nil: gems/orm-1.5/sig
+      log nil: repository/log/1.0
+      log 9.0: repository/log/1.0
+      lib 1.0: repository/lib/1.0
+      orm 1.5: gems/orm-1.5/sig
+      Cannot find type definitions for library: none (1.0)
+      true, false
+    OUTPUT
+      require "rbs"
+      require "tmpdir"
+      require "stringio"
+
+      Dir.mktmpdir do |dir|
+        dir = Pathname(dir)
+        # Two gems that need each other, and one of them a library that only the repository has, whose manifest is not
+        # read
+        gems = { "web" => ["2.0", %w[orm]], "orm" => ["1.5", %w[web log]] }
+        gems.each do |name, (version, needs)|
+          (dir + "gems/#{name}-#{version}/sig").mkpath
+          (dir + "gems/#{name}-#{version}/sig/manifest.yaml").write("dependencies: [#{needs.map { |need| "{ name: #{need} }" }.join(", ")}]")
+        end
+        RBS::EnvironmentLoader.define_singleton_method(:gem_sig_path) do |name, version|
+          installed, = gems[name]
+          [Gem::Specification.new(name, installed), dir + "gems/#{name}-#{installed}/sig"] if installed && (version || installed) == installed
+        end
+        %w[log/1.0 lib/1.0 web/3.0].each { |path| (dir + "repository" + path).mkpath }
+        (dir + "repository/log/1.0/manifest.yaml").write("dependencies: [{ name: lib }]")
+
+        log = StringIO.new
+        RBS.logger_output = log
+        repository = RBS::Repository.new
+        repository.add(dir + "repository")
+        loader = RBS::EnvironmentLoader.new(core_root: nil, repository: repository)
+        show = -> { puts loader.libs.map { |lib| "#{lib.name} #{lib.version || "nil"}" }.join(", ") }
+        loader.add(library: "web")
+        show.()
+        loader.add(library: "log", version: "9.0", resolve_dependencies: false)
+        show.()
+
+        # The libraries of a lockfile are added alone, and a gem of the version that is installed
+        (dir + "collection").mkpath
+        rubygems = RBS::Collection::Sources::Rubygems.instance
+        local = RBS::Collection::Sources::Local.new(path: dir + "repository", base_directory: dir)
+        locked = { "lib" => ["1.0", local], "orm" => ["7.0", rubygems], "none" => ["1.0", rubygems] }
+        lockfile = Struct.new(:gems, :fullpath) { def check_rbs_availability! = nil }
+        loader.add_collection(lockfile.new(locked.to_h { |name, (version, source)| [name, { name: name, version: version, source: source }] }, dir + "collection"))
+        show.()
+        puts log.string.lines.map { |line| line.sub(/\A.*? -- rbs: /, "") }
+
+        begin
+          loader.each_dir { |lib, path| puts "#{lib.name} #{lib.version || "nil"}: #{path.relative_path_from(dir)}" }
+        rescue RBS::EnvironmentLoader::UnknownLibraryError => error
+          puts error.message
+        end
+        puts [loader.has_library?(library: "web", version: "3.0"), loader.has_library?(library: "none", version: nil)].join(", ")
+      end
+    RUBY
+  end
+
   private
 
   def run_parfe(command)

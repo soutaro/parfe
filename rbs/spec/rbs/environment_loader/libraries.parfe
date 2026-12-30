@@ -1,0 +1,89 @@
+# shareable_constant_value: literal
+
+module RBS
+  class EnvironmentLoader
+    # The libraries that a loader loads, and where it loads each from
+    class Libraries
+      # A library of a version, or of any where it is nil
+      data Library(name :: Symbol, version :: Symbol?)
+      end
+
+      # The libraries that the library needs: those that its gem says, or, where no gem has it, the standard library
+      measure needed(gems :: Source, stdlib :: Source, library :: Library) → set⟨Library⟩ ≜
+        if library ∈ gems->needs
+          then gems->needs[library]
+          else if library ∈ stdlib->needs then stdlib->needs[library] else ∅
+
+      # `all` has what each of its libraries needs, but those of `before`, as those of a lockfile are added without
+      # what they need
+      measure complete(gems :: Source, stdlib :: Source, before :: set⟨Library⟩, all :: set⟨Library⟩) → bool ≜
+        ∀ library ∈ all - before. ∀ x ∈ needed(gems, stdlib, library). x ∈ all
+
+      # The directory that the library is loaded from: that of its gem, or, where no gem has it, that of the repository
+      measure place(gems :: Source, repository :: Source, library :: Library) → Pathname? ≜
+        if library ∈ gems->folders then gems->folders[library] else repository->folders[library]
+
+      # The gem of a lockfile, of the version that is installed where the locked one is not
+      measure pinned(gems :: Source, library :: Library) → Library ≜
+        let installed = gems->current[library.name] in
+          if library ∈ gems->folders ∨ installed = nil
+            then library
+            else Library(library.name, installed)
+
+      # The libraries to load
+      model libraries :: set⟨Library⟩
+
+      # The gems that are installed
+      def gems → Source
+
+      # The standard libraries of rbs-gem
+      def stdlib → Source
+
+      # The repository of the loader, which has the standard libraries too, unless it is made without them
+      def repository → Source
+
+      def initialize(
+        gems: :: Source,
+        stdlib: :: Source,
+        repository: :: Source,
+        logger: :: Logger
+      ) → void
+        ensures self.gems′ = gems ∧
+          self.stdlib′ = stdlib ∧
+          self.repository′ = repository ∧
+          libraries′ = ∅
+
+      # The libraries, in the order that they are added in
+      def to_set → frozen Set⟨Library⟩
+        ensures result->elements = libraries
+
+      # Adds the library with those that it needs, those that they need, and so on, and no others: any libraries that
+      # have it, and what each that is added needs, have them all
+      def add(library :: Library) → void
+        modifies libraries
+        raises   StandardError
+        ensures  libraries ⊆ libraries′ ∧
+          library ∈ libraries′ ∧
+          complete(gems, stdlib, libraries, libraries′)
+        ensures  ∀ all :: set⟨Library⟩.
+          libraries ⊆ all ∧ library ∈ all ∧ complete(gems, stdlib, libraries, all) ⇒
+            libraries′ ⊆ all
+
+      # Adds the library without those that it needs, as those of a lockfile, which has them too
+      def add_locked(library :: Library) → void
+        modifies libraries
+        ensures  libraries′ = libraries ∪ {library}
+
+      # Adds a library of a lockfile that is a gem
+      def add_locked_gem(library :: Library) → void
+        modifies libraries
+        raises   StandardError
+        ensures  libraries′ = libraries ∪ {pinned(gems, library)}
+
+      # The directory that the library is loaded from, or nil where it is not found
+      def folder(library :: Library) → Pathname?
+        raises  StandardError
+        ensures result = place(gems, repository, library)
+    end
+  end
+end
