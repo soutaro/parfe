@@ -1,0 +1,326 @@
+# shareable_constant_value: literal
+
+module RBS
+  class VarianceCalculator
+    # The variable `x`, if it is one of the variables, occurs as `v` too
+    measure recorded(before :: map⟨Symbol, variance⟩, after :: map⟨Symbol, variance⟩, x :: Symbol, v :: variance) → bool ≜
+      after[x] = (if x ∈ before then joined(before[x], v) else nil)
+
+    class Result
+      let @variances :: own Hash⟨Symbol, variance⟩
+
+      model variances = @variances
+
+      def initialize(variables:)
+        let found = new Hash⟨Symbol, variance⟩
+        var i = 0
+        while i < variables.size
+          invariant 0 ≤ i ≤ variables.size
+          invariant ∀ j ∈ 0...i. found->entries[variables->elements[j]] = :unused
+          invariant x ∈ found->entries ⇒ x ∈ variables->elements ∧ found->entries[x] = :unused
+          decreases variables.size - i
+          found[variables.fetch(i)] = :unused
+          i += 1
+        end
+        @variances = found
+      end
+
+      def result
+        @variances
+      end
+
+      def include?(name)
+        !@variances[name].nil?
+      end
+
+      def add(name, at)
+        let before = @variances[name]
+        return if before.nil?
+        @variances[name] = if before == :unused
+          at
+        elsif at == before
+          before
+        else
+          :invariant
+        end
+      end
+
+      def compatible?(name, with_annotation:)
+        let variance = @variances[name]
+        variance == :unused || with_annotation == :invariant || variance == with_annotation
+      end
+    end
+
+    let @signatures :: Signatures
+
+    attr_reader :signatures
+
+    def initialize(signatures:)
+      @signatures = signatures
+    end
+
+    def in_type(ty, variables:)
+      let found = new Result(variables: variables)
+      walk(ty, found, :covariant)
+      found
+    end
+
+    def in_method(method_type, variables:)
+      let found = new Result(variables: variables)
+      walk_function(method_type.type, found, :covariant)
+      walk_block(method_type.block, found, :contravariant)
+      found
+    end
+
+    # The place of a type at a place of a type at a place
+    private def nested(at :: place, inner :: place) → place
+      ensures result = placed(at, inner)
+      if at == :covariant
+        inner
+      elsif at == :contravariant && inner == :covariant
+        :contravariant
+      elsif at == :contravariant && inner == :contravariant
+        :covariant
+      else
+        :invariant
+      end
+    end
+
+    # Records how the variables occur in a type that is at the place
+    private def walk(ty :: Types::t, found :: Result, at :: place) → void
+      modifies  found
+      raises    NoTypeFoundError
+      decreases ty, 0
+      ensures   ∀ x :: Symbol.
+        recorded(
+          found->variances,
+          found->variances′,
+          x,
+          placed(at, variance_of(signatures->parameters, x, ty))
+        )
+      case ty
+      when Types::Variable then found.add(ty.name, at)
+      when Types::ClassInstance, Types::Interface, Types::Alias
+        let places = @signatures.variances(ty.name)
+        raise new NoTypeFoundError(type_name: ty.name, location: ty.location) if places.nil?
+        walk_args(ty.args, places, ty.args.size, found, at)
+      when Types::Tuple, Types::Union, Types::Intersection
+        walk_types(ty.types, ty.types.size, found, at)
+      when Types::ClassSingleton then walk_types(ty.args, ty.args.size, found, at)
+      when Types::Optional then walk(ty.type, found, at)
+      when Types::Record then walk_fields(ty.field_list, ty.field_list.size, found, at)
+      when Types::Proc
+        walk_function(ty.type, found, at)
+        walk_block(ty.block, found, nested(at, :contravariant))
+        walk_optional(ty.self_type, found, nested(at, :contravariant))
+      end
+    end
+
+    private def walk_optional(ty :: Types::t?, found :: Result, at :: place) → void
+      modifies  found
+      raises    NoTypeFoundError
+      decreases ty, 1
+      ensures   ∀ x :: Symbol.
+        recorded(
+          found->variances,
+          found->variances′,
+          x,
+          placed(at, variance_of_optional(signatures->parameters, x, ty))
+        )
+      walk(ty, found, at) if ty
+    end
+
+    private def walk_types(
+      types :: frozen Array⟨Types::t⟩,
+      n :: Integer where n ≥ 0,
+      found :: Result,
+      at :: place
+    ) → void
+      modifies  found
+      raises    NoTypeFoundError
+      decreases types, n
+      ensures   ∀ x :: Symbol.
+        recorded(
+          found->variances,
+          found->variances′,
+          x,
+          placed(at, variance_of_types(signatures->parameters, x, types, n))
+        )
+      return if n == 0
+      walk_types(types, n - 1, found, at)
+      walk(types.fetch(n - 1), found, at)
+    end
+
+    private def walk_args(
+      args :: frozen Array⟨Types::t⟩,
+      places :: frozen Array⟨place⟩,
+      n :: Integer where n ≥ 0,
+      found :: Result,
+      at :: place
+    ) → void
+      modifies  found
+      raises    NoTypeFoundError
+      decreases args, n
+      ensures   ∀ x :: Symbol.
+        recorded(
+          found->variances,
+          found->variances′,
+          x,
+          placed(at, variance_of_args(signatures->parameters, x, args, places->elements, n))
+        )
+      return if n == 0
+      walk_args(args, places, n - 1, found, at)
+      let arg = args.fetch(n - 1)
+      return if n > places.size
+      walk(arg, found, nested(at, places.fetch(n - 1)))
+    end
+
+    private def walk_fields(
+      fields :: frozen Array⟨Types::Record::Field⟩,
+      n :: Integer where n ≥ 0,
+      found :: Result,
+      at :: place
+    ) → void
+      modifies  found
+      raises    NoTypeFoundError
+      decreases fields, n
+      ensures   ∀ x :: Symbol.
+        recorded(
+          found->variances,
+          found->variances′,
+          x,
+          placed(at, variance_of_fields(signatures->parameters, x, fields, n))
+        )
+      return if n == 0
+      walk_fields(fields, n - 1, found, at)
+      walk(fields.fetch(n - 1).type, found, at)
+    end
+
+    private def walk_function(f :: Types::function, found :: Result, at :: place) → void
+      modifies  found
+      raises    NoTypeFoundError
+      decreases f, 1
+      ensures   ∀ x :: Symbol.
+        recorded(
+          found->variances,
+          found->variances′,
+          x,
+          placed(at, variance_of_function(signatures->parameters, x, f))
+        )
+      walk_taken(f, found, nested(at, :contravariant)) if f.is_a?(Types::Function)
+      walk(f.return_type, found, at)
+    end
+
+    private def walk_taken(f :: Types::Function, found :: Result, at :: place) → void
+      modifies  found
+      raises    NoTypeFoundError
+      decreases f, 0
+      ensures   ∀ x :: Symbol.
+        recorded(
+          found->variances,
+          found->variances′,
+          x,
+          placed(at, variance_of_taken(signatures->parameters, x, f))
+        )
+      walk_params(f.required_positionals, f.required_positionals.size, found, at)
+      walk_params(f.optional_positionals, f.optional_positionals.size, found, at)
+      walk_param(f.rest_positionals, found, at)
+      walk_params(f.trailing_positionals, f.trailing_positionals.size, found, at)
+      walk_keywords(f.required_keywords, f.required_keywords.size, found, at)
+      walk_keywords(f.optional_keywords, f.optional_keywords.size, found, at)
+      walk_param(f.rest_keywords, found, at)
+    end
+
+    private def walk_param(param :: Types::Function::Param?, found :: Result, at :: place) → void
+      modifies  found
+      raises    NoTypeFoundError
+      decreases param, 0
+      ensures   ∀ x :: Symbol.
+        recorded(
+          found->variances,
+          found->variances′,
+          x,
+          placed(at, variance_of_param(signatures->parameters, x, param))
+        )
+      walk(param.type, found, at) if param
+    end
+
+    private def walk_params(
+      params :: frozen Array⟨Types::Function::Param⟩,
+      n :: Integer where n ≥ 0,
+      found :: Result,
+      at :: place
+    ) → void
+      modifies  found
+      raises    NoTypeFoundError
+      decreases params, n
+      ensures   ∀ x :: Symbol.
+        recorded(
+          found->variances,
+          found->variances′,
+          x,
+          placed(at, variance_of_params(signatures->parameters, x, params, n))
+        )
+      return if n == 0
+      walk_params(params, n - 1, found, at)
+      walk(params.fetch(n - 1).type, found, at)
+    end
+
+    private def walk_keywords(
+      params :: frozen Hash⟨Symbol, Types::Function::Param⟩,
+      n :: Integer where 0 ≤ n,
+      found :: Result,
+      at :: place
+    ) → void
+      modifies  found
+      raises    NoTypeFoundError
+      decreases params, n
+      ensures   ∀ x :: Symbol.
+        recorded(
+          found->variances,
+          found->variances′,
+          x,
+          placed(at, variance_of_keywords(signatures->parameters, x, params, n))
+        )
+      return if n == 0
+      walk_keywords(params, n - 1, found, at)
+      walk_keyword(params, params.keys.fetch(n - 1), found, at)
+    end
+
+    private def walk_keyword(
+      params :: frozen Hash⟨Symbol, Types::Function::Param⟩,
+      key :: Symbol,
+      found :: Result,
+      at :: place
+    ) → void
+      modifies  found
+      raises    NoTypeFoundError
+      decreases params, 0
+      ensures   ∀ x :: Symbol.
+        recorded(
+          found->variances,
+          found->variances′,
+          x,
+          placed(at, variance_of_keyword(signatures->parameters, x, params, key))
+        )
+      let param = params[key]
+      walk(param.type, found, at) if param
+    end
+
+    private def walk_block(block :: Types::Block?, found :: Result, at :: place) → void
+      modifies  found
+      raises    NoTypeFoundError
+      decreases block, 0
+      ensures   ∀ x :: Symbol.
+        recorded(
+          found->variances,
+          found->variances′,
+          x,
+          placed(at, variance_of_block(signatures->parameters, x, block))
+        )
+      return if block.nil?
+      walk_function(block.type, found, at)
+      walk_optional(block.self_type, found, nested(at, :contravariant))
+    end
+  end
+end

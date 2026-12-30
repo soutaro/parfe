@@ -49,6 +49,23 @@ module RBS
       end
     end
 
+    # The first fields of a record are those of another with the types of a substitution, where each is
+    lemma substituted_fields_each: ∀ fs, gs :: frozen Array⟨Record::Field⟩, n :: Integer,
+        by :: subst.
+      0 ≤ n ≤ fs.size ∧
+      n ≤ gs.size ∧
+      (∀ i ∈ 0...n. substituted_field(fs->elements[i], gs->elements[i], by)) ⇒
+        substituted_fields(fs, gs, n, by)
+      decreases n
+      if n > 0
+        assert substituted_fields(fs, gs, n - 1, by) by substituted_fields_each(fs, gs, n - 1, by)
+        assert substituted_field(fs->elements[n - 1], gs->elements[n - 1], by)
+        show substituted_fields(fs, gs, n, by)
+      else
+        show substituted_fields(fs, gs, n, by)
+      end
+    end
+
     # The parameters of the first keywords of a hash are those of another with the types of a substitution, where each
     # is
     lemma substituted_keywords_each: ∀ ps, qs :: frozen Hash⟨Symbol, Function::Param⟩, n :: Integer,
@@ -80,6 +97,19 @@ module RBS
         show substituted_params(ps, ps, n, subst(m, nil, nil))
       else
         show substituted_params(ps, ps, n, subst(m, nil, nil))
+      end
+    end
+
+    lemma same_fields: ∀ fs :: frozen Array⟨Record::Field⟩, n :: Integer, m :: map⟨Symbol, t⟩.
+      m = {} ∧ 0 ≤ n ≤ fs.size ⇒ substituted_fields(fs, fs, n, subst(m, nil, nil))
+      decreases fs, n
+      if n > 0
+        assert substituted_fields(fs, fs, n - 1, subst(m, nil, nil)) by same_fields(fs, n - 1, m)
+        assert substituted(fs->elements[n - 1].type, fs->elements[n - 1].type, subst(m, nil, nil))
+          by substituted_same(fs->elements[n - 1].type, m)
+        show substituted_fields(fs, fs, n, subst(m, nil, nil))
+      else
+        show substituted_fields(fs, fs, n, subst(m, nil, nil))
       end
     end
 
@@ -225,6 +255,10 @@ module RBS
       elsif t is Optional
         assert substituted(t.type, t.type, subst(m, nil, nil)) by substituted_same(t.type, m)
         show substituted(t, t, subst(m, nil, nil))
+      elsif t is Record
+        assert substituted_fields(t.field_list, t.field_list, t.field_list.size, subst(m, nil, nil))
+          by same_fields(t.field_list, t.field_list.size, m)
+        show substituted(t, t, subst(m, nil, nil))
       elsif t is Proc
         assert substituted_function(t.type, t.type, subst(m, nil, nil)) by same_function(t.type, m)
         assert substituted_block(t.block, t.block, subst(m, nil, nil)) by same_block(t.block, m)
@@ -272,6 +306,50 @@ module RBS
             types,
             made,
             types.size,
+            subst(s->mapping, s.instance_type, s.class_type)
+          )
+        made
+      end
+
+      # The fields of a record with the types of a substitution
+      def self.fields(
+        fields :: frozen Array⟨Record::Field⟩,
+        s :: Substitution
+      ) → frozen Array⟨Record::Field⟩
+        decreases fields
+        ensures   result.size = fields.size
+        ensures   substituted_fields(
+          fields,
+          result,
+          fields.size,
+          subst(s->mapping, s.instance_type, s.class_type)
+        )
+        let out = new Array⟨Record::Field⟩
+        var index = 0
+        while index < fields.size
+          invariant 0 ≤ index ≤ fields.size ∧ out.size = index
+          invariant ∀ i ∈ 0...index.
+            substituted_field(
+              fields->elements[i],
+              out->elements[i],
+              subst(s->mapping, s.instance_type, s.class_type)
+            )
+          decreases fields.size - index
+          let field = fields.fetch(index)
+          out << field.with(type: field.type.sub(s))
+          index += 1
+        end
+        let made = (out :: frozen Array⟨Record::Field⟩)
+        assert substituted_fields(
+          fields,
+          made,
+          fields.size,
+          subst(s->mapping, s.instance_type, s.class_type)
+        )
+          by substituted_fields_each(
+            fields,
+            made,
+            fields.size,
             subst(s->mapping, s.instance_type, s.class_type)
           )
         made
@@ -869,27 +947,33 @@ module RBS
     end
 
     class Record
+      def all_fields
+        let fields = new Hash⟨key, [t, bool]⟩
+        field_list.each { |field| fields[field.key] = [field.type, field.required] }
+        fields
+      end
+
       def fields
         let fields = new Hash⟨key, t⟩
-        all_fields.each do |key, pair|
-          let ty, required = pair
-          fields[key] = ty if required
-        end
+        field_list.each { |field| fields[field.key] = field.type if field.required }
         fields
       end
 
       def optional_fields
         let fields = new Hash⟨key, t⟩
-        all_fields.each do |key, pair|
-          let ty, required = pair
-          fields[key] = ty unless required
-        end
+        field_list.each { |field| fields[field.key] = field.type unless field.required }
         fields
       end
 
       def ==(other)
+        decreases self
         case other
-        when Record then all_fields == other.all_fields
+        when Record
+          field_list.size == other.field_list.size && field_list.all? do |field|
+            other.field_list.any? do |found|
+              field.key == found.key && field.required == found.required && field.type == found.type
+            end
+          end
         else
           false
         end
@@ -900,19 +984,16 @@ module RBS
       end
 
       def hash
-        Record.hash ^ all_fields.hash
+        decreases self
+        var hash = Record.hash
+        field_list.each { |field| hash ^= field.hash }
+        hash
       end
 
       def free_variables(set)
         decreases self
-        all_fields.each_value do |pair|
-          let ty, required = pair
-          ty.free_variables(set) if required
-        end
-        all_fields.each_value do |pair|
-          let ty, required = pair
-          ty.free_variables(set) unless required
-        end
+        field_list.each { |field| field.type.free_variables(set) if field.required }
+        field_list.each { |field| field.type.free_variables(set) unless field.required }
         set
       end
 
@@ -923,27 +1004,23 @@ module RBS
             by substituted_same(self, s->mapping)
           return self
         end
-        let fields = all_fields.transform_values do |pair|
-          let ty, required = pair
-          ([ty.sub(s), required] :: [t, bool])
-        end
-        new Record(all_fields: fields, location: location)
+        new Record(field_list: Substituting.fields(field_list, s), location: location)
       end
 
       def to_s(level = 0)
         decreases self
-        return "{ }" if all_fields.empty?
-        let fields = all_fields.map do |key, pair|
-          let ty, required = pair
-          let field = if key.is_a?(Symbol) && key.match?(/\A[A-Za-z_][A-Za-z_0-9]*\z/)
-            "#{key}: #{ty}"
+        return "{ }" if field_list.empty?
+        let fields = field_list.map do |field|
+          let key = field.key
+          let text = if key.is_a?(Symbol) && key.match?(/\A[A-Za-z_][A-Za-z_0-9]*\z/)
+            "#{key}: #{field.type}"
           else
-            "#{written(key)} => #{ty}"
+            "#{written(key)} => #{field.type}"
           end
-          if required
-            field
+          if field.required
+            text
           else
-            "?#{field}"
+            "?#{text}"
           end
         end
         "{ #{fields.join(", ")} }"
@@ -962,55 +1039,34 @@ module RBS
       end
 
       def each_type(&blk)
-        all_fields.each_value do |pair|
-          let ty, required = pair
-          yield ty if required
-        end
-        all_fields.each_value do |pair|
-          let ty, required = pair
-          yield ty unless required
-        end
+        field_list.each { |field| yield field.type if field.required }
+        field_list.each { |field| yield field.type unless field.required }
       end
 
       def map_type_name(&blk)
         decreases self
-        let fields = all_fields.transform_values do |pair|
-          let ty, required = pair
-          ([ty.map_type_name(&blk), required] :: [t, bool])
-        end
-        new Record(all_fields: fields, location: location)
+        let fields = field_list.map { |field| field.with(type: field.type.map_type_name(&blk)) }
+        new Record(field_list: fields, location: location)
       end
 
       def map_type(&blk)
-        let fields = all_fields.transform_values do |pair|
-          let ty, required = pair
-          ([yield(ty), required] :: [t, bool])
-        end
-        new Record(all_fields: fields, location: location)
+        let fields = field_list.map { |field| field.with(type: yield(field.type)) }
+        new Record(field_list: fields, location: location)
       end
 
       def has_self_type?
         decreases self
-        all_fields.any? do |key, pair|
-          let ty, required = pair
-          ty.has_self_type?
-        end
+        field_list.any? { |field| field.type.has_self_type? }
       end
 
       def has_classish_type?
         decreases self
-        all_fields.any? do |key, pair|
-          let ty, required = pair
-          ty.has_classish_type?
-        end
+        field_list.any? { |field| field.type.has_classish_type? }
       end
 
       def with_nonreturn_void?
         decreases self
-        all_fields.any? do |key, pair|
-          let ty, required = pair
-          ty.with_nonreturn_void?
-        end
+        field_list.any? { |field| field.type.with_nonreturn_void? }
       end
     end
 

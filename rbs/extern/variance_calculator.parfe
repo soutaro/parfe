@@ -1,0 +1,21 @@
+# The classes of the layer and of the gem that the calculator of variances names
+extern
+  module RBS
+    class NoTypeFoundError < StandardError
+      def initialize(type_name: :: TypeName, location: :: Location?) → void
+    end
+
+    class VarianceCalculator
+      # The declarations of an environment. The proofs take them not to change.
+      class Signatures
+        # The variances of the type parameters of each class, module, interface, and type alias, in their order
+        model parameters :: map⟨TypeName, seq⟨place⟩⟩
+
+        # The variances of the type parameters of the name, or nil where it is not declared
+        def variances(name :: TypeName) → frozen Array⟨place⟩?
+          ensures result = nil ⇔ name ∉ parameters
+          ensures result ≠ nil ⇒ result->elements = parameters[name]
+      end
+    end
+  end
+end
