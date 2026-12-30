@@ -5951,8 +5951,15 @@ module Parfe
       )
       end
 
-      # The names of the values in the assertions of a query, the applications in them, and the facts of their types
-      data Typing(variables :: frozen Array⟨frozen String⟩, applications :: frozen Array⟨SMT::term⟩, facts :: frozen Array⟨SMT::term⟩)
+      # The names of the values in the assertions of a query, the applications in them, and the facts of their types, with
+      # the types of the values whose facts hold wherever they are, and not under a condition only. The value of a key of
+      # a map, which has the type of the values, can be nil too.
+      data Typing(
+        variables :: frozen Array⟨frozen String⟩,
+        applications :: frozen Array⟨SMT::term⟩,
+        facts :: frozen Array⟨SMT::term⟩,
+        types :: frozen Hash⟨SMT::term, Types::ty⟩
+      )
       end
 
       # The assertions of a query with the facts of its types and of the theories that it reads, which the flags say, and
@@ -6048,10 +6055,11 @@ module Parfe
         let text_names = new Hash⟨frozen String, SMT::Name⟩()
         let texts_written = new Hash⟨SMT::Apply, SMT::term⟩()
         let classes_written = new Hash⟨SMT::Apply, SMT::term⟩()
-        # A query without texts has none to name
+        # A query without texts has none to name. The assertions are written as one, so that a term that several of them
+        # have, as most of a large query are, is written once.
         let asserted = (class_facts(paths, constants, listed, intervals) + all).freeze.map do |assertion|
           let named = written ? name_texts(assertion, text_names, texts_written) : assertion
-          "(assert #{SMT.shared_text(numbered_classes(named, intervals, classes_written))})"
+          numbered_classes(named, intervals, classes_written)
         end
         # The numbers of the values shown, which are integers
         let numbers = numbered ? shown.flat_map { |term| ([SMT.apply("int.of", [term]), instance_of([:Integer], term)] :: frozen Array⟨SMT::term⟩) } : ([] :: frozen Array⟨SMT::term⟩)
@@ -6063,7 +6071,7 @@ module Parfe
           commands << "(declare-const #{name} Value)"
           commands << "(assert #{SMT.equality(name, SMT.text(SMT.apply("text.of", [name])))})"
         end
-        commands.concat(asserted)
+        commands << "(assert #{SMT.shared_text(SMT.conjunction(asserted))})"
         new Written(commands: commands, queried: queried, asked: asked_texts, constants: constants)
       end
 
@@ -6233,9 +6241,14 @@ module Parfe
         let applications = new Array⟨SMT::term⟩()
         applications.concat(versioned)
         let variables = survey.names.keys.select { |name| !@values.type_of(name).nil? }.freeze
-        let type_facts = variables.filter_map do |name|
+        let types = new Hash⟨SMT::term, Types::ty⟩()
+        let type_facts = new Array⟨SMT::term⟩()
+        variables.each do |name|
           let declared = @values.type_of(name)
-          declared ? type_fact(SMT.named(name), declared, false) : nil
+          if declared
+            types[SMT.named(name)] = declared
+            type_facts << type_fact(SMT.named(name), declared, false)
+          end
         end
         # A field of a value of a `data` that a formula writes with its fields is what it is written with, which is of
         # the type of the field where the formula writes the value only, as `x` of `x is Integer ⇒ Box(x).value = x`: it
@@ -6250,6 +6263,7 @@ module Parfe
               type_facts << SMT.implication(given, type_fact(application, version.type, false))
             end
           elsif version
+            types[application] = version.type
             type_facts << type_fact(application, version.type, false)
           end
         end
@@ -6260,6 +6274,7 @@ module Parfe
         recursive.dup.freeze.each do |application|
           let function = @recursions.function(application.function)
           if function && function.sort == "Value"
+            types[application] = function.type
             type_facts << type_fact(application, function.type, false)
             applications << application
           end
@@ -6267,6 +6282,7 @@ module Parfe
         observations.dup.freeze.each do |observation|
           let observed_type = @values.observer(observation.function)
           if observed_type
+            types[observation] = observed_type
             type_facts << type_fact(observation, observed_type, false)
           end
           applications << observation
@@ -6286,6 +6302,7 @@ module Parfe
         looked_up.dup.freeze.each do |looked|
           let value_type = @map_values[looked.to_s]
           if value_type
+            types[looked] = value_type
             type_facts << SMT.implication(SMT.negation(SMT.equality(looked, nil_value)), type_fact(looked, value_type, false))
           end
           applications << looked
@@ -6299,7 +6316,36 @@ module Parfe
             applications << member
           end
         end
-        new Typing(variables: variables, applications: applications, facts: type_facts)
+        new Typing(variables: variables, applications: applications, facts: type_facts, types: types)
+      end
+
+      # The values that can be of the class, whose contents are said where they are of it: those whose types say that
+      # they are not are left out, as what is said of them says nothing. In a large query most of the values are of one
+      # class, and what the integers, the texts, the sequences, the maps, and the sets are would be said of each of them.
+      private def values_of(path :: frozen Array⟨Symbol⟩, values :: view Array⟨SMT::term⟩, types :: view Hash⟨SMT::term, Types::ty⟩) → fresh Array⟨SMT::term⟩
+        modifies self
+        values.dup.freeze.select do |value|
+          let declared = types[value]
+          declared.nil? || can_be?(declared, path)
+        end
+      end
+
+      # Whether a value of the type can be of the class, as far as the fact of its type says: a value is of two classes
+      # only where one inherits the other
+      private def can_be?(subject :: Types::ty, path :: frozen Array⟨Symbol⟩) → bool
+        modifies self
+        plain_members(subject).freeze.any? do |member|
+          case member
+          when Types::Nil, Types::Bool, Types::Tuple, Types::Record, Types::Function, Types::Bottom
+            false
+          when Types::Literal
+            @subtyping.literal_class(member).name == path
+          when Types::ClassInstance
+            member.name == path || !class?(member.name) || ancestor?(member.name, path) || ancestor?(path, member.name)
+          else
+            true
+          end
+        end
       end
 
       # The assertions with the facts of their types and of the theories that they read. The survey, which has read
@@ -6310,6 +6356,8 @@ module Parfe
         let shown = prepared.shown
         let variables = typing.variables
         let applications = typing.applications.uniq
+        let values = applications + variables.map { |name| SMT.named(name) }
+        let types = typing.types
         let type_facts = typing.facts
         type_facts.each { |fact| survey.add(fact) }
         let integers = new Array⟨SMT::Apply⟩()
@@ -6347,19 +6395,19 @@ module Parfe
         let setted = !sets.empty? || used.key?("set.of") || asked.key?("set.of")
         let theories = new Array⟨SMT::term⟩()
         if numbered
-          theories.concat(integer_facts(integers.uniq, variables, applications))
+          theories.concat(integer_facts(integers.uniq, values_of([:Integer], values, types)))
         end
         if sequenced
-          theories.concat(sequence_facts(sequences, variables, applications))
+          theories.concat(sequence_facts(sequences, values_of([:seq], values, types)))
         end
         if written
-          theories.concat(text_facts(texts.uniq, variables, applications))
+          theories.concat(text_facts(texts.uniq, values_of([:text], values, types)))
         end
         if mapped
-          theories.concat(map_facts(maps, variables, applications))
+          theories.concat(map_facts(maps, values_of([:map], values, types)))
         end
         if setted
-          theories.concat(set_facts(sets, variables, applications))
+          theories.concat(set_facts(sets, values_of([:set], values, types)))
         end
         theories.concat(created_facts(variables, applications))
         theories.concat(owned_facts(applications))
@@ -7011,7 +7059,7 @@ module Parfe
 
       # The elements of a sequence are the elements it is of, and a value of `seq` is the sequence of its elements, so
       # that two sequences with the same elements are the same value
-      private def sequence_facts(sequences :: view Array⟨SMT::Apply⟩, variables :: view Array⟨frozen String⟩, applications :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+      private def sequence_facts(sequences :: view Array⟨SMT::Apply⟩, values :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         let facts = new Array⟨SMT::term⟩()
         sequences.each do |sequence|
           let elements = sequence.arguments[0]
@@ -7020,7 +7068,6 @@ module Parfe
             facts << instance_of([:seq], sequence)
           end
         end
-        let values = applications + variables.map { |name| SMT.named(name) }
         values.each do |value|
           facts << SMT.implication(instance_of([:seq], value), SMT.equality(value, SMT.sequence(SMT.apply("seq.of", [value]))))
         end
@@ -7029,7 +7076,7 @@ module Parfe
 
       # The values of a map are the array it is of, and a value of `Map` is the map of its values, so that two maps with
       # the same keys and values are the same value
-      private def map_facts(maps :: view Array⟨SMT::Apply⟩, variables :: view Array⟨frozen String⟩, applications :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+      private def map_facts(maps :: view Array⟨SMT::Apply⟩, values :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         let facts = new Array⟨SMT::term⟩()
         maps.each do |map|
           let array = map.arguments[0]
@@ -7038,7 +7085,6 @@ module Parfe
             facts << instance_of([:map], map)
           end
         end
-        let values = applications + variables.map { |name| SMT.named(name) }
         values.each do |value|
           facts << SMT.implication(instance_of([:map], value), SMT.equality(value, SMT.map(SMT.apply("map.of", [value]))))
         end
@@ -7047,7 +7093,7 @@ module Parfe
 
       # The members of a set are the array it is of, and a value of `set` is the set of its members, so that two sets
       # with the same members are the same value
-      private def set_facts(sets :: view Array⟨SMT::Apply⟩, variables :: view Array⟨frozen String⟩, applications :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+      private def set_facts(sets :: view Array⟨SMT::Apply⟩, values :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         let facts = new Array⟨SMT::term⟩()
         sets.each do |set|
           let array = set.arguments[0]
@@ -7056,7 +7102,6 @@ module Parfe
             facts << instance_of([:set], set)
           end
         end
-        let values = applications + variables.map { |name| SMT.named(name) }
         values.each do |value|
           facts << SMT.implication(instance_of([:set], value), SMT.equality(value, SMT.set(SMT.apply("set.of", [value]))))
         end
@@ -7067,7 +7112,7 @@ module Parfe
       # that two texts with the same characters are the same value. Z3 does not find that of two texts whose characters
       # it computes, as the digits of an integer that another fact gives: it is said of each two of the texts that are
       # written, the first `COMPARED_TEXTS` of them, which Z3 then decides by their characters.
-      private def text_facts(texts :: view Array⟨SMT::Apply⟩, variables :: view Array⟨frozen String⟩, applications :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+      private def text_facts(texts :: view Array⟨SMT::Apply⟩, values :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         let facts = new Array⟨SMT::term⟩()
         texts.each do |text|
           let characters = text.arguments[0]
@@ -7083,7 +7128,6 @@ module Parfe
             facts << SMT.implication(same, SMT.equality(first, second))
           end
         end
-        let values = applications + variables.map { |name| SMT.named(name) }
         values.each do |value|
           facts << SMT.implication(instance_of([:text], value), SMT.equality(value, SMT.text(SMT.apply("text.of", [value]))))
         end
@@ -7091,7 +7135,7 @@ module Parfe
       end
 
       # The number of an integer is the number it is of, and a value of `Integer` is the integer of its number
-      private def integer_facts(integers :: view Array⟨SMT::Apply⟩, variables :: view Array⟨frozen String⟩, applications :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+      private def integer_facts(integers :: view Array⟨SMT::Apply⟩, values :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         let facts = new Array⟨SMT::term⟩()
         integers.each do |integer|
           let number = integer.is_a?(SMT::Apply) ? integer.arguments[0] : nil
@@ -7100,7 +7144,6 @@ module Parfe
             facts << instance_of([:Integer], integer)
           end
         end
-        let values = applications + variables.map { |name| SMT.named(name) }
         values.each do |value|
           facts << SMT.implication(instance_of([:Integer], value), SMT.equality(value, SMT.integer(SMT.apply("int.of", [value]))))
         end

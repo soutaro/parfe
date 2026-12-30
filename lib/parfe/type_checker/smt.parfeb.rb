@@ -755,20 +755,28 @@ module Parfe
       # the start. So a query that it does not answer with `LIMIT` of its resources, which it counts the same on every
       # machine, is given to it again after `(reset)`, as at the start: first without `(push 1)`, with that limit, as a
       # problem of its own, which Z3 simplifies before it solves it, as it does not the assertions after `(push 1)`, so
-      # that it answers some that it does not answer after `(push 1)`, as a proof of the text of a string, and then
-      # after `(push 1)` with no limit but the time, as others are answered so. When Z3 cannot start, or stops, the
-      # queries after it fail without it.
+      # that it answers some that it does not answer after `(push 1)`, as a proof of the text of a string. Then it is
+      # given with other seeds, in both ways, each with a shorter limit: whether Z3 finds a proof of the parts of
+      # sequences or of texts, as `t.first(i + 1) = t.first(i) + t[i]`, depends on what it tries first, and it finds in a
+      # tenth of a second with one of a few seeds what it does not find in ten seconds with another. The last time it is
+      # given after `(push 1)` with no limit but the time, as a large query needs more than the limit. When Z3 cannot
+      # start, or stops, the queries after it fail without it.
       class Solver
 
 
 
-        OPTIONS = "(set-option :produce-models true)\n(set-option :random-seed 0)\n(set-option :timeout 10000)\n".freeze
+        # `(reset)` keeps the seed, and `:random-seed`, the option of SMT-LIB, does not change it
+        OPTIONS = "(set-option :produce-models true)\n(set-option :smt.random_seed 0)\n(set-option :timeout 10000)\n".freeze
 
         # The resources of Z3, as its `rlimit` counts them, for a query after the others: about a third of a second
         LIMIT = 2_000_000
 
-        # The resources of Z3 for a query that is asked again with more assertions where it does not answer
+        # The resources of Z3 for a query that is asked again with more assertions where it does not answer, and for one
+        # that is given with another seed: half of the proofs that a seed finds at all are found with it
         SHORT_LIMIT = 1_000_000
+
+        # The other seeds that a query is given with
+        SEEDS = 6
 
         # What `z3 --version` prints, as `Z3 version 4.13.0 - 64 bit`, or nil when Z3 does not run
         def self.version
@@ -785,30 +793,45 @@ module Parfe
 
         # Whether the commands, the declarations and the assertions, are satisfiable, with the values of the terms,
         # written in SMT-LIB, when they are. Z3 is given the commands again, after `(reset)`, where it does not answer
-        # within the limit of its resources, and then once more without the limit, for the ten seconds of its timeout,
-        # where the caller is `patient`: one that only tries whether Z3 shows something, and goes on without it where
-        # Z3 does not, is not, so what it finds is the same on a slower machine.
+        # within the limit of its resources, and where the caller is `patient`, with the other seeds, and then once more
+        # without the limit, for the ten seconds of its timeout: one that only tries whether Z3 shows something, and goes
+        # on without it where Z3 does not, is not patient, so what it finds is the same on a slower machine.
         def check(commands, terms, patient = true)
           problem = "#{commands.join("\n".freeze)}\n"
-          # The limit is of `(check-sat)` only: Z3 has it for each command, and for those after `(reset)` too
-          lines = @pipe.ask("(push 1)\n#{problem}(set-option :rlimit #{@limit})\n(check-sat)\n(set-option :rlimit 0)\n(echo \"end\")\n", "end".freeze)
-          unless lines
+          start = "(reset)\n#{::Parfe::TypeChecker::SMT::Solver::OPTIONS}"
+          first = answers_to("(push 1)\n#{problem}", @limit)
+          unless first
             return failed
           end
+          lines = first
           status = status_of(lines)
           again = status == :unknown
           if again
-            lines = @pipe.ask("(reset)\n#{::Parfe::TypeChecker::SMT::Solver::OPTIONS}#{problem}(set-option :rlimit #{@limit})\n(check-sat)\n(set-option :rlimit 0)\n(echo \"end\")\n", "end".freeze)
-            unless lines
+            second = answers_to("#{start}#{problem}", @limit)
+            unless second
               return failed
             end
+            lines = second
             status = status_of(lines)
           end
-          if status == :unknown && patient
-            lines = @pipe.ask("(reset)\n#{::Parfe::TypeChecker::SMT::Solver::OPTIONS}(push 1)\n#{problem}(check-sat)\n(echo \"end\")\n", "end".freeze)
-            unless lines
+          # With `(push 1)` and without it in turn
+          seed = ::Parfe::TypeChecker::SMT::Solver::SEEDS
+          while status == :unknown && patient && seed > 0
+
+            seeded = answers_to("#{start}(set-option :smt.random_seed #{seed})\n#{seed % 2 == 0 ? "(push 1)\n".freeze : "".freeze}#{problem}", ::Parfe::TypeChecker::SMT::Solver::SHORT_LIMIT)
+            unless seeded
               return failed
             end
+            lines = seeded
+            status = status_of(lines)
+            seed -= 1
+          end
+          if status == :unknown && patient
+            last = answers_to("#{start}(push 1)\n#{problem}", 0)
+            unless last
+              return failed
+            end
+            lines = last
             status = status_of(lines)
           end
           values = ::Hash.new()
@@ -822,13 +845,13 @@ module Parfe
               values[-term] = answered.join(" ".freeze).strip.delete_prefix("((#{term} ").delete_suffix("))".freeze).strip.freeze
             end
           end
-          @pipe.tell(again ? "(reset)\n#{::Parfe::TypeChecker::SMT::Solver::OPTIONS}" : "(pop 1)\n".freeze)
+          @pipe.tell(again ? start : "(pop 1)\n".freeze)
           ::Parfe::TypeChecker::SMT::Answer.new(status: status, values: values, message: status == :rejected ? lines.join("\n".freeze).freeze : nil)
         end
 
         # Whether Z3 finds soon that the commands are not satisfiable
         def refutes?(commands)
-          lines = @pipe.ask("(push 1)\n#{commands.join("\n".freeze)}\n(set-option :rlimit #{::Parfe::TypeChecker::SMT::Solver::SHORT_LIMIT})\n(check-sat)\n(set-option :rlimit 0)\n(echo \"end\")\n", "end".freeze)
+          lines = answers_to("(push 1)\n#{commands.join("\n".freeze)}\n", ::Parfe::TypeChecker::SMT::Solver::SHORT_LIMIT)
           unless lines
             return false
           end
@@ -845,6 +868,12 @@ module Parfe
         def close
           @pipe.tell("(exit)\n".freeze)
           @pipe.close
+        end
+
+        # What Z3 writes for the commands and `(check-sat)`, or nil when it does not run. The limit of its resources is
+        # of `(check-sat)` only, as Z3 has it for each command: 0 is no limit.
+        private def answers_to(commands, limit)
+          @pipe.ask("#{commands}(set-option :rlimit #{limit})\n(check-sat)\n(set-option :rlimit 0)\n(echo \"end\")\n", "end".freeze)
         end
 
         # Z3 does not run, or does not answer any more

@@ -188,6 +188,33 @@ class SMTTest < Minitest::Test
     end
   end
 
+  # A query that Z3 does not answer in ten seconds is given to it with other seeds, one of which answers it at once: the
+  # last `n` elements of `s + t` are those of `t`, of an `n` that is not larger than the size of `t`
+  def test_solver_asks_with_other_seeds
+    commands = [
+      "(declare-const s (Seq Int))", "(declare-const t (Seq Int))", "(declare-const n Int)", "(assert (and (< 0 n) (<= n (seq.len t))))",
+      "(assert (not (= (seq.extract (seq.++ s t) (- (+ (seq.len s) (seq.len t)) n) n) (seq.extract t (- (seq.len t) n) n))))"
+    ]
+    solver = ::Parfe::TypeChecker::SMT::Solver.new
+    begin
+      answer = solver.check(commands, [], false)
+      assert_equal :unknown, answer.status, answer.message
+      answer = solver.check(commands, [])
+      assert_equal :unsat, answer.status, answer.message
+
+      # The queries after it are given with the first seed
+      sequences = [
+        "(declare-const a (Seq Int))", "(declare-const b (Seq Int))", "(assert (> (seq.len a) 2))",
+        "(assert (not (= (seq.++ a b) (seq.++ b a))))"
+      ]
+      answer = solver.check(sequences, ["(seq.nth a 0)"])
+      assert_equal :sat, answer.status, answer.message
+      assert_equal({ "(seq.nth a 0)" => "15" }, answer.values)
+    ensure
+      solver.close
+    end
+  end
+
   # A caller that is not patient is not answered where Z3 does not answer with the limit of its resources
   def test_solver_does_not_wait
     solver = ::Parfe::TypeChecker::SMT::Solver.new(limit: 1)
