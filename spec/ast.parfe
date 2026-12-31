@@ -35,7 +35,7 @@ module Parfe
       | ImportNode | ImportedNameNode | ImplementsNode | MixNode | SelfTypeNode | ExternNode | RequiresNode
       | EnsuresNode | ModifiesNode | RaisesNode | DecreasesNode | DivergesNode | KeepsNode | TakesNode | LeavesNode | CallsNode
       | ModelNode | ModelValueNode | MeasureNode | RuleNode | MeasureParameterNode | LemmaNode | LemmaParameterNode
-      | ProofLetNode | ProofIfNode | ProofCaseNode | ProofWhenNode | ShowNode | InvariantNode | ConstraintNode | AssertNode | CheckNode | DefinitionNode
+      | ProofLetNode | ProofWitnessNode | ProofIfNode | ProofCaseNode | ProofWhenNode | ShowNode | InvariantNode | ConstraintNode | AssertNode | CheckNode | DefinitionNode
       | SetNode | ElidedNode
 
     # A target of a multiple assignment, or a parameter of a block, which can take a list too: `|a, (b, c)|`
@@ -46,7 +46,7 @@ module Parfe
       | TakesNode | LeavesNode | CallsNode
 
     # A statement of the proof of a lemma
-    type proof_statement = AssertNode | ShowNode | ProofLetNode | ProofIfNode | ProofCaseNode
+    type proof_statement = AssertNode | ShowNode | ProofLetNode | ProofWitnessNode | ProofIfNode | ProofCaseNode
 
     # The whole file
     data ProgramNode(statements :: StatementsNode, location :: Location)
@@ -810,6 +810,12 @@ module Parfe
     # `let full = placed(d, a, n)` in the body of a lemma: the name of the value of the term in the statements after it,
     # to the end of the proof or of the case of `if` where it is written
     data ProofLetNode(name :: Symbol, name_location :: Location, value :: Spec::node, location :: Location)
+    end
+
+    # `let y :: node where above(x, y) ∧ parent(y, z)` in the body of a lemma: a value of the type that the formula holds
+    # of, which is proved to be, with its name in the formula and in the statements after it, as that of a
+    # `ProofLetNode`
+    data ProofWitnessNode(name :: Symbol, name_location :: Location, type :: Types::node, formula :: Spec::node, location :: Location)
     end
 
     # `if φ … else … end` in the body of a lemma: the statements of each case, with the formula or its negation.

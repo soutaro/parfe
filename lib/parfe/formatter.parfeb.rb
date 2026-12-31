@@ -1613,7 +1613,23 @@ module Parfe
     private def binders_doc(binders); binders.freeze
 
 
-      join(binders.map { |binder| concat(binder_name_doc(binder), " ∈ ".freeze, spec_domain_doc(binder.domain)) }, ", ".freeze)
+      parts = ::Array.new()
+      # The variables that are written before one type, which each of them has
+      names = ::Array.new()
+      binders.each_with_index do |binder, index|
+        domain = binder.domain
+        if domain.is_a?(::Parfe::AST::Spec::Every)
+          names << binder.name.to_s
+          following = binders[index + 1]
+          unless following && following.domain.is_a?(::Parfe::AST::Spec::Every) && following.domain.location == domain.location
+            parts << concat(names.join(", ".freeze), " :: ".freeze, type_doc(domain.type, false))
+            names.clear
+          end
+        else
+          parts << concat(binder_name_doc(binder), " ∈ ".freeze, spec_domain_doc(domain))
+        end
+      end
+      join(parts, ", ".freeze)
     end
 
     # `0...xs.size` or a set
@@ -1914,6 +1930,9 @@ module Parfe
       end
       if node.is_a?(::Parfe::AST::ProofLetNode)
         return concat("let #{node.name} = ", spec_doc(node.value, ::Parfe::Formatter::SPEC_SUM))
+      end
+      if node.is_a?(::Parfe::AST::ProofWitnessNode)
+        return concat("let #{node.name} :: ", type_doc(node.type, false), " where ".freeze, spec_doc(node.formula, ::Parfe::Formatter::SPEC_QUANTIFIER))
       end
       if node.is_a?(::Parfe::AST::ProofCaseNode)
         return proof_case_doc(node)
