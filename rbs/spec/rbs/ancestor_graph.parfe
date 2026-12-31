@@ -1,0 +1,51 @@
+# shareable_constant_value: literal
+
+module RBS
+  # The classes, the modules, and the interfaces with what they inherit and mix in: the ancestors and the descendants
+  # of each. The aliases of classes and modules are not of them.
+  class AncestorGraph
+    # The objects of a class or a module, or of the classes that have an interface
+    data InstanceNode(type_name :: TypeName)
+    end
+
+    # A class or a module itself, as an object
+    data SingletonNode(type_name :: TypeName)
+    end
+
+    type node = InstanceNode | SingletonNode
+
+    # The nodes that `links` has for the node
+    measure linked(links :: map⟨node, frozen Set⟨node⟩⟩, from :: node) → set⟨node⟩ ≜
+      if from ∈ links then links[from]->elements else ∅
+
+    # A parent is an ancestor, and a parent of an ancestor is an ancestor
+    least predicate ancestor(graph :: AncestorGraph, x :: node, z :: node)
+      | z ∈ linked(graph.parents->entries, x) ⟹ ancestor(graph, x, z)
+      | ∃ y :: node. ancestor(graph, x, y) ∧ z ∈ linked(graph.parents->entries, y) ⟹
+        ancestor(graph, x, z)
+
+    # A node is below another where the other is above it
+    invariant ∀ x ∈ parents->entries.
+      ∀ y ∈ linked(parents->entries, x). x ∈ linked(children->entries, y)
+
+    invariant ∀ y ∈ children->entries.
+      ∀ x ∈ linked(children->entries, y). y ∈ linked(parents->entries, x)
+
+    def initialize(parents: :: frozen Hash⟨node, frozen Set⟨node⟩⟩) → void
+      ensures self.parents′ = parents
+
+    # The nodes that each node inherits and mixes in itself
+    def parents → frozen Hash⟨node, frozen Set⟨node⟩⟩
+
+    # The nodes that inherit and mix in each node themselves
+    def children → frozen Hash⟨node, frozen Set⟨node⟩⟩
+
+    # The ancestors of the node
+    def ancestors(node :: node) → frozen Set⟨node⟩
+      ensures ∀ x :: node. x ∈ result->elements ⇔ ancestor(self, node, x)
+
+    # The nodes that have the node as an ancestor
+    def descendants(node :: node) → frozen Set⟨node⟩
+      ensures ∀ x :: node. x ∈ result->elements ⇔ ancestor(self, x, node)
+  end
+end

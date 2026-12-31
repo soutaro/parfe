@@ -1027,6 +1027,74 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  # The graph of the gem gives the ancestors and the descendants by the port, in the order of the gem
+  def test_ancestor_graph
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~'OUTPUT', run_port(<<~'RUBY'))
+      ::A: above ::Object ::BasicObject ::Kernel, below ::B ::C
+      ::B: above ::A ::Object ::BasicObject ::Kernel ::M ::N ::_I, below ::C
+      ::C: above ::B ::A ::Object ::BasicObject ::Kernel ::M ::N ::_I, below nothing
+      ::M: above ::Object ::BasicObject ::Kernel ::N ::M, below ::B ::C ::N ::B ::C ::M
+      ::_I: above nothing, below ::B ::C ::_J
+      ::L: above nothing, below nothing
+      singleton of ::B: ::A ::Object ::BasicObject ::Class ::Module ::Object ::BasicObject ::Kernel ::N ::M
+      ::B ::N
+    OUTPUT
+      require "rbs"
+
+      signature = <<~RBS
+        class BasicObject
+        end
+        module Kernel
+        end
+        class Object < BasicObject
+          include Kernel
+        end
+        class Module
+        end
+        class Class < Module
+        end
+        class A
+        end
+        class B < A
+          include M
+          include _I
+          extend N
+        end
+        class C < B
+        end
+        module M
+          include N
+        end
+        module N
+          include L
+        end
+        module L = M
+        interface _I
+        end
+        interface _J
+          include _I
+        end
+      RBS
+      buffer = RBS::Buffer.new(name: "a.rbs", content: signature)
+      _, directives, declarations = RBS::Parser.parse_signature(buffer)
+      env = RBS::Environment.new
+      env.add_source(RBS::Source::RBS.new(buffer, directives, declarations))
+      graph = RBS::AncestorGraph.new(env: env.resolve_type_names)
+      node = ->(name) { RBS::AncestorGraph::InstanceNode.new(type_name: RBS::TypeName.parse(name)) }
+      names = ->(nodes) { nodes.to_a.empty? ? "nothing" : nodes.map(&:type_name).join(" ") }
+      %w[::A ::B ::C ::M ::_I ::L].each do |name|
+        above = []
+        graph.each_ancestor(node[name]) { |x| above << x }
+        puts "#{name}: above #{names[above]}, below #{names[graph.each_descendant(node[name])]}"
+      end
+      singleton = RBS::AncestorGraph::SingletonNode.new(type_name: RBS::TypeName.parse("::B"))
+      puts "singleton of ::B: #{names[graph.each_ancestor(singleton)]}"
+      puts names[graph.each_child(node["::M"])]
+    RUBY
+  end
+
   private
 
   def run_parfe(command)

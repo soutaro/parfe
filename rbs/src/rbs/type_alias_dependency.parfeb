@@ -74,25 +74,30 @@ module RBS
         let found = new Set⟨TypeName⟩
         found << (names.original(ty.name) || ty.name)
         found
-      when Types::Union then direct_dependencies_in(names, ty.types, ty.types.size)
-      when Types::Intersection then direct_dependencies_in(names, ty.types, ty.types.size)
+      when Types::Union then direct_dependencies_in(names, ty.types)
+      when Types::Intersection then direct_dependencies_in(names, ty.types)
       when Types::Optional then direct_dependency(names, ty.type)
       else
         new Set⟨TypeName⟩
       end
     end
 
-    # The same of the first `n` types
+    # The same of an array of types
     private def self.direct_dependencies_in(
       names :: Names,
-      types :: frozen Array⟨Types::t⟩,
-      n :: Integer
+      types :: frozen Array⟨Types::t⟩
     ) → frozen Set⟨TypeName⟩
-      requires  0 ≤ n ≤ types.size
-      decreases types, n
-      ensures   result->elements = parts_of_types(names, types, n)
-      return new Set⟨TypeName⟩ if n == 0
-      direct_dependencies_in(names, types, n - 1) | direct_dependency(names, types.fetch(n - 1))
+      decreases types, 0
+      ensures   result->elements = parts_of_types(names, types, types.size)
+      var found = new Set⟨TypeName⟩ :: frozen Set⟨TypeName⟩
+      var i = 0
+      while i < types.size
+        invariant 0 ≤ i ≤ types.size ∧ found->elements = parts_of_types(names, types, i)
+        decreases types.size - i
+        found = (found | direct_dependency(names, types.fetch(i))).freeze
+        i += 1
+      end
+      found
     end
   end
 end

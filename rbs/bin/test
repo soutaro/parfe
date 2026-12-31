@@ -61,10 +61,11 @@ where = <<~RUBY
   puts RBS::EnvironmentLoader::Libraries.instance_method(:add).source_location.first
   puts RBS::VarianceCalculator.instance_method(:in_method).source_location.first
   puts RBS::TypeAliasDependency.instance_method(:cycle).source_location.first
+  puts RBS::AncestorGraph.instance_method(:ancestors).source_location.first
 RUBY
 loaded, = Open3.capture2e(RbConfig.ruby, "-I#{PORT}", "-Ilib", "-e", where)
 build = File.expand_path("../build", __dir__)
-abort "the port is not loaded: #{loaded}" unless loaded.lines.size == 21 && loaded.lines.all? { |line| line.start_with?(build) }
+abort "the port is not loaded: #{loaded}" unless loaded.lines.size == 22 && loaded.lines.all? { |line| line.start_with?(build) }
 
 gem = run.call([])
 port = run.call(["-I#{PORT}"])
