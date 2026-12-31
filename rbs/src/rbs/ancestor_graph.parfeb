@@ -2,6 +2,67 @@
 
 module RBS
   class AncestorGraph
+    import Reach::{leads, reversed, turned}
+
+    # The ancestors are the nodes that the parents lead to
+    lemma ancestor_led: ∀ graph :: AncestorGraph, x, z :: node.
+      leads(graph.parents->entries, x, z) ⇒ ancestor(graph, x, z)
+      decreases leads(graph.parents->entries, x, z)
+      if z ∈ linked(graph.parents->entries, x)
+        show ancestor(graph, x, z)
+      else
+        let y :: node where leads(graph.parents->entries, x, y) ∧
+          z ∈ linked(graph.parents->entries, y)
+        assert ancestor(graph, x, y) by ancestor_led(graph, x, y)
+        show ancestor(graph, x, z)
+      end
+    end
+
+    lemma leads_to_ancestor: ∀ graph :: AncestorGraph, x, z :: node.
+      ancestor(graph, x, z) ⇒ leads(graph.parents->entries, x, z)
+      decreases ancestor(graph, x, z)
+      if z ∈ linked(graph.parents->entries, x)
+        show leads(graph.parents->entries, x, z)
+      else
+        let y :: node where ancestor(graph, x, y) ∧ z ∈ linked(graph.parents->entries, y)
+        assert leads(graph.parents->entries, x, y) by leads_to_ancestor(graph, x, y)
+        show leads(graph.parents->entries, x, z)
+      end
+    end
+
+    lemma ancestors_led: ∀ graph :: AncestorGraph, x, z :: node.
+      leads(graph.parents->entries, x, z) ⇔ ancestor(graph, x, z)
+      if ancestor(graph, x, z)
+        show ancestor(graph, x, z) ∧ leads(graph.parents->entries, x, z)
+          by leads_to_ancestor(graph, x, z)
+      elsif leads(graph.parents->entries, x, z)
+        show ancestor(graph, x, z) ∧ leads(graph.parents->entries, x, z)
+          by ancestor_led(graph, x, z)
+      else
+        show ¬ancestor(graph, x, z) ∧ ¬leads(graph.parents->entries, x, z)
+      end
+    end
+
+    # The descendants are the nodes that the children lead to
+    lemma descendants_led: ∀ graph :: AncestorGraph, x, z :: node.
+      reversed(graph.parents->entries, graph.children->entries) ∧
+      reversed(graph.children->entries, graph.parents->entries) ⇒
+        (leads(graph.children->entries, z, x) ⇔ ancestor(graph, x, z))
+      if ancestor(graph, x, z)
+        assert leads(graph.parents->entries, x, z) by leads_to_ancestor(graph, x, z)
+        assert leads(graph.children->entries, z, x)
+          by turned(graph.parents->entries, graph.children->entries, x, z)
+        show ancestor(graph, x, z) ∧ leads(graph.children->entries, z, x)
+      elsif leads(graph.children->entries, z, x)
+        assert leads(graph.parents->entries, x, z)
+          by turned(graph.children->entries, graph.parents->entries, z, x)
+        assert ancestor(graph, x, z) by ancestor_led(graph, x, z)
+        show ancestor(graph, x, z) ∧ leads(graph.children->entries, z, x)
+      else
+        show ¬ancestor(graph, x, z) ∧ ¬leads(graph.children->entries, z, x)
+      end
+    end
+
     let @parents :: frozen Hash⟨node, frozen Set⟨node⟩⟩
 
     let @children :: frozen Hash⟨node, frozen Set⟨node⟩⟩
@@ -14,11 +75,15 @@ module RBS
     end
 
     def ancestors(node)
-      Reach.from(@parents, node)
+      let found = Reach.from(@parents, node)
+      assert x ∈ found->elements ⇔ ancestor(self, node, x) by ancestors_led(self, node, x)
+      found
     end
 
     def descendants(node)
-      Reach.from(@children, node)
+      let found = Reach.from(@children, node)
+      assert x ∈ found->elements ⇔ ancestor(self, x, node) by descendants_led(self, x, node)
+      found
     end
   end
 end

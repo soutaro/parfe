@@ -4,19 +4,80 @@ module RBS
   class AncestorGraph
     # The walk of the links
     module Reach
+      # A node leads to those that it is linked to, and to those that these lead to
+      least predicate leads(links :: map⟨node, frozen Set⟨node⟩⟩, x :: node, z :: node)
+        | z ∈ linked(links, x) ⟹ leads(links, x, z)
+        | ∃ y :: node. leads(links, x, y) ∧ z ∈ linked(links, y) ⟹ leads(links, x, z)
+
       # What each node of `after`, but those of `before`, is linked to is in `after`
       measure followed(links :: map⟨node, frozen Set⟨node⟩⟩, before :: set⟨node⟩, after :: set⟨node⟩) → bool ≜
         ∀ x ∈ after - before. ∀ y ∈ linked(links, x). y ∈ after
 
+      # A set that has what the node, and each of its own, is linked to has all that the node leads to
+      lemma within: ∀ links :: map⟨node, frozen Set⟨node⟩⟩, x, z :: node, all :: set⟨node⟩.
+        leads(links, x, z) ∧ (∀ y ∈ linked(links, x). y ∈ all) ∧ followed(links, ∅, all) ⇒ z ∈ all
+        decreases leads(links, x, z)
+        if z ∈ linked(links, x)
+          show z ∈ all
+        else
+          let y :: node where leads(links, x, y) ∧ z ∈ linked(links, y)
+          assert y ∈ all by within(links, x, y, all)
+          show z ∈ all
+        end
+      end
+
+      # The same, of a node that the node may not lead to
+      lemma covered: ∀ links :: map⟨node, frozen Set⟨node⟩⟩, x, z :: node, all :: set⟨node⟩.
+        (∀ y ∈ linked(links, x). y ∈ all) ∧ followed(links, ∅, all) ⇒ leads(links, x, z) ⇒ z ∈ all
+        if leads(links, x, z)
+          show z ∈ all by within(links, x, z, all)
+        else
+          show ¬leads(links, x, z)
+        end
+      end
+
+      # Each link of `links` is one of `back` from the other side
+      measure reversed(links :: map⟨node, frozen Set⟨node⟩⟩, back :: map⟨node, frozen Set⟨node⟩⟩) → bool ≜
+        ∀ x ∈ links. ∀ y ∈ linked(links, x). x ∈ linked(back, y)
+
+      # A node leads to what those that it is linked to lead to
+      lemma before: ∀ links :: map⟨node, frozen Set⟨node⟩⟩, x, y, z :: node.
+        y ∈ linked(links, x) ∧ leads(links, y, z) ⇒ leads(links, x, z)
+        decreases leads(links, y, z)
+        assert leads(links, x, y)
+        if z ∈ linked(links, y)
+          show leads(links, x, z)
+        else
+          let w :: node where leads(links, y, w) ∧ z ∈ linked(links, w)
+          assert leads(links, x, w) by before(links, x, y, w)
+          show leads(links, x, z)
+        end
+      end
+
+      # A node leads to another where the other leads to it from the other side
+      lemma turned: ∀ links, back :: map⟨node, frozen Set⟨node⟩⟩, x, z :: node.
+        leads(links, x, z) ∧ reversed(links, back) ⇒ leads(back, z, x)
+        decreases leads(links, x, z)
+        if z ∈ linked(links, x)
+          show leads(back, z, x)
+        else
+          let y :: node where leads(links, x, y) ∧ z ∈ linked(links, y)
+          assert leads(back, y, x) by turned(links, back, x, y)
+          show leads(back, z, x) by before(back, z, y, x)
+        end
+      end
+
       # The nodes that the node leads to, each before those that only it leads to
       def self.from(links :: frozen Hash⟨node, frozen Set⟨node⟩⟩, node :: node) → frozen Set⟨node⟩
-        ensures closed(links->entries, node, result->elements)
-        ensures ∀ all :: set⟨node⟩. closed(links->entries, node, all) ⇒ result->elements ⊆ all
+        ensures ∀ x :: node. x ∈ result->elements ⇔ leads(links->entries, node, x)
         let found = new Set⟨node⟩
         let nexts = links[node]
-        return found unless nexts
-        let nodes = nexts.to_a.freeze
-        visit_all(links, nodes, 0, nodes.size, found)
+        if nexts
+          let nodes = nexts.to_a.freeze
+          visit_all(links, node, nodes, 0, nodes.size, found)
+        end
+        assert leads(links->entries, node, x) ⇒ x ∈ found->elements
+          by covered(links->entries, node, x, found->elements)
         found.dup
       end
 
@@ -24,50 +85,50 @@ module RBS
       # more descendants than Ruby has places on its stack.
       def self.visit_all(
         links :: frozen Hash⟨node, frozen Set⟨node⟩⟩,
+        root :: node,
         nodes :: frozen Array⟨node⟩,
         first :: Integer,
         last :: Integer,
         found :: Set⟨node⟩
       ) → void
         requires  0 ≤ first ≤ last ≤ nodes.size
+        requires  ∀ i ∈ first...last. leads(links->entries, root, nodes->elements[i])
+        requires  ∀ x ∈ found->elements. leads(links->entries, root, x)
         modifies  found
         decreases links->entries.keys - found->elements, 1, last - first
         ensures   found->elements ⊆ found->elements′
         ensures   ∀ i ∈ first...last. nodes->elements[i] ∈ found->elements′
         ensures   followed(links->entries, found->elements, found->elements′)
-        ensures   ∀ all :: set⟨node⟩.
-          (∀ i ∈ first...last. nodes->elements[i] ∈ all) ∧
-          followed(links->entries, ∅, all) ∧
-          found->elements ⊆ all ⇒
-            found->elements′ ⊆ all
+        ensures   ∀ x ∈ found->elements′. leads(links->entries, root, x)
         if last - first == 1
-          visit(links, nodes.fetch(first), found)
+          visit(links, root, nodes.fetch(first), found)
         elsif last - first > 1
           let middle = (first + last) / 2
-          visit_all(links, nodes, first, middle, found)
-          visit_all(links, nodes, middle, last, found)
+          visit_all(links, root, nodes, first, middle, found)
+          visit_all(links, root, nodes, middle, last, found)
         end
       end
 
       def self.visit(
         links :: frozen Hash⟨node, frozen Set⟨node⟩⟩,
+        root :: node,
         node :: node,
         found :: Set⟨node⟩
       ) → void
+        requires  leads(links->entries, root, node)
+        requires  ∀ x ∈ found->elements. leads(links->entries, root, x)
         modifies  found
         decreases links->entries.keys - found->elements, 1, 0
         ensures   found->elements ⊆ found->elements′
         ensures   node ∈ found->elements′
         ensures   followed(links->entries, found->elements, found->elements′)
-        ensures   ∀ all :: set⟨node⟩.
-          node ∈ all ∧ followed(links->entries, ∅, all) ∧ found->elements ⊆ all ⇒
-            found->elements′ ⊆ all
+        ensures   ∀ x ∈ found->elements′. leads(links->entries, root, x)
         return if found.include?(node)
         found << node
         let nexts = links[node]
         return unless nexts
         let nodes = nexts.to_a.freeze
-        visit_all(links, nodes, 0, nodes.size, found)
+        visit_all(links, root, nodes, 0, nodes.size, found)
       end
     end
   end
