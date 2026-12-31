@@ -1,0 +1,85 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Environment
+    # The declarations of a module, in the order that they are added
+    class ModuleEntry
+      import AST::TypeParam
+      import Substitution::value
+      import Types::{subst, substituted_first}
+
+      type self_type = AST::Declarations::Module::self_type
+
+      # The self types that a declaration says
+      measure self_types_of(decl :: module_declaration) → seq⟨self_type⟩ ≜
+        if decl is AST::Declarations::Module then decl.self_types->elements else decl->self_types
+
+      # Whether `r` is the self type `s` with the types of a substitution in its type arguments
+      measure renamed(s :: self_type, r :: self_type, by :: subst) → bool ≜
+        if s is AST::Declarations::Module::Self
+          then r is AST::Declarations::Module::Self ∧
+            r.name = s.name ∧
+            r.location = s.location ∧
+            r.args.size = s.args.size ∧
+            substituted_first(s.args, r.args, s.args.size, by)
+          else r = s
+
+      # Whether `r` is one of the self types of a declaration, with the type parameters of the entry, `params`
+      least predicate said(decl :: module_declaration, params :: seq⟨TypeParam⟩, r :: self_type)
+        | r ∈ self_types_of(decl) ∧ same_names(params_of(decl), params) ⟹ said(decl, params, r)
+        | (∃ s ∈ self_types_of(decl). renamed(s, r, alignment(params_of(decl), params))) ∧
+            ¬same_names(params_of(decl), params) ⟹
+          said(decl, params, r)
+
+      # The names of the first `n` self types
+      measure names_in(types :: seq⟨self_type⟩, n :: Integer) → set⟨TypeName⟩ ≜
+        if n ≤ 0 ∨ n > types.size then ∅ else names_in(types, n - 1) ∪ {types[n - 1].name}
+        decreases n
+
+      measure names_of(types :: seq⟨self_type⟩) → set⟨TypeName⟩ ≜ names_in(types, types.size)
+
+      model decls :: seq⟨module_declaration⟩
+
+      def name → TypeName
+
+      def initialize(name :: TypeName) → void
+        ensures self.name = name ∧ decls′ = []
+
+      def add_decl(decl :: module_declaration) → void
+        modifies decls
+        ensures  decls′ = decls + [decl]
+
+      def empty? → bool
+        ensures result ⇔ decls = []
+
+      # The first declaration. An entry without a declaration has none, and stops the program.
+      def primary_decl → module_declaration
+        ensures decls.size > 0 ∧ result = decls[0]
+
+      # Stops with an error where the declarations do not have the same type parameters
+      def validate_type_params → void
+        raises  GenericParameterMismatchError
+        ensures ∀ decl ∈ decls. alike(params_of(decls[0]), params_of(decl))
+
+      # The type parameters of the first declaration
+      def type_params → frozen Array⟨TypeParam⟩
+        raises  GenericParameterMismatchError
+        ensures decls.size > 0 ∧ result->elements = params_of(decls[0])
+        ensures ∀ decl ∈ decls. alike(params_of(decls[0]), params_of(decl))
+
+      # The substitution that writes the type parameters of a declaration as `type_params`, or nil where they have the
+      # same names
+      def align_params(decl :: declaration) → Substitution?
+        raises  GenericParameterMismatchError
+        ensures decls.size > 0
+        ensures result = nil ⇔ same_names(params_of(decl), params_of(decls[0]))
+        ensures result ≠ nil ⇒ value(result)′ = alignment(params_of(decl), params_of(decls[0]))
+
+      # The self types of the declarations, with the type parameters of the entry, each once
+      def self_types → fresh Array⟨self_type⟩
+        raises  GenericParameterMismatchError
+        ensures ∀ r ∈ result->elements. ∃ decl ∈ decls. said(decl, params_of(decls[0]), r)
+        ensures ∀ decl ∈ decls. names_of(self_types_of(decl)) ⊆ names_of(result->elements)
+    end
+  end
+end

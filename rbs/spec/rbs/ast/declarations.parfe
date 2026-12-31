@@ -91,6 +91,7 @@ module RBS
         data Self(name :: TypeName, args :: frozen Array⟨Types::t⟩, location :: Location?)
           # Two of them are equal where their names and their type arguments are
           override def ==(other :: unknown) → bool
+            ensures result ⇒ other is Self ∧ other.name = name
 
           override def eql?(other :: unknown) → bool
 
@@ -104,6 +105,7 @@ module RBS
         data SingletonSelf(name :: TypeName, location :: Location?)
           # Two of them are equal where their names are
           override def ==(other :: unknown) → bool
+            ensures result ⇒ other is SingletonSelf ∧ other.name = name
 
           override def eql?(other :: unknown) → bool
 

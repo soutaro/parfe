@@ -1112,6 +1112,79 @@ class RBSPortTest < Minitest::Test
   end
 
   # The graph of the gem gives the ancestors and the descendants by the port, in the order of the gem
+  def test_environment_entries
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~'OUTPUT', run_port(<<~'RUBY'))
+      ::A: 1:0-2:3, [out T < ::String], aligned nil {S: "T"} nil
+      ::A: 3:0-4:3, [out S < ::String], aligned {T: "S"} nil {T: "S"}
+      ::A: 3:0-4:3, [out S < ::String], aligned {T: "S"} nil {T: "S"}
+      ::M: [T, U], ::_E[T] at 7:17-7:24, ::_E[U] at 9:26-9:33, ::Kernel at 9:35-9:43
+      ::Ruby: 1:0-2:3, []
+      a.rbs:14:0...15:3: Generic parameters mismatch: ::Wrong
+      a.rbs:14:0...15:3: Generic parameters mismatch: ::Wrong
+      Cannot find primary declaration for ::Empty
+      true, 2 declarations, true
+    OUTPUT
+      require "rbs"
+
+      buffer = RBS::Buffer.new(name: "a.rbs", content: <<~RBS)
+        class A[out T < ::String]
+        end
+        class A[out S < ::String] < ::Object
+        end
+        class A[out T < ::String] < ::Array[T]
+        end
+        module M[T, U] : ::_E[T]
+        end
+        module M[U, T] : ::_E[U], ::_E[T], ::Kernel
+        end
+        class Wrong[T]
+        end
+        # The bound is another one
+        class Wrong[S < ::Integer]
+        end
+      RBS
+      _, _, decls = RBS::Parser.parse_signature(buffer)
+      range = ->(x) { "#{x.location.start_line}:#{x.location.start_column}-#{x.location.end_line}:#{x.location.end_column}" }
+      entry = ->(kind, name) { kind.new(RBS::TypeName.parse(name)) }
+      mapping = ->(subst) { subst ? "{#{subst.mapping.map { |name, type| "#{name}: #{type.to_s.inspect}" }.join(", ")}}" : "nil" }
+
+      a = entry[RBS::Environment::ClassEntry, "::A"]
+      decls[0, 3].each do |decl|
+        a << [nil, decl]
+        params = a.type_params.join(", ")
+        puts "#{a.name}: #{range[a.primary_decl]}, [#{params}], aligned #{decls[0, 3].map { |x| mapping[a.align_params(x)] }.join(" ")}"
+      end
+
+      m = entry[RBS::Environment::ModuleEntry, "::M"]
+      m << [nil, decls[3]] << [[nil, RBS::TypeName.parse("::N")], decls[4]]
+      puts "#{m.name}: [#{m.type_params.join(", ")}], #{m.self_types.map { |x| "#{x} at #{range[x]}" }.join(", ")}"
+
+      ruby = RBS::Buffer.new(name: "a.rb", content: "class Ruby < Object\nend\n")
+      parsed = RBS::InlineParser.parse(ruby, Prism.parse(ruby.content))
+      r = entry[RBS::Environment::ClassEntry, "::Ruby"]
+      r << [nil, parsed.declarations[0]]
+      puts "#{r.name}: #{range[r.primary_decl]}, #{r.type_params}"
+
+      wrong = entry[RBS::Environment::ClassEntry, "::Wrong"]
+      wrong << [nil, decls[5]] << [nil, decls[6]]
+      2.times do
+        wrong.type_params
+      rescue RBS::GenericParameterMismatchError => e
+        puts e.message
+      end
+
+      empty = entry[RBS::Environment::ClassEntry, "::Empty"]
+      begin
+        empty.primary_decl
+      rescue => e
+        puts e.message
+      end
+      puts "#{empty.empty?}, #{m.each_decl.to_a.size} declarations, #{m.context_decls[1] == [[nil, RBS::TypeName.parse("::N")], decls[4]]}"
+    RUBY
+  end
+
   def test_ancestor_graph
     _, status = run_parfe("build")
     assert_predicate(status, :success?)

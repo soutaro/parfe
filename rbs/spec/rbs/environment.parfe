@@ -1,0 +1,42 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Environment
+    import AST::TypeParam
+
+    # The declarations of a class and of a module, in RBS or in Ruby
+    type class_declaration = AST::Declarations::Class | AST::Ruby::Declarations::ClassDecl
+    type module_declaration = AST::Declarations::Module | AST::Ruby::Declarations::ModuleDecl
+    type declaration = class_declaration | module_declaration
+
+    # The type parameters of a declaration, which one in Ruby does not have
+    measure params_of(decl :: declaration) → seq⟨TypeParam⟩ ≜
+      if decl is AST::Declarations::Class ∨ decl is AST::Declarations::Module
+        then decl.type_params->elements
+        else []
+
+    # Whether type parameters are the same but for their names, as `[A, out B]` and `[X, out Y]`, not counting their
+    # bounds and their default types
+    measure alike(ps :: seq⟨TypeParam⟩, qs :: seq⟨TypeParam⟩) → bool ≜
+      ps.size = qs.size ∧
+        (∀ i ∈ 0...ps.size. ps[i].variance = qs[i].variance ∧ ps[i].unchecked = qs[i].unchecked)
+
+    # Whether two arrays of type parameters have the same names
+    measure same_names(ps :: seq⟨TypeParam⟩, qs :: seq⟨TypeParam⟩) → bool ≜
+      ps.size = qs.size ∧ (∀ i ∈ 0...ps.size. ps[i].name = qs[i].name)
+
+    # The type variables of the first `n` of `qs` for the names of those of `ps`
+    measure aligned(ps :: seq⟨TypeParam⟩, qs :: seq⟨TypeParam⟩, n :: Integer) → map⟨Symbol, Types::t⟩ ≜
+      if n ≤ 0 ∨ n > ps.size ∨ n > qs.size
+        then {}
+        else aligned(ps, qs, n - 1) + {ps[n - 1].name => Types::Variable(
+          qs[n - 1].name,
+          qs[n - 1].location
+        )}
+      decreases n
+
+    # The substitution that writes the type parameters of a declaration, `ps`, as those of its entry, `qs`
+    measure alignment(ps :: seq⟨TypeParam⟩, qs :: seq⟨TypeParam⟩) → Types::subst ≜
+      Types::subst(aligned(ps, qs, ps.size), nil, nil)
+  end
+end

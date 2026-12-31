@@ -1,0 +1,66 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Environment
+    # The declarations of a class, in the order that they are added
+    class ClassEntry
+      import AST::TypeParam
+      import Substitution::value
+
+      # Whether the declaration says the superclass
+      measure inherits(decl :: class_declaration) → bool ≜
+        if decl is AST::Declarations::Class then decl.super_class ≠ nil else decl->super_class ≠ nil
+
+      # The primary one of the first `n` declarations: the first that says the superclass, or the first of all where none
+      # does
+      measure primary(decls :: seq⟨class_declaration⟩, n :: Integer) → class_declaration? ≜
+        if n ≤ 0 ∨ n > decls.size
+          then nil
+          else let before = primary(decls, n - 1) in
+            if before ≠ nil ∧ (inherits(before) ∨ ¬inherits(decls[n - 1]))
+              then before
+              else decls[n - 1]
+        decreases n
+
+      # The type parameters of the primary declaration
+      measure entry_params(decls :: seq⟨class_declaration⟩) → seq⟨TypeParam⟩ ≜
+        let decl = primary(decls, decls.size) in if decl = nil then [] else params_of(decl)
+
+      model decls :: seq⟨class_declaration⟩
+
+      def name → TypeName
+
+      def initialize(name :: TypeName) → void
+        ensures self.name = name ∧ decls′ = []
+
+      def add_decl(decl :: class_declaration) → void
+        modifies decls
+        ensures  decls′ = decls + [decl]
+
+      def empty? → bool
+        ensures result ⇔ decls = []
+
+      # An entry without a declaration has none, and stops the program
+      def primary_decl → class_declaration
+        ensures result = primary(decls, decls.size)
+
+      # Stops with an error where the declarations do not have the same type parameters
+      def validate_type_params → void
+        raises  GenericParameterMismatchError
+        ensures ∀ decl ∈ decls. alike(params_of(decls[0]), params_of(decl))
+
+      # The type parameters of the primary declaration
+      def type_params → frozen Array⟨TypeParam⟩
+        raises  GenericParameterMismatchError
+        ensures decls.size > 0 ∧ result->elements = entry_params(decls)
+        ensures ∀ decl ∈ decls. alike(params_of(decls[0]), params_of(decl))
+
+      # The substitution that writes the type parameters of a declaration as `type_params`, or nil where they have the
+      # same names
+      def align_params(decl :: declaration) → Substitution?
+        raises  GenericParameterMismatchError
+        ensures result = nil ⇔ same_names(params_of(decl), entry_params(decls))
+        ensures result ≠ nil ⇒ value(result)′ = alignment(params_of(decl), entry_params(decls))
+    end
+  end
+end
