@@ -1,0 +1,264 @@
+# shareable_constant_value: literal
+
+module RBS
+  # Checks that a generic type alias that is defined by itself has the same type arguments there: `type a[T] = [a[T]]`
+  # is regular, and `type a[T] = [a[Array[T]]]`, which leads to new types without an end, is not.
+  class TypeAliasRegularity
+    import TypeAliasDependency::{Names, original}
+    import Types::{substituted, extended}
+
+    # What the declaration of a type alias says: its type parameters, and the type that it is of them
+    data Definition(params :: frozen Array⟨Symbol⟩, type :: Types::t)
+    end
+
+    # The alias types in a type, with those in their arguments, in the order that they are written
+    measure aliases_in(ty :: Types::t) → seq⟨Types::Alias⟩ ≜
+      if ty is Types::Alias
+        then [ty] + aliases_in_types(ty.args, ty.args.size)
+        else if ty is Types::ClassInstance ∨ ty is Types::Interface ∨ ty is Types::ClassSingleton
+          then aliases_in_types(ty.args, ty.args.size)
+          else if ty is Types::Tuple ∨ ty is Types::Union ∨ ty is Types::Intersection
+            then aliases_in_types(ty.types, ty.types.size)
+            else if ty is Types::Optional
+              then aliases_in(ty.type)
+              else if ty is Types::Record
+                then aliases_in_fields(ty.field_list, true, ty.field_list.size) + aliases_in_fields(
+                  ty.field_list,
+                  false,
+                  ty.field_list.size
+                )
+                else if ty is Types::Proc
+                  then aliases_in_function(ty.type) + aliases_in_optional(
+                    ty.self_type
+                  ) + aliases_in_block(ty.block)
+                  else []
+      decreases ty, 0
+
+    # The same of a type that is there or not
+    measure aliases_in_optional(ty :: Types::t?) → seq⟨Types::Alias⟩ ≜
+      if ty = nil then [] else aliases_in(ty)
+      decreases ty, 1
+
+    # The same of the first `n` types of an array
+    measure aliases_in_types(types :: frozen Array⟨Types::t⟩, n :: Integer) → seq⟨Types::Alias⟩ ≜
+      if n ≤ 0 ∨ n > types.size
+        then []
+        else aliases_in_types(types, n - 1) + aliases_in(types->elements[n - 1])
+      decreases types, n
+
+    # The same of the fields of a record that are required, or of those that are not, of the first `n`
+    measure aliases_in_fields(fields :: frozen Array⟨Types::Record::Field⟩, required :: bool, n :: Integer) → seq⟨Types::Alias⟩ ≜
+      if n ≤ 0 ∨ n > fields.size
+        then []
+        else aliases_in_fields(
+          fields,
+          required,
+          n - 1
+        ) + (if fields->elements[n - 1].required = required
+          then aliases_in(fields->elements[n - 1].type)
+          else [])
+      decreases fields, n
+
+    # The same of the types of the parameters of a function, and then of its result
+    measure aliases_in_function(f :: Types::function) → seq⟨Types::Alias⟩ ≜
+      (if f is Types::Function then aliases_in_taken(f) else []) + aliases_in(f.return_type)
+      decreases f, 1
+
+    measure aliases_in_taken(f :: Types::Function) → seq⟨Types::Alias⟩ ≜
+      aliases_in_params(f.required_positionals, f.required_positionals.size) + aliases_in_params(
+        f.optional_positionals,
+        f.optional_positionals.size
+      ) + aliases_in_param(f.rest_positionals) + aliases_in_params(
+        f.trailing_positionals,
+        f.trailing_positionals.size
+      ) + aliases_in_keywords(
+        f.required_keywords,
+        f.required_keywords->keys.size
+      ) + aliases_in_keywords(
+        f.optional_keywords,
+        f.optional_keywords->keys.size
+      ) + aliases_in_param(f.rest_keywords)
+      decreases f, 0
+
+    measure aliases_in_param(param :: Types::Function::Param?) → seq⟨Types::Alias⟩ ≜
+      if param = nil then [] else aliases_in(param.type)
+      decreases param, 0
+
+    measure aliases_in_params(params :: frozen Array⟨Types::Function::Param⟩, n :: Integer) → seq⟨Types::Alias⟩ ≜
+      if n ≤ 0 ∨ n > params.size
+        then []
+        else aliases_in_params(params, n - 1) + aliases_in(params->elements[n - 1].type)
+      decreases params, n
+
+    measure aliases_in_keywords(params :: frozen Hash⟨Symbol, Types::Function::Param⟩, n :: Integer) → seq⟨Types::Alias⟩ ≜
+      if n ≤ 0 ∨ n > params->keys.size
+        then []
+        else aliases_in_keywords(params, n - 1) + aliases_in_keyword(params, params->keys[n - 1])
+      decreases params, n
+
+    measure aliases_in_keyword(params :: frozen Hash⟨Symbol, Types::Function::Param⟩, k :: Symbol) → seq⟨Types::Alias⟩ ≜
+      if k ∈ params->entries then aliases_in(params->entries[k].type) else []
+      decreases params, 0
+
+    measure aliases_in_block(block :: Types::Block?) → seq⟨Types::Alias⟩ ≜
+      if block = nil
+        then []
+        else aliases_in_function(block.type) + aliases_in_optional(block.self_type)
+      decreases block, 0
+
+    # The first `n` type arguments, for the type parameters
+    measure given(params :: seq⟨Symbol⟩, args :: seq⟨Types::t⟩, n :: Integer) → Types::subst ≜
+      if n ≤ 0 ∨ n > params.size ∨ n > args.size
+        then Types::subst({}, nil, nil)
+        else extended(given(params, args, n - 1), params[n - 1], args[n - 1])
+      decreases n
+
+    # Whether an alias type is the type `r`, by the declaration of the alias
+    measure expanded(definitions :: map⟨TypeName, Definition⟩, names :: Names, ty :: Types::Alias, r :: Types::t) → bool ≜
+      let name = original(names, ty.name) in
+        name ∈ definitions ∧
+        definitions[name].params.size = ty.args.size ∧
+        substituted(
+          definitions[name].type,
+          r,
+          given(definitions[name].params->elements, ty.args->elements, ty.args.size)
+        )
+
+    # The aliases of the first `n` alias types
+    measure originals_of(names :: Names, types :: seq⟨Types::Alias⟩, n :: Integer) → set⟨TypeName⟩ ≜
+      if n ≤ 0 ∨ n > types.size
+        then ∅
+        else originals_of(names, types, n - 1) ∪ {original(names, types[n - 1].name)}
+      decreases n
+
+    # The aliases that the declaration of an alias names
+    measure named_in(definitions :: map⟨TypeName, Definition⟩, names :: Names, x :: TypeName) → set⟨TypeName⟩ ≜
+      if x ∈ definitions
+        then let types = aliases_in(definitions[x].type) in originals_of(names, types, types.size)
+        else ∅
+
+    # An alias uses those that its declaration names, and those that these use
+    least predicate uses(definitions :: map⟨TypeName, Definition⟩, names :: Names, x :: TypeName, z :: TypeName)
+      | z ∈ named_in(definitions, names, x) ⟹ uses(definitions, names, x, z)
+      | ∃ y :: TypeName. uses(definitions, names, x, y) ∧ z ∈ named_in(definitions, names, y) ⟹
+        uses(definitions, names, x, z)
+
+    # Whether two types are equal, or one is `untyped`
+    measure compatible(equality :: Equality, one :: Types::t, other :: Types::t) → bool ≜
+      one is Types::Bases::Any ∨
+        other is Types::Bases::Any ∨
+        Equality::pair(one, other) ∈ equality->pairs
+
+    # The same of the type arguments of two alias types, one by one
+    measure regular(equality :: Equality, one :: Types::Alias, other :: Types::Alias) → bool ≜
+      one.args.size = other.args.size ∧
+        (∀ i ∈ 0...one.args.size.
+          compatible(equality, one.args->elements[i], other.args->elements[i]))
+
+    # The alias type of a type alias with its own type parameters as the arguments, as `a[T]` of `type a[T] = Array[T]`
+    def self.declared(name :: TypeName, params :: frozen Array⟨Symbol⟩) → Types::Alias ≜
+        Types::Alias(name, [Types::Variable(param, nil) | param ∈ params->elements], nil)
+
+    # An alias type, in the type that the alias `source` is, `steps` declarations away from the start of a recursion
+    data Occurrence(type :: Types::Alias, source :: TypeName, steps :: Integer)
+    end
+
+    # The aliases that are defined by themselves through one of them, the start
+    #
+    # - `types` has an alias type of each, that of the start with its own type parameters.
+    # - `expansions` has the type that each of these is.
+    # - `nonregular` has another alias type of an alias, with different type arguments.
+    data Recursion(
+      start :: TypeName,
+      types :: frozen Hash⟨TypeName, Occurrence⟩,
+      expansions :: frozen Hash⟨TypeName, Types::t⟩,
+      nonregular :: frozen Hash⟨TypeName, Occurrence⟩
+    )
+    end
+
+    # Whether the declarations lead from the start to an occurrence: it is in the type that its source is, which is
+    # nearer to the start
+    measure led(recursion :: Recursion, found :: Occurrence) → bool ≜
+      let types = recursion.types->entries in
+        let expansions = recursion.expansions->entries in
+        found.source ∈ types ∧
+        types[found.source].steps < found.steps ∧
+        found.source ∈ expansions ∧
+        found.type ∈ aliases_in(expansions[found.source])
+
+    # Whether the alias type is the one that the recursion has of its alias, or its alias is not regular
+    measure settled(names :: Names, equality :: Equality, recursion :: Recursion, ty :: Types::Alias) → bool ≜
+      let name = original(names, ty.name) in
+        let types = recursion.types->entries in
+        name ∈ types ∧
+        (regular(equality, types[name].type, ty) ∨ name ∈ recursion.nonregular->entries)
+
+    # The recursion has what the declaration of an alias says: the type that its alias type is, and each alias type in it
+    # that leads back to the start
+    least predicate kept(definitions :: map⟨TypeName, Definition⟩, names :: Names, equality :: Equality, recursion :: Recursion, x :: TypeName)
+      | let types = recursion.types->entries in
+          let expansions = recursion.expansions->entries in
+          x ∈ types ∧
+          x ∈ expansions ∧
+          (x = recursion.start ∨ led(recursion, types[x])) ∧
+          original(names, types[x].type.name) = x ∧
+          expanded(definitions, names, types[x].type, expansions[x]) ∧
+          (∀ ty ∈ aliases_in(expansions[x]).
+            uses(definitions, names, original(names, ty.name), recursion.start) ⇒
+              settled(names, equality, recursion, ty)) ⟹
+        kept(definitions, names, equality, recursion, x)
+
+    # An alias occurs with other type arguments in the recursion
+    least predicate strays(definitions :: map⟨TypeName, Definition⟩, names :: Names, equality :: Equality, recursion :: Recursion, x :: TypeName)
+      | let types = recursion.types->entries in
+          let nonregular = recursion.nonregular->entries in
+          x ∈ types ∧
+          x ∈ nonregular ∧
+          led(recursion, nonregular[x]) ∧
+          original(names, nonregular[x].type.name) = x ∧
+          uses(definitions, names, x, recursion.start) ∧
+          ¬regular(equality, types[x].type, nonregular[x].type) ⟹
+        strays(definitions, names, equality, recursion, x)
+
+    # Whether the recursion is from its start with its own type parameters
+    measure begun(definitions :: map⟨TypeName, Definition⟩, recursion :: Recursion) → bool ≜
+      let start = recursion.start in
+        let types = recursion.types->entries in
+        start ∈ definitions ∧
+        start ∈ types ∧
+        types[start].type = TypeAliasRegularity.declared(start, definitions[start].params)
+
+    # Whether the recursion is one of the declarations
+    measure right(definitions :: map⟨TypeName, Definition⟩, names :: Names, equality :: Equality, recursion :: Recursion) → bool ≜
+      (∀ x ∈ recursion.types->entries. kept(definitions, names, equality, recursion, x)) ∧
+        (∀ x ∈ recursion.nonregular->entries. strays(definitions, names, equality, recursion, x))
+
+    # The type parameters of each alias, and the type that it is of them
+    model definitions :: map⟨TypeName, Definition⟩
+
+    def names → Names
+
+    def equality → Equality
+
+    # The regularity of the aliases. `order` has the aliases to begin the recursions from, the first ones first, and does
+    # not have to have all of them. An alias can be regular in a recursion from one alias and not in one from another:
+    # of `type x[T] = y[T, Integer]` and `type y[S, U] = x[S]`, the recursion from `x` has `y[T, Integer]` only, and
+    # that from `y` has `y[S, U]` and `y[S, Integer]`.
+    def initialize(
+      definitions: :: frozen Hash⟨TypeName, Definition⟩,
+      names: :: Names,
+      equality: :: Equality,
+      order: :: frozen Array⟨TypeName⟩
+    ) → void
+      ensures self->definitions′ = definitions->entries
+
+    # A recursion that the alias is in, which each generic alias has. The alias is regular where `nonregular` of it does
+    # not have the alias.
+    def recursion(name :: TypeName) → Recursion?
+      ensures name ∈ definitions ∧ definitions[name].params.size > 0 ⇒ result ≠ nil
+      ensures result ≠ nil ⇒
+        name ∈ result.types->entries ∧
+          begun(definitions, result) ∧
+          right(definitions, names, equality, result)
+  end
+end

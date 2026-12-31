@@ -1047,6 +1047,70 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  # `x` and `y` of the two groups are the same but for the order, and only the second is reported, as by the gem
+  def test_type_alias_regularity
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~'OUTPUT', run_port(<<~'RUBY'))
+      ::nested: ::nested[::Array[T]] at 3:21...3:37
+      ::through: ::through[::Integer] at 6:29...6:45
+      ::proc: ::proc[T?] at 8:17...8:25
+      ::y2: ::y2[S, ::Integer] at 12:13...12:27
+      ::N::a: ::N::a[::N::Integer?] at 18:18...18:34
+      regular nil, M::a ::N::a[::N::Integer?]
+      Type name `::unknown` cannot be normalized because of unknown type name in the path
+      cycle of 2000: 0, 1
+    OUTPUT
+      require "rbs"
+
+      def regularity(signature)
+        buffer = RBS::Buffer.new(name: "a.rbs", content: signature)
+        _, directives, declarations = RBS::Parser.parse_signature(buffer)
+        env = RBS::Environment.new
+        env.add_source(RBS::Source::RBS.new(buffer, directives, declarations))
+        RBS::TypeAliasRegularity.validate(env: env.resolve_type_names)
+      end
+
+      result = regularity(<<~RBS)
+        class Array[T] end
+        type regular[T] = { value: T, next: regular[T]? } | regular[untyped]
+        type nested[T] = [T, nested[Array[T]]]
+        class Integer end
+        type plain = [plain, through[plain]]
+        type through[T] = [other[T], through[Integer]]
+        type other[T] = through[T] | nested[T]
+        type proc[T] = ^(proc[T?]) -> void
+        type x1[T] = y1[T, Integer]
+        type y1[S, U] = x1[S] | U
+        type y2[S, U] = x2[S] | U
+        type x2[T] = y2[T, Integer]
+        module N
+          class Integer
+          end
+          type leaves[T] = nested[leaf[T]]
+          type leaf[T] = Array[T]
+          type a[T] = T | ::M::a[Integer?]
+        end
+        module M = N
+      RBS
+      result.diagnostics.each do |name, diagnostic|
+        location = diagnostic.nonregular_type.location
+        puts "#{name}: #{diagnostic.nonregular_type} at #{location.to_s.delete_prefix("a.rbs:")}"
+      end
+      regular = result.nonregular?(RBS::TypeName.parse("::regular"))
+      puts "regular #{regular.inspect}, M::a #{result.nonregular?(RBS::TypeName.parse("::M::a")).nonregular_type}"
+      begin
+        result.nonregular?(RBS::TypeName.parse("::unknown"))
+      rescue => e
+        puts e.message
+      end
+
+      # A cycle that is deeper than the stack of the search of the gem
+      cycle = ->(last) { (1..2000).map { |i| "type c#{i}[T] = [c#{i % 2000 + 1}[#{i == 2000 ? last : "T"}]]" }.join("\n") }
+      puts "cycle of 2000: #{regularity(cycle["T"]).diagnostics.size}, #{regularity(cycle["Integer"]).diagnostics.size}"
+    RUBY
+  end
+
   # The graph of the gem gives the ancestors and the descendants by the port, in the order of the gem
   def test_ancestor_graph
     _, status = run_parfe("build")

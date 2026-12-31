@@ -1,0 +1,36 @@
+# shareable_constant_value: literal
+
+module RBS
+  class TypeAliasRegularity
+    import TypeAliasDependency::Names
+    import Trail::proving
+
+    let @definitions :: frozen Hash⟨TypeName, Definition⟩
+    let @names :: Names
+    let @equality :: Equality
+    let @recursions :: Recursions
+
+    model definitions = @definitions
+
+    attr_reader :names, :equality
+
+    invariant @recursions.definitions = @definitions ∧
+      @recursions.names = @names ∧
+      @recursions.equality = @equality
+
+    def initialize(definitions:, names:, equality:, order:)
+      @definitions = definitions
+      @names = names
+      @equality = equality
+      @recursions = new Recursions(new Links(definitions, names), equality, order)
+    end
+
+    def recursion(name)
+      let found = @recursions.find(name)
+      return nil unless found
+      assert right(definitions, names, equality, found)
+        by proving(definitions, names, equality, found)
+      found
+    end
+  end
+end

@@ -1,0 +1,174 @@
+# shareable_constant_value: literal
+
+module RBS
+  class TypeAliasRegularity
+    # The recursions of the generic aliases, and one that each of them is in
+    class Table
+      import TypeAliasDependency::Names
+      import Trail::proper
+
+      let @links :: Links
+      let @definitions :: frozen Hash⟨TypeName, Definition⟩
+      let @names :: Names
+      let @equality :: Equality
+      let @recursions :: own Hash⟨TypeName, Begun⟩
+
+      model recursions :: map⟨TypeName, Begun⟩
+      model recursions = @recursions
+
+      attr_reader :links, :definitions, :names, :equality
+
+      # A recursion from an alias with its own type parameters
+      data Begun(definitions :: frozen Hash⟨TypeName, Definition⟩, recursion :: Recursion)
+        invariant begun(definitions->entries, recursion)
+      end
+
+      # An alias is in a recursion of the declarations
+      measure placed(definitions :: map⟨TypeName, Definition⟩, names :: Names, equality :: Equality, name :: TypeName, entry :: Begun) → bool ≜
+        name ∈ entry.recursion.types->entries ∧
+          entry.definitions->entries = definitions ∧
+          proper(definitions, names, equality, entry.recursion)
+
+      invariant links.definitions = definitions ∧ links.names = names
+      invariant ∀ x ∈ recursions. placed(definitions->entries, names, equality, x, recursions[x])
+
+      def initialize(links :: Links, equality :: Equality) → void
+        ensures self.links′ = links ∧
+          self.definitions′ = links.definitions ∧
+          self.names′ = links.names
+        ensures self.equality′ = equality
+        @links = links
+        @definitions = links.definitions
+        @names = links.names
+        @equality = equality
+        @recursions = new Hash⟨TypeName, Begun⟩
+      end
+
+      # The recursions from the aliases of `order`, and then from the others that are in none of them
+      def self.of(
+        links :: Links,
+        equality :: Equality,
+        order :: frozen Array⟨TypeName⟩
+      ) → frozen Hash⟨TypeName, Begun⟩
+        ensures ∀ x ∈ result->entries.
+          placed(links.definitions->entries, links.names, equality, x, result->entries[x])
+        ensures ∀ x ∈ links.definitions->entries.
+          links.definitions->entries[x].params.size > 0 ⇒ x ∈ result->entries
+        let table = new Table(links, equality)
+        table.add_all(order)
+        let keys = links.definitions.keys.freeze
+        table.add_all(keys)
+        assert ∀ x ∈ links.definitions->entries. x ∈ keys->elements
+        table.to_h
+      end
+
+      def to_h → frozen Hash⟨TypeName, Begun⟩
+        ensures result->entries = self->recursions
+        ensures ∀ x ∈ result->entries.
+          placed(definitions->entries, names, equality, x, result->entries[x])
+        @recursions.dup
+      end
+
+      def add_all(order :: frozen Array⟨TypeName⟩) → void
+        modifies recursions
+        ensures  ∀ i ∈ 0...order.size.
+          order->elements[i] ∈ definitions->entries ∧
+            definitions->entries[order->elements[i]].params.size > 0 ⇒
+            order->elements[i] ∈ self->recursions′
+        var i = 0
+        while i < order.size
+          invariant 0 ≤ i ≤ order.size
+          invariant ∀ j ∈ 0...i.
+            order->elements[j] ∈ definitions->entries ∧
+              definitions->entries[order->elements[j]].params.size > 0 ⇒
+              order->elements[j] ∈ self->recursions
+          decreases order.size - i
+          add(order.fetch(i))
+          i += 1
+        end
+      end
+
+      private def add(name :: TypeName) → void
+        modifies recursions
+        ensures  ∀ x ∈ self->recursions. x ∈ self->recursions′
+        ensures  name ∈ definitions->entries ∧ definitions->entries[name].params.size > 0 ⇒
+          name ∈ self->recursions′
+        return if @recursions[name]
+        let definition = @definitions[name]
+        return if definition.nil?
+        return if definition.params.size == 0
+        let recursion = Walk.recursion(@links, @equality, name)
+        put(new Begun(definitions: @definitions, recursion: recursion))
+      end
+
+      # Gives a recursion to the aliases that have none
+      private def put(entry :: Begun) → void
+        requires placed(definitions->entries, names, equality, entry.recursion.start, entry)
+        modifies recursions
+        ensures  ∀ x ∈ self->recursions. x ∈ self->recursions′
+        ensures  entry.recursion.start ∈ self->recursions′
+        let before = @recursions.dup.freeze
+        let keys = entry.recursion.types.keys.freeze
+        var i = 0
+        while i < keys.size
+          invariant 0 ≤ i ≤ keys.size
+          invariant ∀ x ∈ before->entries. x ∈ self->recursions
+          decreases keys.size - i
+          let key = keys.fetch(i)
+          put_at(key, entry) if entry.recursion.types[key]
+          i += 1
+        end
+        put_at(entry.recursion.start, entry)
+      end
+
+      private def put_at(name :: TypeName, entry :: Begun) → void
+        requires placed(definitions->entries, names, equality, name, entry)
+        modifies recursions
+        ensures  ∀ x ∈ self->recursions. x ∈ self->recursions′
+        ensures  name ∈ self->recursions′
+        @recursions[name] = entry unless @recursions[name]
+      end
+    end
+
+    # A recursion for each generic alias, which can have others that are defined by it too
+    class Recursions
+      import TypeAliasDependency::Names
+      import Table::{placed, Begun}
+      import Trail::proper
+
+      let @definitions :: frozen Hash⟨TypeName, Definition⟩
+      let @names :: Names
+      let @equality :: Equality
+      let @recursions :: frozen Hash⟨TypeName, Begun⟩
+
+      attr_reader :definitions, :names, :equality
+
+      invariant ∀ x ∈ @recursions->entries.
+        placed(definitions->entries, names, equality, x, @recursions->entries[x])
+      invariant ∀ x ∈ definitions->entries.
+        definitions->entries[x].params.size > 0 ⇒ x ∈ @recursions->entries
+
+      def initialize(links :: Links, equality :: Equality, order :: frozen Array⟨TypeName⟩) → void
+        ensures self.definitions′ = links.definitions ∧
+          self.names′ = links.names ∧
+          self.equality′ = equality
+        @definitions = links.definitions
+        @names = links.names
+        @equality = equality
+        @recursions = Table.of(links, equality, order)
+      end
+
+      def find(name :: TypeName) → Recursion?
+        ensures name ∈ definitions->entries ∧ definitions->entries[name].params.size > 0 ⇒
+          result ≠ nil
+        ensures result ≠ nil ⇒
+          name ∈ result.types->entries ∧
+            begun(definitions->entries, result) ∧
+            proper(definitions->entries, names, equality, result)
+        let entry = @recursions[name]
+        return nil unless entry
+        entry.recursion
+      end
+    end
+  end
+end

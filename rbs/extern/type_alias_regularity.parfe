@@ -1,0 +1,19 @@
+# The class of the layer that the regularity of type aliases names
+extern
+  module RBS
+    class TypeAliasRegularity
+      # How the port compares two types. It is `==`, which does not read where they are written. The proofs know only
+      # that the answer is of the two types, and does not change.
+      class Equality
+        # The two types that are compared
+        model data pair(one :: Types::t, other :: Types::t)
+
+        # The types that are equal
+        model pairs :: set⟨pair⟩
+
+        def same?(one :: Types::t, other :: Types::t) → bool
+          ensures result ⇔ pair(one, other) ∈ pairs
+      end
+    end
+  end
+end
