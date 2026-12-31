@@ -1,0 +1,24 @@
+# shareable_constant_value: literal
+
+module RBS
+  class AncestorGraph
+    let @parents :: frozen Hash⟨node, frozen Set⟨node⟩⟩
+
+    let @children :: frozen Hash⟨node, frozen Set⟨node⟩⟩
+
+    attr_reader :parents, :children
+
+    def initialize(parents:)
+      @parents = parents
+      @children = Turn.of(parents)
+    end
+
+    def ancestors(node)
+      Reach.from(@parents, node)
+    end
+
+    def descendants(node)
+      Reach.from(@children, node)
+    end
+  end
+end

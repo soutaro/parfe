@@ -1,0 +1,125 @@
+# shareable_constant_value: literal
+
+module RBS
+  class AncestorGraph
+    # The links from the other side
+    module Turn
+      # A list of nodes, which a node is added to without a copy
+      data Cell(node :: node, rest :: Cell?)
+      end
+
+      measure members(cell :: Cell?) → set⟨node⟩ ≜
+        if cell = nil then ∅ else members(cell.rest) ∪ {cell.node}
+        decreases cell
+
+      measure listed(cells :: map⟨node, Cell⟩, node :: node) → set⟨node⟩ ≜
+        if node ∈ cells then members(cells[node]) else ∅
+
+      def self.of(
+        links :: frozen Hash⟨node, frozen Set⟨node⟩⟩
+      ) → frozen Hash⟨node, frozen Set⟨node⟩⟩
+        ensures ∀ x ∈ links->entries.
+          ∀ y ∈ linked(links->entries, x). x ∈ linked(result->entries, y)
+        ensures ∀ y ∈ result->entries.
+          ∀ x ∈ linked(result->entries, y). y ∈ linked(links->entries, x)
+        let cells = cells_of(links)
+        let turned = new Hash⟨node, frozen Set⟨node⟩⟩
+        let nodes = cells.keys.freeze
+        var i = 0
+        while i < nodes.size
+          invariant 0 ≤ i ≤ nodes.size
+          invariant ∀ j ∈ 0...i. nodes->elements[j] ∈ turned->entries
+          invariant ∀ y ∈ turned->entries.
+            y ∈ cells->entries ∧
+              (∀ x ∈ turned->entries[y]->elements. x ∈ members(cells->entries[y]))
+          invariant ∀ y ∈ turned->entries.
+            ∀ x ∈ listed(cells->entries, y). x ∈ turned->entries[y]->elements
+          decreases nodes.size - i
+          let node = nodes.fetch(i)
+          turned[node] = set_of(cells.fetch(node))
+          i += 1
+        end
+        turned
+      end
+
+      # The nodes of the list, from the one that was added first
+      def self.set_of(cell :: Cell) → frozen Set⟨node⟩
+        ensures ∀ x ∈ result->elements. x ∈ members(cell)
+        ensures ∀ x ∈ members(cell). x ∈ result->elements
+        let last_first = new Set⟨node⟩
+        var rest = cell :: Cell?
+        while rest
+          invariant members(cell) = last_first->elements ∪ members(rest)
+          decreases rest
+          last_first << rest.node
+          rest = rest.rest
+        end
+        turned_set(last_first.freeze)
+      end
+
+      # The same set from the last one
+      def self.turned_set(set :: frozen Set⟨node⟩) → frozen Set⟨node⟩
+        ensures ∀ x ∈ result->elements. x ∈ set->elements
+        ensures ∀ x ∈ set->elements. x ∈ result->elements
+        let nodes = set.to_a.freeze
+        let turned = new Set⟨node⟩
+        var i = nodes.size
+        while i > 0
+          invariant 0 ≤ i ≤ nodes.size
+          invariant ∀ j ∈ i...nodes.size. nodes->elements[j] ∈ turned->elements
+          invariant ∀ x ∈ turned->elements. x ∈ set->elements
+          decreases i
+          turned << nodes.fetch(i - 1)
+          i -= 1
+        end
+        turned
+      end
+
+      # The nodes that are linked to each node
+      def self.cells_of(links :: frozen Hash⟨node, frozen Set⟨node⟩⟩) → frozen Hash⟨node, Cell⟩
+        ensures ∀ x ∈ links->entries.
+          ∀ y ∈ linked(links->entries, x). x ∈ listed(result->entries, y)
+        ensures ∀ y ∈ result->entries.
+          ∀ x ∈ listed(result->entries, y). y ∈ linked(links->entries, x)
+        let cells = new Hash⟨node, Cell⟩
+        let nodes = links.keys.freeze
+        var i = 0
+        while i < nodes.size
+          invariant 0 ≤ i ≤ nodes.size
+          invariant ∀ j ∈ 0...i.
+            ∀ y ∈ linked(links->entries, nodes->elements[j]).
+              nodes->elements[j] ∈ listed(cells->entries, y)
+          invariant ∀ y ∈ cells->entries.
+            ∀ x ∈ listed(cells->entries, y). y ∈ linked(links->entries, x)
+          decreases nodes.size - i
+          let node = nodes.fetch(i)
+          let nexts = links.fetch(node).to_a.freeze
+          var k = 0
+          while k < nexts.size
+            invariant 0 ≤ k ≤ nexts.size
+            invariant ∀ j ∈ 0...i.
+              ∀ y ∈ linked(links->entries, nodes->elements[j]).
+                nodes->elements[j] ∈ listed(cells->entries, y)
+            invariant ∀ y ∈ cells->entries.
+              ∀ x ∈ listed(cells->entries, y). y ∈ linked(links->entries, x)
+            invariant ∀ j ∈ 0...k. node ∈ listed(cells->entries, nexts->elements[j])
+            decreases nexts.size - k
+            let next_node = nexts.fetch(k)
+            assert next_node ∈ linked(links->entries, node)
+            add(cells, next_node, node)
+            k += 1
+          end
+          i += 1
+        end
+        cells.dup
+      end
+
+      # Adds a node to the list of another
+      def self.add(cells :: Hash⟨node, Cell⟩, to :: node, node :: node) → void
+        modifies cells
+        ensures  cells->entries′ = cells->entries + {to => Cell(node, cells->entries[to])}
+        cells[to] = new Cell(node: node, rest: cells[to])
+      end
+    end
+  end
+end

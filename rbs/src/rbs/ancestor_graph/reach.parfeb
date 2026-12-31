@@ -1,0 +1,74 @@
+# shareable_constant_value: literal
+
+module RBS
+  class AncestorGraph
+    # The walk of the links
+    module Reach
+      # What each node of `after`, but those of `before`, is linked to is in `after`
+      measure followed(links :: map⟨node, frozen Set⟨node⟩⟩, before :: set⟨node⟩, after :: set⟨node⟩) → bool ≜
+        ∀ x ∈ after - before. ∀ y ∈ linked(links, x). y ∈ after
+
+      # The nodes that the node leads to, each before those that only it leads to
+      def self.from(links :: frozen Hash⟨node, frozen Set⟨node⟩⟩, node :: node) → frozen Set⟨node⟩
+        ensures closed(links->entries, node, result->elements)
+        ensures ∀ all :: set⟨node⟩. closed(links->entries, node, all) ⇒ result->elements ⊆ all
+        let found = new Set⟨node⟩
+        let nexts = links[node]
+        return found unless nexts
+        let nodes = nexts.to_a.freeze
+        visit_all(links, nodes, 0, nodes.size, found)
+        found.dup
+      end
+
+      # Adds the nodes from an index to another, and those that they lead to. It goes by halves, as a class can have
+      # more descendants than Ruby has places on its stack.
+      def self.visit_all(
+        links :: frozen Hash⟨node, frozen Set⟨node⟩⟩,
+        nodes :: frozen Array⟨node⟩,
+        first :: Integer,
+        last :: Integer,
+        found :: Set⟨node⟩
+      ) → void
+        requires  0 ≤ first ≤ last ≤ nodes.size
+        modifies  found
+        decreases links->entries.keys - found->elements, 1, last - first
+        ensures   found->elements ⊆ found->elements′
+        ensures   ∀ i ∈ first...last. nodes->elements[i] ∈ found->elements′
+        ensures   followed(links->entries, found->elements, found->elements′)
+        ensures   ∀ all :: set⟨node⟩.
+          (∀ i ∈ first...last. nodes->elements[i] ∈ all) ∧
+          followed(links->entries, ∅, all) ∧
+          found->elements ⊆ all ⇒
+            found->elements′ ⊆ all
+        if last - first == 1
+          visit(links, nodes.fetch(first), found)
+        elsif last - first > 1
+          let middle = (first + last) / 2
+          visit_all(links, nodes, first, middle, found)
+          visit_all(links, nodes, middle, last, found)
+        end
+      end
+
+      def self.visit(
+        links :: frozen Hash⟨node, frozen Set⟨node⟩⟩,
+        node :: node,
+        found :: Set⟨node⟩
+      ) → void
+        modifies  found
+        decreases links->entries.keys - found->elements, 1, 0
+        ensures   found->elements ⊆ found->elements′
+        ensures   node ∈ found->elements′
+        ensures   followed(links->entries, found->elements, found->elements′)
+        ensures   ∀ all :: set⟨node⟩.
+          node ∈ all ∧ followed(links->entries, ∅, all) ∧ found->elements ⊆ all ⇒
+            found->elements′ ⊆ all
+        return if found.include?(node)
+        found << node
+        let nexts = links[node]
+        return unless nexts
+        let nodes = nexts.to_a.freeze
+        visit_all(links, nodes, 0, nodes.size, found)
+      end
+    end
+  end
+end
