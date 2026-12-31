@@ -1,0 +1,98 @@
+# shareable_constant_value: literal
+
+module RBS
+  class TypeAliasDependency
+    let @direct :: frozen Hash⟨TypeName, frozen Set⟨TypeName⟩⟩
+
+    let @ranking :: Ranking?
+
+    # A cycle that was found, for each alias of it
+    untracked var @cycles :: own Hash⟨TypeName, Cycle⟩
+
+    model direct = @direct
+
+    invariant @ranking ≠ nil ⇒ @ranking.direct = @direct
+
+    invariant ∀ x ∈ @cycles->entries. @cycles->entries[x].direct = @direct
+
+    def initialize(types:, names:)
+      let direct = new Hash⟨TypeName, frozen Set⟨TypeName⟩⟩
+      let all = types.keys.freeze
+      var i = 0
+      while i < all.size
+        invariant 0 ≤ i ≤ all.size
+        invariant ∀ j ∈ 0...i. all->elements[j] ∈ direct->entries
+        invariant ∀ x ∈ direct->entries.
+          x ∈ types->entries ∧ direct->entries[x]->elements = parts(names, types->entries[x])
+        decreases all.size - i
+        let name = all.fetch(i)
+        direct[name] = TypeAliasDependency.direct_dependency(names, types.fetch(name))
+        i += 1
+      end
+      @direct = direct
+      @ranking = Ranking.of(@direct)
+      @cycles = new Hash⟨TypeName, Cycle⟩
+    end
+
+    def direct_dependencies_of(name)
+      new Search(direct: @direct).nexts(name)
+    end
+
+    def paths(name)
+      new Search(direct: @direct).paths(name)
+    end
+
+    def cycle(name)
+      let ranking = @ranking
+      return nil if ranking && ranking.lowers?(name)
+      let known = @cycles[name]
+      let turned = known ? known.from(name) : nil
+      return turned if turned
+      let paths = paths(name)
+      assert leads(direct, name, path, name) ⇒ name ∈ paths->entries
+      let found = paths[name]
+      keep(new Cycle(direct: @direct, path: found)) if found
+      found
+    end
+
+    # Keeps the cycle for each alias of it
+    private def keep(cycle :: Cycle) → void
+      requires cycle.direct = @direct
+      var i = 0
+      while i < cycle.path.size
+        invariant 0 ≤ i ≤ cycle.path.size
+        decreases cycle.path.size - i
+        @cycles[cycle.path.fetch(i)] = cycle
+        i += 1
+      end
+    end
+
+    def self.direct_dependency(names, ty)
+      decreases ty, 0
+      case ty
+      when Types::Alias
+        let found = new Set⟨TypeName⟩
+        found << (names.original(ty.name) || ty.name)
+        found
+      when Types::Union then direct_dependencies_in(names, ty.types, ty.types.size)
+      when Types::Intersection then direct_dependencies_in(names, ty.types, ty.types.size)
+      when Types::Optional then direct_dependency(names, ty.type)
+      else
+        new Set⟨TypeName⟩
+      end
+    end
+
+    # The same of the first `n` types
+    private def self.direct_dependencies_in(
+      names :: Names,
+      types :: frozen Array⟨Types::t⟩,
+      n :: Integer
+    ) → frozen Set⟨TypeName⟩
+      requires  0 ≤ n ≤ types.size
+      decreases types, n
+      ensures   result->elements = parts_of_types(names, types, n)
+      return new Set⟨TypeName⟩ if n == 0
+      direct_dependencies_in(names, types, n - 1) | direct_dependency(names, types.fetch(n - 1))
+    end
+  end
+end

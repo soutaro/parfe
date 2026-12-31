@@ -1,0 +1,136 @@
+# shareable_constant_value: literal
+
+module RBS
+  class TypeAliasDependency
+    # A path that leads from an alias to itself, which each alias of it has too, from another place
+    data Cycle(
+      direct :: frozen Hash⟨TypeName, frozen Set⟨TypeName⟩⟩,
+      path :: frozen Array⟨TypeName⟩
+    )
+      invariant path.size ≥ 2 ∧ path->elements[0] = path->elements[path.size - 1]
+      invariant linked(direct->entries, path->elements)
+
+      # The parts of a path are paths
+      lemma parts_linked: ∀ direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, a, b :: seq⟨TypeName⟩.
+        linked(direct, a + b) ⇒ linked(direct, a) ∧ linked(direct, b)
+        decreases b.size
+        case b
+        when []
+          assert a + b = a
+          show linked(direct, a) ∧ linked(direct, b)
+        when rest + [last]
+          let all = a + b
+          assert all.first(all.size - 1) = a + rest
+          assert all.size ≥ 2 ⇒ linked(direct, a + rest)
+          assert linked(direct, a + rest)
+          assert linked(direct, a) ∧ linked(direct, rest) by parts_linked(direct, a, rest)
+          assert b.first(b.size - 1) = rest
+          assert b.size ≥ 2 ⇒ b[b.size - 2] = all[all.size - 2] ∧ b[b.size - 1] = all[all.size - 1]
+          show linked(direct, a) ∧ linked(direct, b)
+        end
+      end
+
+      # Two paths, where the second begins where the first ends, are a path together
+      lemma joined: ∀ direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, a :: seq⟨TypeName⟩,
+          x :: TypeName, b :: seq⟨TypeName⟩.
+        linked(direct, a + [x]) ∧ linked(direct, [x] + b) ⇒ linked(direct, a + [x] + b)
+        decreases b.size
+        case b
+        when []
+          assert a + [x] + b = a + [x]
+          show linked(direct, a + [x] + b)
+        when rest + [last]
+          let all = a + [x] + b
+          let end_of = [x] + b
+          assert end_of.first(end_of.size - 1) = [x] + rest
+          assert linked(direct, [x] + rest) ∧
+            end_of[end_of.size - 1] ∈ next_of(direct, end_of[end_of.size - 2])
+          assert linked(direct, a + [x] + rest) by joined(direct, a, x, rest)
+          assert all.first(all.size - 1) = a + [x] + rest
+          assert all[all.size - 1] = end_of[end_of.size - 1] ∧
+            all[all.size - 2] = end_of[end_of.size - 2]
+          show linked(direct, a + [x] + b)
+        end
+      end
+
+      # The cycle from the alias, or nil where the alias is not of it
+      def from(name :: TypeName) → frozen Array⟨TypeName⟩?
+        ensures result ≠ nil ⇒ leads(direct->entries, name, result->elements, name)
+        var i = 0
+        while i < path.size
+          invariant 0 ≤ i ≤ path.size
+          decreases path.size - i
+          return turned(i) if path.fetch(i) == name
+          i += 1
+        end
+        nil
+      end
+
+      # A path is its parts
+      lemma parts: ∀ path :: seq⟨TypeName⟩, i :: Integer.
+        0 ≤ i ≤ path.size ⇒ path = path.first(i) + path.last(path.size - i)
+      end
+
+      lemma ends_with: ∀ path :: seq⟨TypeName⟩, x :: TypeName.
+        path.size ≥ 1 ∧ path[path.size - 1] = x ⇒ path = path.first(path.size - 1) + [x]
+      end
+
+      lemma begins_with: ∀ path :: seq⟨TypeName⟩, x :: TypeName.
+        path.size ≥ 1 ∧ path[0] = x ⇒ path = [x] + path.last(path.size - 1)
+      end
+
+      lemma places: ∀ path :: seq⟨TypeName⟩, i :: Integer.
+        0 ≤ i < path.size ⇒
+          path.last(path.size - i)[0] = path[i] ∧
+          path.last(path.size - i)[path.size - i - 1] = path[path.size - 1] ∧
+          path.first(i + 1)[0] = path[0] ∧
+          path.first(i + 1)[i] = path[i]
+      end
+
+      # A cycle that is turned to begin at another place is a cycle
+      lemma turns: ∀ direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, path :: seq⟨TypeName⟩,
+          i :: Integer.
+        linked(direct, path) ∧
+        path.size ≥ 2 ∧
+        path[0] = path[path.size - 1] ∧
+        0 < i < path.size - 1 ⇒
+          leads(direct, path[i], path.last(path.size - i) + path.first(i + 1).last(i), path[i])
+        let first = path[0]
+        let rest = path.last(path.size - i)
+        let start = path.first(i + 1)
+        let back = start.last(i)
+        assert path = path.first(i) + rest by parts(path, i)
+        assert linked(direct, rest) by parts_linked(direct, path.first(i), rest)
+        assert path = start + path.last(path.size - i - 1) by parts(path, i + 1)
+        assert linked(direct, start) by parts_linked(direct, start, path.last(path.size - i - 1))
+        assert rest[0] = path[i] ∧
+          rest[path.size - i - 1] = first ∧
+          start[0] = first ∧
+          start[i] = path[i]
+          by places(path, i)
+        assert rest = rest.first(rest.size - 1) + [first] by ends_with(rest, first)
+        assert start = [first] + back by begins_with(start, first)
+        assert linked(direct, rest.first(rest.size - 1) + [first] + back)
+          by joined(direct, rest.first(rest.size - 1), first, back)
+        assert linked(direct, rest + back)
+        assert (rest + back)[0] = path[i] ∧ (rest + back)[(rest + back).size - 1] = path[i]
+        show leads(direct, path[i], rest + back, path[i])
+      end
+
+      # The cycle from the alias at the index
+      private def turned(i :: Integer) → frozen Array⟨TypeName⟩
+        requires 0 ≤ i < path.size
+        ensures  leads(direct->entries, path->elements[i], result->elements, path->elements[i])
+        return path if i == 0 || i == path.size - 1
+        assert leads(
+          direct->entries,
+          path->elements[i],
+          path->elements.last(path.size - i) + path->elements.first(i + 1).last(i),
+          path->elements[i]
+        )
+          by turns(direct->entries, path->elements, i)
+        (path.last(path.size - i) + path.first(i + 1).last(i)).freeze
+      end
+    end
+  end
+end

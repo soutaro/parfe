@@ -1,0 +1,127 @@
+# shareable_constant_value: literal
+
+module RBS
+  class TypeAliasDependency
+    # The ranks of the aliases, where no alias is made of one of a higher rank. An alias that is made of those of lower
+    # ranks only is not defined by itself, which is known without a search.
+    data Ranking(
+      direct :: frozen Hash⟨TypeName, frozen Set⟨TypeName⟩⟩,
+      ranks :: frozen Hash⟨TypeName, Integer⟩
+    )
+      private new
+      invariant ranked(direct->entries, ranks->entries)
+
+      # The aliases that the type of the alias is made of have no rank above the limit
+      measure below(direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, ranks :: map⟨TypeName, Integer⟩, name :: TypeName, limit :: Integer) → bool ≜
+        ∀ x ∈ next_of(direct, name). x ∈ direct ⇒ x ∈ ranks ∧ ranks[x] ≤ limit
+
+      # No alias is made of one of a higher rank
+      measure ranked(direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, ranks :: map⟨TypeName, Integer⟩) → bool ≜
+        ∀ x ∈ direct. x ∈ ranks ∧ below(direct, ranks, x, ranks[x])
+
+      # A path from an alias whose next ones are not above the limit stays there
+      lemma falls: ∀ direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, ranks :: map⟨TypeName, Integer⟩,
+          path :: seq⟨TypeName⟩, limit :: Integer.
+        ranked(direct, ranks) ∧
+        path.size ≥ 2 ∧
+        linked(direct, path) ∧
+        below(direct, ranks, path[0], limit) ⇒
+          path[path.size - 1] ∈ direct ⇒
+            path[path.size - 1] ∈ ranks ∧ ranks[path[path.size - 1]] ≤ limit
+        decreases path.size
+        let last = path[path.size - 1]
+        if path.size > 2 ∧ last ∈ direct
+          let init = path.first(path.size - 1)
+          let before = path[path.size - 2]
+          assert linked(direct, init) ∧ last ∈ next_of(direct, before)
+          assert init[0] = path[0] ∧ init[init.size - 1] = before
+          assert before ∈ direct ⇒ before ∈ ranks ∧ ranks[before] ≤ limit
+            by falls(direct, ranks, init, limit)
+          assert before ∈ ranks ∧ below(direct, ranks, before, ranks[before])
+          show last ∈ ranks ∧ ranks[last] ≤ limit
+        else
+          show last ∈ direct ⇒ last ∈ ranks ∧ ranks[last] ≤ limit
+        end
+      end
+
+      # The ranks of the aliases, or nil where those that are given are not in order
+      def self.of(direct :: frozen Hash⟨TypeName, frozen Set⟨TypeName⟩⟩) → Ranking?
+        ensures result ≠ nil ⇒ result.direct = direct
+        let ranks = Ranks.of(direct)
+        let names = direct.keys.freeze
+        var i = 0
+        while i < names.size
+          invariant 0 ≤ i ≤ names.size
+          invariant ∀ j ∈ 0...i.
+            names->elements[j] ∈ ranks->entries ∧
+              below(
+                direct->entries,
+                ranks->entries,
+                names->elements[j],
+                ranks->entries[names->elements[j]]
+              )
+          decreases names.size - i
+          let name = names.fetch(i)
+          let rank = ranks[name]
+          return nil unless rank && below?(direct, ranks, name, rank)
+          i += 1
+        end
+        new Ranking(direct: direct, ranks: ranks)
+      end
+
+      def self.below?(
+        direct :: frozen Hash⟨TypeName, frozen Set⟨TypeName⟩⟩,
+        ranks :: frozen Hash⟨TypeName, Integer⟩,
+        name :: TypeName,
+        limit :: Integer
+      ) → bool
+        ensures result ⇒ below(direct->entries, ranks->entries, name, limit)
+        let nexts = direct[name]
+        return true unless nexts
+        let names = nexts.to_a.freeze
+        var i = 0
+        while i < names.size
+          invariant 0 ≤ i ≤ names.size
+          invariant ∀ j ∈ 0...i.
+            names->elements[j] ∈ direct->entries ⇒
+              names->elements[j] ∈ ranks->entries ∧ ranks->entries[names->elements[j]] ≤ limit
+          decreases names.size - i
+          let x = names.fetch(i)
+          let rank = ranks[x]
+          return false if direct[x] && !(rank && rank <= limit)
+          i += 1
+        end
+        true
+      end
+
+      # Whether the alias is made of those of lower ranks only
+      def lowers?(name :: TypeName) → bool
+        ensures ∀ path :: seq⟨TypeName⟩. result ⇒ ¬leads(direct->entries, name, path, name)
+        let rank = ranks[name]
+        return false unless rank && direct[name]
+        let lower = Ranking.below?(direct, ranks, name, rank - 1)
+        if lower
+          assert leads(direct->entries, name, path, name) ⇒ false
+            by no_way_up(direct->entries, ranks->entries, name, path)
+        end
+        lower
+      end
+
+      lemma no_way_up: ∀ direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩,
+          ranks :: map⟨TypeName, Integer⟩, name :: TypeName, path :: seq⟨TypeName⟩.
+        ranked(direct, ranks) ∧
+        name ∈ direct ∧
+        name ∈ ranks ∧
+        below(direct, ranks, name, ranks[name] - 1) ⇒
+          ¬leads(direct, name, path, name)
+        if leads(direct, name, path, name) ∧ name ∈ ranks
+          assert name ∈ direct ⇒ name ∈ ranks ∧ ranks[name] ≤ ranks[name] - 1
+            by falls(direct, ranks, path, ranks[name] - 1)
+          show false
+        else
+          show ¬leads(direct, name, path, name)
+        end
+      end
+    end
+  end
+end

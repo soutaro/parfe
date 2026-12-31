@@ -974,6 +974,59 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  # The dependencies of the gem find the type aliases that are defined by themselves by the port, with the path
+  def test_type_alias_dependency
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~'OUTPUT', run_port(<<~'RUBY'))
+      ::a: circular, ::a ::b ::M::c ::a, of ::M::c ::a ::b ::d
+      ::b: circular, ::b ::M::c ::a ::b, of ::M::c ::a ::b ::d
+      ::M::c: circular, ::M::c ::a ::b ::M::c, of ::M::c ::a ::b ::d
+      ::d: of nothing
+      ::tree: of ::d
+      ::e: of ::M::c ::a ::b ::d
+      true
+      no circular alias of 5000
+    OUTPUT
+      require "rbs"
+
+      signature = <<~RBS
+        module M
+          type c = [b] | a?
+        end
+        module L = M
+        type a = b | nil
+        type b = d | (L::c & Integer)
+        type d = Integer
+        type tree = [tree, { left: tree }] | d
+        type e = L::c
+      RBS
+      buffer = RBS::Buffer.new(name: "a.rbs", content: signature)
+      _, directives, declarations = RBS::Parser.parse_signature(buffer)
+      env = RBS::Environment.new
+      env.add_source(RBS::Source::RBS.new(buffer, directives, declarations))
+      env = env.resolve_type_names
+      dependency = RBS::TypeAliasDependency.new(env: env)
+      %w[::a ::b ::M::c ::d ::tree ::e].each do |string|
+        name = RBS::TypeName.parse(string)
+        cycle = dependency.cycle(name)
+        names = dependency.dependencies_of(name).map(&:to_s).sort
+        puts "#{name}: #{"circular, #{cycle.join(" ")}, " if cycle}of #{names.empty? ? "nothing" : names.join(" ")}"
+      end
+      puts dependency.circular_definition?(RBS::TypeName.parse("::L::c"))
+
+      # Aliases that are deeper than the stack of Ruby
+      signature = (1..5000).map { |i| "type t#{i} = t#{i + 1} | nil\n" }.join + "type t5001 = Integer\n"
+      buffer = RBS::Buffer.new(name: "b.rbs", content: signature)
+      _, directives, declarations = RBS::Parser.parse_signature(buffer)
+      env = RBS::Environment.new
+      env.add_source(RBS::Source::RBS.new(buffer, directives, declarations))
+      dependency = RBS::TypeAliasDependency.new(env: env.resolve_type_names)
+      circular = (1..5000).count { |i| dependency.circular_definition?(RBS::TypeName.parse("::t#{i}")) }
+      puts "#{circular == 0 ? "no" : circular} circular alias of 5000"
+    RUBY
+  end
+
   private
 
   def run_parfe(command)

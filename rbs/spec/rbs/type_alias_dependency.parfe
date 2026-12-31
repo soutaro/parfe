@@ -1,0 +1,72 @@
+# shareable_constant_value: literal
+
+module RBS
+  # Finds the type aliases that a type alias is defined by. One that is defined by itself, as both of
+  # `type a = b | nil` and `type b = a`, is an error.
+  class TypeAliasDependency
+    # The original of a name, or the name where nothing has it
+    measure original(names :: Names, name :: TypeName) → TypeName ≜
+      if name ∈ names->originals then names->originals[name] else name
+
+    # The type aliases that a type is made of: itself, or those of the types of a union, an intersection, or an
+    # optional type. Those in another type, as in a tuple or an argument, are not of them: `type a = [a] | nil` is a type.
+    measure parts(names :: Names, ty :: Types::t) → set⟨TypeName⟩ ≜
+      if ty is Types::Alias
+        then {original(names, ty.name)}
+        else if ty is Types::Union ∨ ty is Types::Intersection
+          then parts_of_types(names, ty.types, ty.types.size)
+          else if ty is Types::Optional then parts(names, ty.type) else ∅
+      decreases ty, 0
+
+    # The same of the first `n` types of an array
+    measure parts_of_types(names :: Names, types :: frozen Array⟨Types::t⟩, n :: Integer) → set⟨TypeName⟩ ≜
+      if n ≤ 0 ∨ n > types.size
+        then ∅
+        else parts_of_types(names, types, n - 1) ∪ parts(names, types->elements[n - 1])
+      decreases types, n
+
+    # The type aliases that the type of an alias is made of, where `direct` has those of each alias
+    measure next_of(direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, name :: TypeName) → set⟨TypeName⟩ ≜
+      if name ∈ direct then direct[name]->elements else ∅
+
+    # The type of each alias of the path is made of the next one
+    measure linked(direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, path :: seq⟨TypeName⟩) → bool ≜
+      if path.size ≤ 1
+        then true
+        else linked(direct, path.first(path.size - 1)) ∧
+          path[path.size - 1] ∈ next_of(direct, path[path.size - 2])
+      decreases path.size
+
+    # The path leads from an alias to an alias, which can be the same one, in one step or more
+    measure leads(direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, from :: TypeName, path :: seq⟨TypeName⟩, to :: TypeName) → bool ≜
+      path.size ≥ 2 ∧ path[0] = from ∧ path[path.size - 1] = to ∧ linked(direct, path)
+
+    # The aliases that the type of each alias is made of
+    model direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩
+
+    # The dependencies of the aliases of the types
+    def initialize(types: :: frozen Hash⟨TypeName, Types::t⟩, names: :: Names) → void
+      ensures let after = direct′ in
+        (∀ x ∈ types->entries. x ∈ after) ∧
+        (∀ x ∈ after. x ∈ types->entries ∧ after[x]->elements = parts(names, types->entries[x]))
+
+    # The type aliases that the type is made of
+    def self.direct_dependency(names :: Names, ty :: Types::t) → frozen Set⟨TypeName⟩
+      ensures result->elements = parts(names, ty)
+
+    # The aliases that the type of the alias is made of
+    def direct_dependencies_of(name :: TypeName) → frozen Set⟨TypeName⟩
+      ensures result->elements = next_of(direct, name)
+
+    # The aliases that the alias is defined by, each with a path that leads to it
+    def paths(name :: TypeName) → frozen Hash⟨TypeName, frozen Array⟨TypeName⟩⟩
+      ensures ∀ x ∈ result->entries. leads(direct, name, result->entries[x]->elements, x)
+      ensures ∀ x :: TypeName, path :: seq⟨TypeName⟩.
+        leads(direct, name, path, x) ⇒ x ∈ result->entries
+
+    # A path that leads from the alias to itself, or nil where none does
+    def cycle(name :: TypeName) → frozen Array⟨TypeName⟩?
+      ensures result ≠ nil ⇒ leads(direct, name, result->elements, name)
+      ensures ∀ path :: seq⟨TypeName⟩. leads(direct, name, path, name) ⇒ result ≠ nil
+  end
+end
