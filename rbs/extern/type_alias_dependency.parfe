@@ -12,6 +12,15 @@ extern
         def original(name :: TypeName) → TypeName?
           ensures result = originals[name]
       end
+
+      # The order to read the aliases in. Nothing is said of the ranks, which are read again where they are used.
+      class Ranks
+        # The rank of each alias: that of an alias is above those of the aliases that its type is made of, but for those
+        # of a cycle, which have one rank
+        def self.of(
+          direct :: frozen Hash⟨TypeName, frozen Set⟨TypeName⟩⟩
+        ) → frozen Hash⟨TypeName, Integer⟩
+      end
     end
   end
 end

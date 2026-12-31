@@ -4,39 +4,16 @@ module RBS
   class TypeAliasDependency
     let @direct :: frozen Hash⟨TypeName, frozen Set⟨TypeName⟩⟩
 
+    let @ranking :: Ranking?
+
+    # A cycle that was found, for each alias of it
+    untracked var @cycles :: own Hash⟨TypeName, Cycle⟩
+
     model direct = @direct
 
-    # What each alias of `found`, but those of `before`, is made of is in `found`
-    measure followed(direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, before :: set⟨TypeName⟩, found :: set⟨TypeName⟩) → bool ≜
-      ∀ x ∈ found - before. ∀ y ∈ next_of(direct, x). y ∈ found
+    invariant @ranking ≠ nil ⇒ @ranking.direct = @direct
 
-    # The path of each alias leads to it. The proofs read what a least predicate is only where they need it, and those
-    # of `follow` and `visit` need it in few places: as a measure, they take four times as long.
-    least predicate led(direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, from :: TypeName, found :: map⟨TypeName, frozen Array⟨TypeName⟩⟩)
-      | ∀ x ∈ found. leads(direct, from, found[x]->elements, x) ⟹ led(direct, from, found)
-
-    # What is so of two steps is so of both together
-    lemma onward: ∀ direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, a, b, c :: set⟨TypeName⟩.
-      followed(direct, a, b) ∧ b ⊆ c ∧ followed(direct, b, c) ⇒ followed(direct, a, c)
-    end
-
-    # A path leads to no alias that is not in a set that has what its first alias and those of the set are made of
-    lemma within: ∀ direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, from :: TypeName,
-        path :: seq⟨TypeName⟩, to :: TypeName, all :: set⟨TypeName⟩.
-      (∀ x ∈ next_of(direct, from). x ∈ all) ∧ followed(direct, ∅, all) ⇒
-        leads(direct, from, path, to) ⇒ to ∈ all
-      decreases path.size
-      if leads(direct, from, path, to) ∧ path.size > 2
-        let init = path.first(path.size - 1)
-        let last = path[path.size - 2]
-        assert linked(direct, init) ∧ to ∈ next_of(direct, last)
-        assert leads(direct, from, init, last)
-        assert leads(direct, from, init, last) ⇒ last ∈ all by within(direct, from, init, last, all)
-        show to ∈ all
-      else
-        show leads(direct, from, path, to) ⇒ to ∈ all
-      end
-    end
+    invariant ∀ x ∈ @cycles->entries. @cycles->entries[x].direct = @direct
 
     def initialize(types:, names:)
       let direct = new Hash⟨TypeName, frozen Set⟨TypeName⟩⟩
@@ -53,23 +30,41 @@ module RBS
         i += 1
       end
       @direct = direct
+      @ranking = Ranking.of(@direct)
+      @cycles = new Hash⟨TypeName, Cycle⟩
     end
 
     def direct_dependencies_of(name)
-      @direct[name] || new Set⟨TypeName⟩
+      new Search(direct: @direct).nexts(name)
     end
 
     def paths(name)
-      let found = follow(name, name, [name], {} :: frozen Hash⟨TypeName, frozen Array⟨TypeName⟩⟩)
-      assert leads(direct, name, path, x) ⇒ x ∈ found->entries.keys
-        by within(direct, name, path, x, found->entries.keys)
-      found
+      new Search(direct: @direct).paths(name)
     end
 
     def cycle(name)
+      let ranking = @ranking
+      return nil if ranking && ranking.lowers?(name)
+      let known = @cycles[name]
+      let turned = known ? known.from(name) : nil
+      return turned if turned
       let paths = paths(name)
       assert leads(direct, name, path, name) ⇒ name ∈ paths->entries
-      paths[name]
+      let found = paths[name]
+      keep(new Cycle(direct: @direct, path: found)) if found
+      found
+    end
+
+    # Keeps the cycle for each alias of it
+    private def keep(cycle :: Cycle) → void
+      requires cycle.direct = @direct
+      var i = 0
+      while i < cycle.path.size
+        invariant 0 ≤ i ≤ cycle.path.size
+        decreases cycle.path.size - i
+        @cycles[cycle.path.fetch(i)] = cycle
+        i += 1
+      end
     end
 
     def self.direct_dependency(names, ty)
@@ -98,77 +93,6 @@ module RBS
       ensures   result->elements = parts_of_types(names, types, n)
       return new Set⟨TypeName⟩ if n == 0
       direct_dependencies_in(names, types, n - 1) | direct_dependency(names, types.fetch(n - 1))
-    end
-
-    # `found` with the aliases that `last` is defined by, which the path from `from` leads to
-    private def follow(
-      from :: TypeName,
-      last :: TypeName,
-      path :: frozen Array⟨TypeName⟩,
-      found :: frozen Hash⟨TypeName, frozen Array⟨TypeName⟩⟩
-    ) → frozen Hash⟨TypeName, frozen Array⟨TypeName⟩⟩
-      requires  path.size ≥ 1 ∧ path->elements[0] = from ∧ path->elements[path.size - 1] = last
-      requires  linked(direct, path->elements)
-      requires  led(direct, from, found->entries)
-      decreases direct.keys - found->entries.keys, 1, 0
-      ensures   led(direct, from, result->entries)
-      ensures   found->entries.keys ⊆ result->entries.keys ∧
-        (∀ x ∈ next_of(direct, last). x ∈ result->entries.keys)
-      ensures   followed(direct, found->entries.keys, result->entries.keys)
-      let nexts = direct_dependencies_of(last).to_a.freeze
-      visit_all(from, last, path, nexts, nexts.size, found)
-    end
-
-    # `found` with the first `n` aliases that the type of `last` is made of, and those that they are defined by
-    private def visit_all(
-      from :: TypeName,
-      last :: TypeName,
-      path :: frozen Array⟨TypeName⟩,
-      nexts :: frozen Array⟨TypeName⟩,
-      n :: Integer,
-      found :: frozen Hash⟨TypeName, frozen Array⟨TypeName⟩⟩
-    ) → frozen Hash⟨TypeName, frozen Array⟨TypeName⟩⟩
-      requires  path.size ≥ 1 ∧ path->elements[0] = from ∧ path->elements[path.size - 1] = last
-      requires  linked(direct, path->elements)
-      requires  0 ≤ n ≤ nexts.size ∧
-        (∀ i ∈ 0...nexts.size. nexts->elements[i] ∈ next_of(direct, last))
-      requires  led(direct, from, found->entries)
-      decreases direct.keys - found->entries.keys, 0, n
-      ensures   led(direct, from, result->entries)
-      ensures   found->entries.keys ⊆ result->entries.keys
-      ensures   ∀ i ∈ 0...n. nexts->elements[i] ∈ result->entries.keys
-      ensures   followed(direct, found->entries.keys, result->entries.keys)
-      return found if n == 0
-      let some = visit_all(from, last, path, nexts, n - 1, found)
-      let all = visit(from, last, path, nexts.fetch(n - 1), some)
-      assert followed(direct, found->entries.keys, all->entries.keys)
-        by onward(direct, found->entries.keys, some->entries.keys, all->entries.keys)
-      all
-    end
-
-    # `found` with an alias that the type of `last` is made of, and those that it is defined by
-    private def visit(
-      from :: TypeName,
-      last :: TypeName,
-      path :: frozen Array⟨TypeName⟩,
-      x :: TypeName,
-      found :: frozen Hash⟨TypeName, frozen Array⟨TypeName⟩⟩
-    ) → frozen Hash⟨TypeName, frozen Array⟨TypeName⟩⟩
-      requires  path.size ≥ 1 ∧ path->elements[0] = from ∧ path->elements[path.size - 1] = last
-      requires  linked(direct, path->elements) ∧ x ∈ next_of(direct, last)
-      requires  led(direct, from, found->entries)
-      decreases direct.keys - found->entries.keys, 0, 0
-      ensures   led(direct, from, result->entries)
-      ensures   found->entries.keys ⊆ result->entries.keys ∧ x ∈ result->entries.keys
-      ensures   followed(direct, found->entries.keys, result->entries.keys)
-      return found if found[x]
-      let longer = (path + [x]).freeze
-      assert longer->elements.first(path.size) = path->elements
-      assert leads(direct, from, longer->elements, x)
-      let more = found.dup
-      more[x] = longer
-      return more unless @direct[x]
-      follow(from, x, longer, more)
     end
   end
 end

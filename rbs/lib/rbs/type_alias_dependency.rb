@@ -18,6 +18,41 @@ module RBS
       end
     end
 
+    # The order to read the aliases in, which the port reads again before it uses it: the aliases of a cycle have one
+    # rank, by Kosaraju's algorithm. It keeps a stack of its own, as aliases can be deeper than that of Ruby.
+    class Ranks
+      def self.of(direct)
+        users = direct.transform_values { [] }
+        direct.each { |name, nexts| nexts.each { |x| users[x]&.push(name) } }
+        users_first = []
+        seen = {}
+        direct.each_key { |name| walk(name, direct, seen) { |x| users_first.unshift(x) } }
+        ranks = {}
+        seen = {}
+        users_first.each_with_index { |name, i| walk(name, users, seen) { |x| ranks[x] = -i } }
+        ranks.freeze
+      end
+
+      # Gives each name that is not seen and that `name` leads to, after those that it leads to
+      def self.walk(name, nexts, seen)
+        return if seen[name]
+        seen[name] = true
+        stack = [[name, nexts.fetch(name).to_a.dup]]
+        until stack.empty?
+          current, rest = stack.last
+          if (x = rest.pop)
+            next if seen[x] || !nexts.key?(x)
+            seen[x] = true
+            stack << [x, nexts.fetch(x).to_a.dup]
+          else
+            yield current
+            stack.pop
+          end
+        end
+      end
+      private_class_method :walk
+    end
+
     module Port
       attr_reader :env
 

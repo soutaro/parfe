@@ -70,7 +70,7 @@ A record keeps its fields as an array, `field_list`, each with its key, its type
 
 The calculator of variances walks a type once, and records how each variable occurs as it finds it, with the place of the type that it is at. The specification says how one variable occurs in a type by how it occurs in the parts of the type, without a place, and the proof is that the two are the same.
 
-The dependencies of type aliases are a search of a graph, whose specification says nothing of the search: an alias is defined by those that a path leads to, and each that is found has its path. That nothing is missed is proved by a lemma: a path leads nowhere out of a set that has what each of its aliases is made of.
+The dependencies of type aliases are a search of a graph, whose specification says nothing of the search: an alias is defined by those that a path leads to, and each that is found has its path. That nothing is missed is proved by a lemma: a path leads nowhere out of a set that has what each of its aliases is made of. So that asking about every alias in turn is not slow, the aliases are ranked once, where none is made of one of a higher rank, and one that is made of those of lower ranks only is not defined by itself. The compatibility layer gives the ranks, which the proofs do not trust: the port reads them again, and searches where they are not in order. A cycle that is found is kept for each alias of it, turned to begin with the alias.
 
 What `MethodType#sub` gives is the measure `substituted_method_type` now, which `Overload#sub` says of its method type too.
 
@@ -117,7 +117,7 @@ What `MethodType#sub` gives is the measure `substituted_method_type` now, which 
 - `EnvironmentLoader#libs` makes the set at each call, and a change of it is not one of the loader. `resolve_dependencies`, which `add` of the gem calls, is not there.
 - `VarianceCalculator` counts the block and the type of `self` of a proc type, and the type of `self` of a block, where the gem leaves them: the gem accepts `type a[in T] = ^() { (T) -> void } -> void`, whose `T` is covariant, and the port reports it.
 - `VarianceCalculator::Result#invariant` of a name that is not one of the variables does nothing, as `covariant` and `contravariant` do, where the gem adds the name.
-- `TypeAliasDependency` reads the type aliases of the environment when it is made, and not at the first question. It searches from one alias at each question, where the gem searches from all of them at the first one: the first answer is sooner, and answers for each alias of a long cycle take longer. `build_dependencies` and `transitive_closure` do nothing.
+- `TypeAliasDependency` reads the type aliases of the environment when it is made, and not at the first question. It answers whether an alias is defined by itself without a search from all of the aliases, which the gem does at the first question. `dependencies_of` searches from the alias at each call, so to ask it of every alias takes longer than with the gem, which does so nowhere. `build_dependencies` and `transitive_closure` do nothing.
 
 ## What is not to be ported
 

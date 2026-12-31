@@ -986,6 +986,7 @@ class RBSPortTest < Minitest::Test
       ::tree: of ::d
       ::e: of ::M::c ::a ::b ::d
       true
+      no circular alias of 5000
     OUTPUT
       require "rbs"
 
@@ -1013,6 +1014,16 @@ class RBSPortTest < Minitest::Test
         puts "#{name}: #{"circular, #{cycle.join(" ")}, " if cycle}of #{names.empty? ? "nothing" : names.join(" ")}"
       end
       puts dependency.circular_definition?(RBS::TypeName.parse("::L::c"))
+
+      # Aliases that are deeper than the stack of Ruby
+      signature = (1..5000).map { |i| "type t#{i} = t#{i + 1} | nil\n" }.join + "type t5001 = Integer\n"
+      buffer = RBS::Buffer.new(name: "b.rbs", content: signature)
+      _, directives, declarations = RBS::Parser.parse_signature(buffer)
+      env = RBS::Environment.new
+      env.add_source(RBS::Source::RBS.new(buffer, directives, declarations))
+      dependency = RBS::TypeAliasDependency.new(env: env.resolve_type_names)
+      circular = (1..5000).count { |i| dependency.circular_definition?(RBS::TypeName.parse("::t#{i}")) }
+      puts "#{circular == 0 ? "no" : circular} circular alias of 5000"
     RUBY
   end
 
