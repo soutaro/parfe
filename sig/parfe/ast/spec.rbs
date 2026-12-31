@@ -9,6 +9,7 @@ module Parfe
       type node = Quantifier
         | Sum
         | Range
+        | Every
         | Binary
         | Unary
         | Comparison
@@ -67,7 +68,7 @@ module Parfe
       end
 
       # `i ∈ 0...xs.size` and `x :: Integer ∈ s`. `type` is the type that is written, or nil, and `domain` is a `Range`,
-      # or a term of a sequence, a set, or a map.
+      # or a term of a sequence, a set, or a map, or the `Every` of `y :: node`, whose `type` is nil.
       class Binder < ::Data
         attr_reader name: Symbol
         attr_reader name_location: Location
@@ -102,6 +103,16 @@ module Parfe
         def self.new: (left: node, right: node, exclude_end: bool, location: Location) -> Range
 
         def with: (?left: node, ?right: node, ?exclude_end: bool, ?location: Location) -> self
+      end
+
+      # Every value of the type, of `y :: node` in the binders of `∃ y :: node. φ`
+      class Every < ::Data
+        attr_reader type: Types::node
+        attr_reader location: Location
+
+        def self.new: (type: Types::node, location: Location) -> Every
+
+        def with: (?type: Types::node, ?location: Location) -> self
       end
 
       # `a ⇔ b`, `a ⇒ b`, `a ∨ b`, `a ∧ b`, `a + b`, `s ∪ t`, `x ∈ s`, `s ⊆ t`. `operator` is the Unicode symbol:

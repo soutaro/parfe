@@ -124,6 +124,7 @@ module Parfe
       | LemmaNode
       | LemmaParameterNode
       | ProofLetNode
+      | ProofWitnessNode
       | ProofIfNode
       | ProofCaseNode
       | ProofWhenNode
@@ -152,7 +153,12 @@ module Parfe
       | CallsNode
 
     # A statement of the proof of a lemma
-    type proof_statement = AssertNode | ShowNode | ProofLetNode | ProofIfNode | ProofCaseNode
+    type proof_statement = AssertNode
+      | ShowNode
+      | ProofLetNode
+      | ProofWitnessNode
+      | ProofIfNode
+      | ProofCaseNode
 
     # The whole file
     class ProgramNode < Data
@@ -2105,6 +2111,33 @@ module Parfe
         ?name: Symbol,
         ?name_location: Location,
         ?value: Spec::node,
+        ?location: Location
+      ) -> self
+    end
+
+    # `let y :: node where above(x, y) ∧ parent(y, z)` in the body of a lemma: a value of the type that the formula holds
+    # of, which is proved to be, with its name in the formula and in the statements after it, as that of a
+    # `ProofLetNode`
+    class ProofWitnessNode < Data
+      attr_reader name: Symbol
+      attr_reader name_location: Location
+      attr_reader type: Types::node
+      attr_reader formula: Spec::node
+      attr_reader location: Location
+
+      def self.new: (
+        name: Symbol,
+        name_location: Location,
+        type: Types::node,
+        formula: Spec::node,
+        location: Location
+      ) -> ProofWitnessNode
+
+      def with: (
+        ?name: Symbol,
+        ?name_location: Location,
+        ?type: Types::node,
+        ?formula: Spec::node,
         ?location: Location
       ) -> self
     end

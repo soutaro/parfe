@@ -812,6 +812,12 @@ module Parfe
     ::Parfe::AST::ProofLetNode = ::Data.define(:name, :name_location, :value, :location); class ::Parfe::AST::ProofLetNode
     end
 
+    # `let y :: node where above(x, y) ∧ parent(y, z)` in the body of a lemma: a value of the type that the formula holds
+    # of, which is proved to be, with its name in the formula and in the statements after it, as that of a
+    # `ProofLetNode`
+    ::Parfe::AST::ProofWitnessNode = ::Data.define(:name, :name_location, :type, :formula, :location); class ::Parfe::AST::ProofWitnessNode
+    end
+
     # `if φ … else … end` in the body of a lemma: the statements of each case, with the formula or its negation.
     # `else_body` is empty without `else`, and an `elsif` is a `ProofIfNode` in it.
     ::Parfe::AST::ProofIfNode = ::Data.define(:condition, :then_body, :else_body, :location); class ::Parfe::AST::ProofIfNode; def initialize(condition:, then_body:, else_body:, location:) = super(condition: condition, then_body: then_body.freeze, else_body: else_body.freeze, location: location)

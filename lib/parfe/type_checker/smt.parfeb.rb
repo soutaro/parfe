@@ -63,7 +63,8 @@ module Parfe
       # `:forall` or `:exists`, and `variable` is the `Name` of the number in `body`, which is of the sort `Int`. Of a
       # set, `set` is its members, of the sort `(Array Value Bool)`, and the variable is of the sort `Value`, without
       # `low` and `high`: `∀ x. (select set x) ⇒ body`. A query is written without it, with the numbers and the values
-      # that it has for the variable, so Z3 does not read it.
+      # that it has for the variable, so Z3 does not read it. Of every value, whose variable is of the sort `Value`, it
+      # has no `low`, `high`, or `set`: `body` says of which values it is.
       ::Parfe::TypeChecker::SMT::Quantifier = ::Data.define(:kind, :variable, :low, :high, :body, :set); class ::Parfe::TypeChecker::SMT::Quantifier; def initialize(kind:, variable:, low: nil, high: nil, body:, set: nil) = super(kind: kind, variable: variable, low: low, high: high, body: body, set: set)
 
 
@@ -72,6 +73,11 @@ module Parfe
 
 
 
+
+        # Whether it is of every value
+        def every?
+          low.nil? && high.nil? && set.nil?
+        end
 
         def to_s
           ::Parfe::TypeChecker::SMT.text_of_term(self)
@@ -548,6 +554,19 @@ module Parfe
           subject.arguments.any? { |argument| quantified?(argument) }
         when ::Parfe::TypeChecker::SMT::Sum
           quantified?(subject.sequence) || quantified?(subject.body)
+        else
+          false
+        end
+      end
+
+      # Whether the term has a quantifier of every value
+      def self.chosen?(subject)
+
+        case subject
+        when ::Parfe::TypeChecker::SMT::Quantifier
+          subject.every? || chosen?(subject.body)
+        when ::Parfe::TypeChecker::SMT::Apply
+          subject.arguments.any? { |argument| chosen?(argument) }
         else
           false
         end

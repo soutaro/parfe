@@ -20,12 +20,16 @@ module Parfe
       end
 
       # `i ∈ 0...xs.size` and `x :: Integer ∈ s`. `type` is the type that is written, or nil, and `domain` is a `Range`,
-      # or a term of a sequence, a set, or a map.
+      # or a term of a sequence, a set, or a map, or the `Every` of `y :: node`, whose `type` is nil.
       ::Parfe::AST::Spec::Binder = ::Data.define(:name, :name_location, :type, :domain, :location); class ::Parfe::AST::Spec::Binder; def initialize(name:, name_location:, type: nil, domain:, location:) = super(name: name, name_location: name_location, type: type, domain: domain, location: location)
       end
 
       # `0...xs.size` in a binder
       ::Parfe::AST::Spec::Range = ::Data.define(:left, :right, :exclude_end, :location); class ::Parfe::AST::Spec::Range
+      end
+
+      # Every value of the type, of `y :: node` in the binders of `∃ y :: node. φ`
+      ::Parfe::AST::Spec::Every = ::Data.define(:type, :location); class ::Parfe::AST::Spec::Every
       end
 
       # `a ⇔ b`, `a ⇒ b`, `a ∨ b`, `a ∧ b`, `a + b`, `s ∪ t`, `x ∈ s`, `s ⊆ t`. `operator` is the Unicode symbol:

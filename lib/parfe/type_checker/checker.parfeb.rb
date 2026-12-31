@@ -615,7 +615,7 @@ module Parfe
               end
               if declared.is_a?(::Parfe::TypeChecker::Types::Refinement)
                 error("a call knows the postcondition of the values of the type that it has: write the condition of `#{variable.name}` on the left of `⇒`", written.location)
-              elsif !changeless?(declared, [].freeze, ::Parfe::TypeChecker::Checker::DEPTH)
+              elsif !@verifier.changeless?(declared, [].freeze, ::Parfe::TypeChecker::Checker::DEPTH)
                 error(
                   "`#{variable.name}` is `#{declared}`, whose objects can change: a variable of `∀` of a postcondition is of the values that do not change, as those of a `data` whose fields are such values",
                   written.location
@@ -629,46 +629,6 @@ module Parfe
           end
         end
         (variables.dup.freeze).freeze
-      end
-
-      # Whether the values of the type are the same in every state: nil, the booleans, the numbers, the symbols, the
-      # values of the specifications, the frozen collections of such values, and the values of a `data` whose fields
-      # are of such types. `seen` are the `data` that are being read, which have their own values in their fields.
-      private def changeless?(subject, seen, depth); seen.freeze
-
-        if depth <= 0
-          return false
-        end
-        case subject
-        when ::Parfe::TypeChecker::Types::Nil, ::Parfe::TypeChecker::Types::Bool, ::Parfe::TypeChecker::Types::Literal
-          true
-        when ::Parfe::TypeChecker::Types::Alias
-          changeless?(@definitions.expand(subject), seen, depth - 1)
-        when ::Parfe::TypeChecker::Types::Union
-          subject.types.all? { |member| changeless?(member, seen, depth - 1) }
-        when ::Parfe::TypeChecker::Types::Tuple
-          subject.types.all? { |member| changeless?(member, seen, depth - 1) }
-        when ::Parfe::TypeChecker::Types::Refinement
-          changeless?(subject.base, seen, depth - 1)
-        when ::Parfe::TypeChecker::Types::ClassInstance
-          name = subject.name
-          definition = @definitions.class_definition(name)
-          if [[:Integer].freeze, [:Float].freeze, [:Symbol].freeze, [:NilClass].freeze, [:TrueClass].freeze, [:FalseClass].freeze].freeze.include?(name)
-            true
-          elsif [[:seq].freeze, [:text].freeze, [:map].freeze, [:set].freeze].freeze.include?(name)
-            subject.arguments.all? { |argument| changeless?(argument, seen, depth - 1) }
-          elsif definition && definition.kind == :data
-            seen.include?(name) ||
-              (subject.arguments.all? { |argument| changeless?(argument, seen, depth - 1) } &&
-                definition.fields.all? { |field| changeless?(field.type, (seen + [name].freeze).freeze, depth - 1) })
-          elsif subject.ownership == :frozen || subject.ownership == :freezing
-            [[:Array].freeze, [:Hash].freeze, [:Set].freeze, [:String].freeze].freeze.include?(name) && subject.arguments.all? { |argument| changeless?(argument, seen, depth - 1) }
-          else
-            false
-          end
-        else
-          false
-        end
       end
 
       # The values that a call has, of which it knows a postcondition with `∀`: the object and the arguments of the
@@ -713,7 +673,7 @@ module Parfe
           extended = ::Array.new()
           scopes.each do |inner|
             candidates.each do |candidate|
-              if declared && extended.size < ::Parfe::TypeChecker::Checker::UNIVERSAL_LIMIT && changeless?(declared, [].freeze, ::Parfe::TypeChecker::Checker::DEPTH) && @subtyping.subtype?(candidate.type, declared)
+              if declared && extended.size < ::Parfe::TypeChecker::Checker::UNIVERSAL_LIMIT && @verifier.changeless?(declared, [].freeze, ::Parfe::TypeChecker::Checker::DEPTH) && @subtyping.subtype?(candidate.type, declared)
                 extended << inner.with(variables: inner.variables.merge({ variable.name => candidate }.freeze))
               end
             end
