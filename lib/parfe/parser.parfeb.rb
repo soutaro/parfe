@@ -4831,7 +4831,8 @@ module Parfe
       ::Parfe::AST::ShowNode.new(formula: formula, lemma: lemma_use, location: location_from(start))
     end
 
-    # `let full = placed(d, a, n)`, a name of a term for the statements after it
+    # `let full = placed(d, a, n)`, a name of a term for the statements after it, and `let y :: node where φ`, a name of
+    # a value that the formula holds of
     private def parse_proof_let
 
 
@@ -4840,6 +4841,21 @@ module Parfe
       start = peek.location.start_pos
       advance(:expr_end)
       name = expect(:identifier, :spec)
+      if peek.type == :annotation
+        advance(:type)
+        ty = parse_type
+        switch_mode(:expr_end)
+        unless peek.type == :where
+          raise expected("`where` and what holds of `#{name.value}`")
+        end
+        advance(:spec)
+        skip_spec_newlines
+        formula = parse_formula
+        switch_mode(:expr_end)
+        return ::Parfe::AST::ProofWitnessNode.new(
+          name: name.value.to_sym, name_location: name.location, type: ty, formula: formula, location: location_from(start)
+        )
+      end
       expect(:"=", :spec)
       skip_spec_newlines
       value = parse_term
@@ -5496,7 +5512,7 @@ module Parfe
       start = peek.location.start_pos
       kind = (advance(:spec).type == :"∀" ? :forall : :exists)
       open_scope(false)
-      binders = parse_binders
+      binders = parse_binders(kind == :exists)
       body = parse_formula
       close_scope
       ::Parfe::AST::Spec::Quantifier.new(kind: kind, binders: binders, body: body, location: location_from(start))
@@ -5511,7 +5527,7 @@ module Parfe
       start = peek.location.start_pos
       advance(:spec)
       open_scope(false)
-      binders = parse_binders
+      binders = parse_binders(false)
       body = parse_formula
       close_scope
       ::Parfe::AST::Spec::Sum.new(binders: binders, body: body, location: location_from(start))
@@ -5539,20 +5555,56 @@ module Parfe
       ty
     end
 
-    # `i ∈ 0...n, x :: Integer ∈ s. `, whose names are declared in the scope
-    private def parse_binders
+    # `i ∈ 0...n, x :: Integer ∈ s. `, whose names are declared in the scope, and `y :: node. ` too where `every` is
+    # true, of every value of the type
+    private def parse_binders(every)
 
 
 
 
       binders = ::Array.new()
+      # The variables that are written before one type, as `x` of `∃ x, y :: node.`
+      untyped = [].freeze
       _remaining_before_loop = remaining
       while true
 
 
         start = peek.location.start_pos
         name = expect(:identifier, :spec)
-        ty = parse_binder_type
+        if every && accept(:",", :spec)
+          untyped = (untyped + [name].freeze).freeze
+          next
+        end
+        unless untyped.empty? || peek.type == :annotation
+          raise expected("`::` and the type of the variables".freeze)
+        end
+        ty = nil
+        if every && peek.type == :annotation
+          advance(:type)
+          written = parse_type
+          switch_mode(:spec)
+          if peek.type == :"." || peek.type == :","
+            values = ::Parfe::AST::Spec::Every.new(type: written, location: written.location)
+            untyped.each do |token|
+              declare(token.value.to_sym)
+              binders << ::Parfe::AST::Spec::Binder.new(name: token.value.to_sym, name_location: token.location, type: nil, domain: values, location: token.location)
+            end
+            untyped = [].freeze
+            declare(name.value.to_sym)
+            binders << ::Parfe::AST::Spec::Binder.new(name: name.value.to_sym, name_location: name.location, type: nil, domain: values, location: location_from(start))
+            unless accept(:",", :spec)
+              break
+            end
+            next
+          end
+          ty = written
+          unless untyped.empty? && (peek.type == :"∈" || peek.type == :in)
+            raise expected(untyped.empty? ? "`∈`, or `.` and a space".freeze : "`.` and a space after the variables".freeze)
+          end
+          advance(:spec)
+        else
+          ty = parse_binder_type
+        end
         domain_start = peek.location.start_pos
         domain = parse_term
         if peek.type == :"..." || peek.type == :".."
@@ -5570,7 +5622,8 @@ module Parfe
         raise expected("`.` and a space after the binders".freeze)
       end
       advance_operator
-      binders
+      # The variable is read in a block, so it is not new there
+      binders.dup
     end
 
     # `if φ then a else b`. The branch after `else` extends as far as it can.

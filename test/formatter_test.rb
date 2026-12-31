@@ -1180,6 +1180,36 @@ class FormatterTest < Minitest::Test
     INPUT
   end
 
+  # The variables of `∃` that are written before one type stay so, and `let` of a proof has the type of the value it names
+  def test_witnesses
+    assert_format(<<~PARFE, <<~INPUT)
+      least predicate above(x :: node, z :: node)
+        | ∃ y :: node. above(x, y) ∧ parent(y, z) ⟹ above(x, z)
+        | ∃ y, w :: node, n :: Integer, m ∈ s. parent(x, y) ∧ parent(y, w) ⟹ above(x, w)
+        | ∃ first_parent, second_parent :: node.
+            parent(x, first_parent) ∧ parent(first_parent, second_parent) ∧ parent(second_parent, z) ⟹
+          above(x, z)
+
+      lemma top: ∀ x, z :: node. above(x, z) ⇒ x ≠ z
+        # Between
+        let y :: node where above(x, y) ∧ parent(y, z) # the parent
+        show x ≠ z
+      end
+    PARFE
+      least predicate above(x :: node, z :: node)
+        | ∃ y :: node. above(x, y) ∧ parent(y, z)⟹above(x, z)
+        | ∃ y ,w  ::  node,n :: Integer, m ∈ s. parent(x, y) ∧ parent(y, w) ⟹ above(x, w)
+        | ∃ first_parent, second_parent :: node. parent(x, first_parent) ∧ parent(first_parent, second_parent) ∧ parent(second_parent, z) ⟹ above(x, z)
+
+      lemma top: ∀ x, z :: node. above(x, z) ⇒ x ≠ z
+        # Between
+        let   y :: node   where
+          above(x, y)∧parent(y, z) # the parent
+        show x ≠ z
+      end
+    INPUT
+  end
+
   # A lemma has `decreases` after its statement, and the statements of its proof
   def test_lemmas
     assert_format(<<~PARFE, <<~INPUT)

@@ -40,7 +40,8 @@ module Parfe
       # for a measure of `bool`, whose `body` is a formula, and `Value` for the others, `type` is the type of the
       # values of the others, and `decreases` the integers of its `decreases`, of the sort `Int`, or nil. `link` is
       # the function of a least predicate whose derivations of a height the function is, of its arguments after the
-      # height, which it implies, or nil.
+      # height, which it implies, or nil. `choosing` is whether the body has a quantifier of every value, as
+      # `∃ y :: node. φ` of a rule.
       data Function(
         name :: frozen String,
         parameters :: frozen Array⟨frozen String⟩,
@@ -48,7 +49,8 @@ module Parfe
         sort :: frozen String,
         type :: Types::ty,
         decreases :: frozen Array⟨SMT::term⟩ | nil,
-        link = nil :: frozen String | nil
+        link = nil :: frozen String | nil,
+        choosing = false :: bool
       )
       end
 
@@ -128,7 +130,7 @@ module Parfe
           let body = rename(template.body, names)
           @functions[name] = new Function(
             name: name, parameters: template.parameters, body: body, sort: template.sort, type: template.type, decreases: template.decreases,
-            link: template.link
+            link: template.link, choosing: SMT.chosen?(body)
           )
         end
         let named = new Hash⟨frozen Array⟨Symbol⟩, frozen String⟩()
@@ -193,8 +195,12 @@ module Parfe
       end
 
       # What the functions are of the calls of the term that are not in `defined` yet, except the functions of
-      # `ending`: their terms, whose calls are not unfolded, of a term that a quantifier writes for an element
-      def unfold(term :: SMT::term, ending :: view Array⟨frozen String⟩, defined :: view Hash⟨frozen String, bool⟩) → Unfolded
+      # `ending`: their terms, whose calls are not unfolded, of a term that a quantifier writes for an element.
+      #
+      # A term with `∃ y :: node. φ` gives a new value where the call holds, whose calls would give others: so a query is
+      # given that the call holds where the term does, and not what the term is where the call holds. Of a term that a
+      # quantifier of every value writes, `chosen`, it is given neither, as each value would ask for all the others.
+      def unfold(term :: SMT::term, ending :: view Array⟨frozen String⟩, defined :: view Hash⟨frozen String, bool⟩, chosen :: bool) → Unfolded
         let facts = new Array⟨SMT::term⟩()
         let added = new Hash⟨frozen String, bool⟩()
         let origins = new Array⟨[frozen String, frozen String]⟩()
@@ -204,10 +210,13 @@ module Parfe
             next
           end
           added[key] = true
-          let definition = definition(call)
-          origins.concat(definition.origins)
-          facts << definition.term
           let function = @functions.fetch(call.function)
+          unless function.choosing && chosen
+            let definition = definition(call)
+            let whole = definition.term
+            origins.concat(definition.origins)
+            facts << (function.choosing && whole.is_a?(SMT::Apply) && whole.function == "=" ? SMT.implication(whole.arguments.fetch(1), whole.arguments.fetch(0)) : whole)
+          end
           let link = function.link
           if link
             facts << linked(link, function, call)
@@ -636,6 +645,30 @@ module Parfe
       # with `?`
       private def bound?(subject :: SMT::Apply) → bool
         SMT.bound?(subject)
+      end
+
+      # The term with the calls of the functions made calls of the ones that `names` has for them, of the height and the
+      # same arguments
+      def self.lowered(subject :: SMT::term, names :: view Hash⟨frozen String, frozen String⟩, height :: SMT::term) → SMT::term
+        decreases subject
+        case subject
+        when SMT::Apply
+          let arguments = subject.arguments.map { |argument| lowered(argument, names, height) }
+          let name = names[subject.function]
+          name ? SMT.apply(name, [height] + arguments) : SMT.apply(subject.function, arguments)
+        when SMT::Quantifier
+          let low = subject.low
+          let high = subject.high
+          let set = subject.set
+          subject.with(
+            low: low ? lowered(low, names, height) : nil, high: high ? lowered(high, names, height) : nil,
+            set: set ? lowered(set, names, height) : nil, body: lowered(subject.body, names, height)
+          )
+        when SMT::Sum
+          subject.with(sequence: lowered(subject.sequence, names, height), body: lowered(subject.body, names, height))
+        else
+          subject
+        end
       end
 
       # The term with the names of the functions for the placeholders

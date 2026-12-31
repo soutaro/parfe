@@ -17842,7 +17842,7 @@ class TypeCheckerTest < Minitest::Test
         "49:5: a rule of `negated` reads `negated` in `⇔` or in the condition of `if`, where it holds and does not: a rule derives what holds from what holds",
         "50:8: a rule of `negated` reads `negated` in `⇔` or in the condition of `if`, where it holds and does not: a rule derives what holds from what holds",
         "51:5: a rule of `negated` reads `negated` in a term: a rule derives what holds from what holds",
-        "55:19: `k` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`: a name that only a premise reads, which would be a witness, is not supported yet",
+        "55:19: `k` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`: write `∃ k :: T.` before the premises that read another value",
         "60:16: `mixed` and `size_of` call each other: a least predicate or function and a measure do not call each other",
         "64:18: `all_of` reads `all_of` in a quantifier, a sum, or a comprehension, which is not supported yet",
         "67:4: `arity` takes 1 argument"
@@ -17915,6 +17915,247 @@ class TypeCheckerTest < Minitest::Test
 
         least predicate arity(n :: Integer)
           | arity(n, n)
+      PARFE
+    )
+  end
+
+  # The ancestors of a class, as those of `AncestorGraph` of rbs: a parent is an ancestor, and a parent of an ancestor is
+  # an ancestor. `∃ y :: node.` names the ancestor between the two, which the conclusion of the rule does not have, and
+  # `let y :: node where φ` gives it a name in a proof.
+  def test_rules_with_witnesses
+    assert_errors(
+      [
+        "36:6: the proof of `only_parents` does not show `z ∈ linked(parents, x)`, when ancestor(parents, x, z) = true",
+        "41:6: the proof of `no_cycle` does not show `¬ancestor(parents, x, x)`, when ancestor(parents, x, x) = true",
+        "49:4: `decreases ancestor(parents, x, z)` of `itself` does not decrease at `by itself(parents, x, z)`, when ancestor(parents, x, z) = true",
+        "57:2: cannot prove that there is `y` with `ancestor(parents, y, x)`, when ancestor(parents, x, z) = true",
+        "95:4: the postcondition `x ∈ result->elements ⇔ ancestor(parents->entries, node, x)` of `parents_only` does not hold, when ancestor(parents->entries, node, x) = true"
+      ],
+      <<~PARFE
+        data ClassNode(name :: Symbol)
+        end
+
+        data SingletonNode(name :: Symbol)
+        end
+
+        type node = ClassNode | SingletonNode
+
+        measure linked(links :: map⟨node, frozen Set⟨node⟩⟩, from :: node) → set⟨node⟩ ≜
+          if from ∈ links then links[from]->elements else ∅
+
+        least predicate ancestor(parents :: map⟨node, frozen Set⟨node⟩⟩, x :: node, z :: node)
+          | z ∈ linked(parents, x) ⟹ ancestor(parents, x, z)
+          | ∃ y :: node. ancestor(parents, x, y) ∧ z ∈ linked(parents, y) ⟹ ancestor(parents, x, z)
+
+        # A set that has the parents of the node, and of each of its own, has the ancestors
+        lemma within: ∀ parents :: map⟨node, frozen Set⟨node⟩⟩, x, z :: node, all :: set⟨node⟩.
+          ancestor(parents, x, z) ∧ (∀ y ∈ linked(parents, x). y ∈ all) ∧ (∀ y ∈ all. ∀ z ∈ linked(parents, y). z ∈ all) ⇒ z ∈ all
+          decreases ancestor(parents, x, z)
+          if z ∈ linked(parents, x)
+            show z ∈ all
+          else
+            let y :: node where ancestor(parents, x, y) ∧ z ∈ linked(parents, y)
+            assert y ∈ all by within(parents, x, y, all)
+            show z ∈ all
+          end
+        end
+
+        lemma grandparent: ∀ parents :: map⟨node, frozen Set⟨node⟩⟩, x, y, z :: node.
+          y ∈ linked(parents, x) ∧ z ∈ linked(parents, y) ⇒ ancestor(parents, x, z)
+          assert ancestor(parents, x, y)
+          show ancestor(parents, x, z)
+        end
+
+        # An ancestor can be one of an ancestor
+        lemma only_parents: ∀ parents :: map⟨node, frozen Set⟨node⟩⟩, x, z :: node.
+          ancestor(parents, x, z) ⇒ z ∈ linked(parents, x)
+        end
+
+        # The links can have cycles
+        lemma no_cycle: ∀ parents :: map⟨node, frozen Set⟨node⟩⟩, x :: node. ¬ancestor(parents, x, x)
+        end
+
+        lemma itself: ∀ parents :: map⟨node, frozen Set⟨node⟩⟩, x, z :: node.
+          ancestor(parents, x, z) ⇒ z ∈ linked(parents, x)
+          decreases ancestor(parents, x, z)
+          if z ∉ linked(parents, x)
+            let y :: node where ancestor(parents, x, y) ∧ z ∈ linked(parents, y)
+            show false by itself(parents, x, z)
+          else
+            show z ∈ linked(parents, x)
+          end
+        end
+
+        lemma no_witness: ∀ parents :: map⟨node, frozen Set⟨node⟩⟩, x, z :: node.
+          ancestor(parents, x, z) ⇒ false
+          let y :: node where ancestor(parents, y, x)
+          show false
+        end
+
+        lemma covered: ∀ parents :: map⟨node, frozen Set⟨node⟩⟩, x, z :: node, all :: set⟨node⟩.
+          (∀ y ∈ linked(parents, x). y ∈ all) ∧ (∀ y ∈ all. ∀ z ∈ linked(parents, y). z ∈ all) ⇒
+            (ancestor(parents, x, z) ⇒ z ∈ all)
+          if ancestor(parents, x, z)
+            show z ∈ all by within(parents, x, z, all)
+          else
+            show ¬ancestor(parents, x, z)
+          end
+        end
+
+        module Graph
+          # The ancestors of a node whose parents have no parents
+          def self.shallow(parents :: frozen Hash⟨node, frozen Set⟨node⟩⟩, node :: node) → frozen Set⟨node⟩
+            requires ∀ y ∈ linked(parents->entries, node). linked(parents->entries, y) = ∅
+            ensures ∀ x :: node. x ∈ result->elements ⇔ ancestor(parents->entries, node, x)
+            let found = parents[node]
+            if found
+              assert (ancestor(parents->entries, node, x) ⇒ x ∈ found->elements)
+                by covered(parents->entries, node, x, found->elements)
+              found
+            else
+              let none = (new Set⟨node⟩).freeze
+              assert (ancestor(parents->entries, node, x) ⇒ x ∈ none->elements)
+                by covered(parents->entries, node, x, none->elements)
+              none
+            end
+          end
+
+          # The parents only
+          def self.parents_only(
+            parents :: frozen Hash⟨node, frozen Set⟨node⟩⟩,
+            node :: node
+          ) → frozen Set⟨node⟩
+            ensures ∀ x :: node. x ∈ result->elements ⇔ ancestor(parents->entries, node, x)
+            parents[node] || (new Set⟨node⟩).freeze
+          end
+        end
+      PARFE
+    )
+  end
+
+  # The predicates that call each other through values that `∃` names, more than one value, and values that a proof gives
+  # by the parameters of a lemma, which is the rule
+  def test_witnesses_of_integers
+    assert_errors(
+      [
+        "29:2: the precondition `odd(n)` of `odd_wrong` does not hold, when n = 1, odd(n) = true, y = 0",
+        "29:2: `decreases odd(n)` of `odd_wrong` does not decrease at `by odd_wrong(y)`, when n = 1, odd(n) = true, y = 0",
+        "29:2: cannot prove `y % 2 = 1` by `odd_wrong(y)`, when n = 1, odd(n) = true, y = 0",
+        "30:2: cannot prove `n % 2 = 0`, when n = 1, odd(n) = true, y = 0",
+        "39:6: the proof of `far` does not show `n + 3 < m`, when n = -1, m = 2, between(n, m) = true",
+        "56:2: this rule and the one on line 55 can give `overlapping` two values of the same arguments, when n = 0"
+      ],
+      <<~PARFE
+        least predicate even(n :: Integer)
+          | even(0)
+          | ∃ y :: Integer. odd(y) ∧ n = y + 1 ⟹ even(n)
+
+        least predicate odd(n :: Integer)
+          | ∃ y :: Integer. even(y) ∧ n = y + 1 ⟹ odd(n)
+
+        lemma even_mod: ∀ n :: Integer. even(n) ⇒ n % 2 = 0
+          decreases even(n)
+          if n = 0
+            show n % 2 = 0
+          else
+            let y :: Integer where odd(y) ∧ n = y + 1
+            assert y % 2 = 1 by odd_mod(y)
+            show n % 2 = 0
+          end
+        end
+
+        lemma odd_mod: ∀ n :: Integer. odd(n) ⇒ n % 2 = 1
+          decreases odd(n)
+          let y :: Integer where even(y) ∧ n = y + 1
+          assert y % 2 = 0 by even_mod(y)
+          show n % 2 = 1
+        end
+
+        lemma odd_wrong: ∀ n :: Integer. odd(n) ⇒ n % 2 = 0
+          decreases odd(n)
+          let y :: Integer where even(y) ∧ n = y + 1
+          assert y % 2 = 1 by odd_wrong(y)
+          show n % 2 = 0
+        end
+
+        least predicate between(n :: Integer, m :: Integer)
+          | ∃ y :: Integer, z :: Integer. n < y ∧ y < z ∧ z < m ⟹ between(n, m)
+
+        lemma apart: ∀ n, m :: Integer. between(n, m) ⇒ n + 2 < m
+        end
+
+        lemma far: ∀ n, m :: Integer. between(n, m) ⇒ n + 3 < m
+        end
+
+        lemma between_by: ∀ n, y, z, m :: Integer. n < y ∧ y < z ∧ z < m ⇒ between(n, m)
+        end
+
+        lemma between_one_and_four: between(1, 4)
+          show between(1, 4) by between_by(1, 2, 3, 4)
+        end
+
+        # A function whose rules are apart by the value that each has
+        least function half(n :: Integer) → Integer?
+          | ∃ y :: Integer. y + y = n ⟹ half(n) = 1
+          | ∃ y :: Integer. y + y + 1 = n ⟹ half(n) = 2
+
+        least function overlapping(n :: Integer) → Integer?
+          | ∃ y :: Integer. y + y = n ⟹ overlapping(n) = 1
+          | ∃ y :: Integer. y + y + y = n ⟹ overlapping(n) = 2
+      PARFE
+    )
+  end
+
+  # `∃` of the values of a type is of the premises of a rule, of a type whose values do not change
+  def test_places_of_witnesses
+    place = "`∃` of the values of a type is of the premises of a rule of a least predicate or function, as `| ∃ y :: node. above(x, y) ∧ parent(y, z) ⟹ above(x, z)`"
+    assert_errors(
+      [
+        "1:46: #{place}",
+        "4:42: #{place}",
+        "9:13: #{place}",
+        "10:12: #{place}",
+        "11:11: #{place}",
+        "17:8: `y` is already a name of the rule, whose value is not the one of `∃`: write another name",
+        "20:13: `y` is `Array⟨Integer⟩`, whose objects can change: a variable of `∃` is of the values that do not change, as those of a `data` whose fields are such values",
+        "23:25: a rule of `negated` reads `negated` where it does not hold, as under `¬` or on the left of `⇒`: a rule derives what holds from what holds",
+        "26:39: `each` reads `each` in a quantifier, a sum, or a comprehension, which is not supported yet",
+        "29:43: `y` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`",
+        "32:32: `called` reads `called` in a quantifier, a sum, or a comprehension, which is not supported yet"
+      ],
+      <<~PARFE
+        measure above_zero(n :: Integer) → bool ≜ ∃ y :: Integer. 0 < y ∧ y < n
+
+
+        lemma larger: ∀ n :: Integer. n = n ⇒ ∃ y :: Integer. n < y
+        end
+
+        class Places
+          def place(n :: Integer) → void
+            requires ∃ y :: Integer. y > n
+            ensures ∃ y :: Integer. y > n
+            check! ∃ y :: Integer. y > n
+          end
+        end
+
+        # `y` of the conclusion is not the one of `∃`
+        least predicate conclusion(n :: Integer)
+          | ∃ y :: Integer. y > 0 ⟹ conclusion(y)
+
+        least predicate array(n :: Integer)
+          | ∃ y :: Array⟨Integer⟩. y->elements.size = n ⟹ array(n)
+
+        least predicate negated(n :: Integer)
+          | ¬(∃ y :: Integer. negated(y)) ⟹ negated(n)
+
+        least predicate each(n :: Integer)
+          | ∀ i ∈ 0...n. ∃ y :: Integer. each(y) ⟹ each(n)
+
+        least function given(n :: Integer) → Integer?
+          | ∃ y :: Integer. y > n ⟹ given(n) = y
+
+        least function called(n :: Integer) → Integer?
+          | ∃ y :: Integer. y > n ∧ called(y) = 1 ⟹ called(n) = 1
       PARFE
     )
   end

@@ -12,10 +12,13 @@ module Parfe
 
 
 
+      # What is around a call: no quantifier, sum, or comprehension, `∃` only, or another of them
+
+
       # A call of a measure of the group in the term of a measure: `node` is the `Spec::Call`, or the `Spec::Variable` of
       # a measure without parameters. `conditions` are the `Condition`s where it is called, `lets` the `Spec::Let`s
-      # around it, outermost first, and `quantified` is whether a quantifier, a sum, or a comprehension is around it.
-      ::Parfe::TypeChecker::MeasureCalls::Site = ::Data.define(:callee, :node, :conditions, :lets, :quantified); class ::Parfe::TypeChecker::MeasureCalls::Site; def initialize(callee:, node:, conditions:, lets:, quantified:) = super(callee: callee, node: node, conditions: conditions.freeze, lets: lets.freeze, quantified: quantified)
+      # around it, outermost first, and `within` is what is around it of the quantifiers, the sums, and the comprehensions.
+      ::Parfe::TypeChecker::MeasureCalls::Site = ::Data.define(:callee, :node, :conditions, :lets, :within); class ::Parfe::TypeChecker::MeasureCalls::Site; def initialize(callee:, node:, conditions:, lets:, within:) = super(callee: callee, node: node, conditions: conditions.freeze, lets: lets.freeze, within: within)
 
 
 
@@ -61,7 +64,7 @@ module Parfe
       # The calls of the measures in the terms, which are written in the measure
       def calls(terms, definition)
         found = ::Array.new()
-        terms.each { |term| walk(term, definition, bound_names(definition), [].freeze, [].freeze, false, found) }
+        terms.each { |term| walk(term, definition, bound_names(definition), [].freeze, [].freeze, :nothing, found) }
         # The variable is read in a block, so it is not new there
         found.dup
       end
@@ -122,14 +125,14 @@ module Parfe
 
         rules = definition.node.rules
         unless rules
-          walk(definition.node.body, definition, bound_names(definition), [].freeze, [].freeze, false, found)
+          walk(definition.node.body, definition, bound_names(definition), [].freeze, [].freeze, :nothing, found)
           return
         end
         rules.each do |rule|
           bound = ::Parfe::TypeChecker::MeasureCalls.rule_variables(rule)
-          rule.conclusion.arguments.each { |argument| walk(argument, definition, bound, [].freeze, [].freeze, false, found) }
-          walk(rule.premises, definition, bound, [].freeze, [].freeze, false, found)
-          walk(rule.value, definition, bound, [].freeze, [].freeze, false, found)
+          rule.conclusion.arguments.each { |argument| walk(argument, definition, bound, [].freeze, [].freeze, :nothing, found) }
+          walk(rule.premises, definition, bound, [].freeze, [].freeze, :nothing, found)
+          walk(rule.value, definition, bound, [].freeze, [].freeze, :nothing, found)
         end
       end
 
@@ -208,90 +211,90 @@ module Parfe
       end
 
       # The calls of the measures in the node, with the conditions where they are
-      private def walk(node, definition, bound, conditions, lets, quantified, found); conditions.freeze; lets.freeze
+      private def walk(node, definition, bound, conditions, lets, within, found); conditions.freeze; lets.freeze
 
 
         case node
         when ::Parfe::AST::Spec::Quantifier
           inner = bound.dup
           node.binders.each do |binder|
-            walk(binder.domain, definition, inner, conditions, lets, quantified, found)
+            walk(binder.domain, definition, inner, conditions, lets, within, found)
             inner[binder.name] = true
           end
-          walk(node.body, definition, inner, conditions, lets, true, found)
+          walk(node.body, definition, inner, conditions, lets, node.kind == :exists && within != :every ? :some : :every, found)
         when ::Parfe::AST::Spec::Sum
           inner = bound.dup
           node.binders.each do |binder|
-            walk(binder.domain, definition, inner, conditions, lets, quantified, found)
+            walk(binder.domain, definition, inner, conditions, lets, within, found)
             inner[binder.name] = true
           end
-          walk(node.body, definition, inner, conditions, lets, true, found)
+          walk(node.body, definition, inner, conditions, lets, :every, found)
         when ::Parfe::AST::Spec::Comprehension
-          walk(node.binder.domain, definition, bound, conditions, lets, quantified, found)
+          walk(node.binder.domain, definition, bound, conditions, lets, within, found)
           inner = bound.dup
           inner[node.binder.name] = true
-          walk(node.body, definition, inner, conditions, lets, true, found)
+          walk(node.body, definition, inner, conditions, lets, :every, found)
         when ::Parfe::AST::Spec::Binary
-          walk(node.left, definition, bound, conditions, lets, quantified, found)
+          walk(node.left, definition, bound, conditions, lets, within, found)
           case node.operator
           when :"∧", :"⇒"
-            walk(node.right, definition, bound, conditions + [::Parfe::TypeChecker::MeasureCalls::Condition.new(formula: node.left, holds: true, lets: lets.size)].freeze, lets, quantified, found)
+            walk(node.right, definition, bound, conditions + [::Parfe::TypeChecker::MeasureCalls::Condition.new(formula: node.left, holds: true, lets: lets.size)].freeze, lets, within, found)
           when :"∨"
-            walk(node.right, definition, bound, conditions + [::Parfe::TypeChecker::MeasureCalls::Condition.new(formula: node.left, holds: false, lets: lets.size)].freeze, lets, quantified, found)
+            walk(node.right, definition, bound, conditions + [::Parfe::TypeChecker::MeasureCalls::Condition.new(formula: node.left, holds: false, lets: lets.size)].freeze, lets, within, found)
           else
-            walk(node.right, definition, bound, conditions, lets, quantified, found)
+            walk(node.right, definition, bound, conditions, lets, within, found)
           end
         when ::Parfe::AST::Spec::Unary
-          walk(node.operand, definition, bound, conditions, lets, quantified, found)
+          walk(node.operand, definition, bound, conditions, lets, within, found)
         when ::Parfe::AST::Spec::Range
-          walk(node.left, definition, bound, conditions, lets, quantified, found)
-          walk(node.right, definition, bound, conditions, lets, quantified, found)
+          walk(node.left, definition, bound, conditions, lets, within, found)
+          walk(node.right, definition, bound, conditions, lets, within, found)
         when ::Parfe::AST::Spec::Comparison
-          node.operands.each { |operand| walk(operand, definition, bound, conditions, lets, quantified, found) }
+          node.operands.each { |operand| walk(operand, definition, bound, conditions, lets, within, found) }
         when ::Parfe::AST::Spec::Is
-          walk(node.subject, definition, bound, conditions, lets, quantified, found)
+          walk(node.subject, definition, bound, conditions, lets, within, found)
         when ::Parfe::AST::Spec::If
-          walk(node.condition, definition, bound, conditions, lets, quantified, found)
-          walk(node.then_branch, definition, bound, conditions + [::Parfe::TypeChecker::MeasureCalls::Condition.new(formula: node.condition, holds: true, lets: lets.size)].freeze, lets, quantified, found)
-          walk(node.else_branch, definition, bound, conditions + [::Parfe::TypeChecker::MeasureCalls::Condition.new(formula: node.condition, holds: false, lets: lets.size)].freeze, lets, quantified, found)
+          walk(node.condition, definition, bound, conditions, lets, within, found)
+          walk(node.then_branch, definition, bound, conditions + [::Parfe::TypeChecker::MeasureCalls::Condition.new(formula: node.condition, holds: true, lets: lets.size)].freeze, lets, within, found)
+          walk(node.else_branch, definition, bound, conditions + [::Parfe::TypeChecker::MeasureCalls::Condition.new(formula: node.condition, holds: false, lets: lets.size)].freeze, lets, within, found)
         when ::Parfe::AST::Spec::Let
-          walk(node.value, definition, bound, conditions, lets, quantified, found)
+          walk(node.value, definition, bound, conditions, lets, within, found)
           inner = bound.dup
           inner[node.name] = true
-          walk(node.body, definition, inner, conditions, lets + [node].freeze, quantified, found)
+          walk(node.body, definition, inner, conditions, lets + [node].freeze, within, found)
         when ::Parfe::AST::Spec::Call
           receiver = node.receiver
           if receiver
-            walk(receiver, definition, bound, conditions, lets, quantified, found)
+            walk(receiver, definition, bound, conditions, lets, within, found)
           end
-          node.arguments.each { |argument| walk(argument, definition, bound, conditions, lets, quantified, found) }
+          node.arguments.each { |argument| walk(argument, definition, bound, conditions, lets, within, found) }
           callee = receiver.nil? && !bound.key?(node.name) ? @definitions.resolve_measure(node.name, definition.scopes) : nil
           if callee
-            found << ::Parfe::TypeChecker::MeasureCalls::Site.new(callee: callee, node: node, conditions: conditions, lets: lets, quantified: quantified)
+            found << ::Parfe::TypeChecker::MeasureCalls::Site.new(callee: callee, node: node, conditions: conditions, lets: lets, within: within)
           end
         when ::Parfe::AST::Spec::Variable
           callee = bound.key?(node.name) ? nil : @definitions.resolve_measure(node.name, definition.scopes)
           if callee
-            found << ::Parfe::TypeChecker::MeasureCalls::Site.new(callee: callee, node: node, conditions: conditions, lets: lets, quantified: quantified)
+            found << ::Parfe::TypeChecker::MeasureCalls::Site.new(callee: callee, node: node, conditions: conditions, lets: lets, within: within)
           end
         when ::Parfe::AST::Spec::InstanceVariable
           receiver = node.receiver
           if receiver
-            walk(receiver, definition, bound, conditions, lets, quantified, found)
+            walk(receiver, definition, bound, conditions, lets, within, found)
           end
         when ::Parfe::AST::Spec::Post
-          walk(node.subject, definition, bound, conditions, lets, quantified, found)
+          walk(node.subject, definition, bound, conditions, lets, within, found)
         when ::Parfe::AST::Spec::Sequence
-          node.elements.each { |element| walk(element, definition, bound, conditions, lets, quantified, found) }
+          node.elements.each { |element| walk(element, definition, bound, conditions, lets, within, found) }
         when ::Parfe::AST::Spec::Set
-          node.elements.each { |element| walk(element, definition, bound, conditions, lets, quantified, found) }
+          node.elements.each { |element| walk(element, definition, bound, conditions, lets, within, found) }
         when ::Parfe::AST::Spec::Map
           node.entries.each do |entry|
-            walk(entry.key, definition, bound, conditions, lets, quantified, found)
-            walk(entry.value, definition, bound, conditions, lets, quantified, found)
+            walk(entry.key, definition, bound, conditions, lets, within, found)
+            walk(entry.value, definition, bound, conditions, lets, within, found)
           end
         when ::Parfe::AST::Spec::Data
-          node.arguments.each { |argument| walk(argument, definition, bound, conditions, lets, quantified, found) }
+          node.arguments.each { |argument| walk(argument, definition, bound, conditions, lets, within, found) }
         end
       end
     end

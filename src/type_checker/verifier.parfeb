@@ -208,6 +208,7 @@ module Parfe
       let @probed :: own Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨Reached⟩⟩
       var @probing :: Probe?
       var @measuring :: Integer
+      var @choosing :: bool
       var @collecting :: Collecting?
       let @path :: own Array⟨SMT::term⟩
       let @deriving :: own Array⟨frozen Array⟨frozen Array⟨Symbol⟩⟩⟩
@@ -293,6 +294,7 @@ module Parfe
         @probing = nil
         # The number of the measures whose terms are being read, one in another
         @measuring = 0
+        @choosing = false
         # What is to be proved of the term that is being read, where it is written, or nil
         @collecting = nil
         # The conditions with which the part of the formula that is being read is what the formula is: those of the
@@ -3003,7 +3005,7 @@ module Parfe
       # are not shown with the values that break a proof.
       private def quantifier(node :: AST::Spec::Quantifier, binders :: frozen Array⟨AST::Spec::Binder⟩, scope :: SpecScope, labels :: Shared::Table⟨frozen String, SMT::term⟩, given :: bool) → SMT::term?
         modifies self
-        decreases binders.size
+        decreases binders.size, 1
         if binders.empty?
           @given = given
           return formula(node.body, scope, new Shared::Table⟨frozen String, SMT::term⟩())
@@ -3012,6 +3014,9 @@ module Parfe
         let rest = binders.last(binders.size - 1)
         let variable = SMT.named("?#{@binding}")
         let domain = binder.domain
+        if domain.is_a?(AST::Spec::Every)
+          return every(node, domain, binders, scope, given)
+        end
         if domain.is_a?(AST::Spec::Range)
           let low = number(domain.left, scope, labels)
           let last = low ? number(domain.right, scope, labels) : nil
@@ -3065,6 +3070,82 @@ module Parfe
         let body = quantifier(node, rest, scope.with(variables: scope.variables.merge({ binder.name => bound })), new Shared::Table⟨frozen String, SMT::term⟩(), given)
         @binding -= 1
         body ? new SMT::Quantifier(kind: node.kind, variable: variable, low: low, high: high, body: body) : nil
+      end
+
+      # The quantifier of the values of a type, `∃ y :: node. φ`, whose body says that the variable is of the type. A
+      # value is one in every state, as those of the type do not change.
+      private def every(node :: AST::Spec::Quantifier, domain :: AST::Spec::Every, binders :: frozen Array⟨AST::Spec::Binder⟩, scope :: SpecScope, given :: bool) → SMT::term?
+        modifies self
+        decreases binders.size, 0
+        requires binders.size > 0
+        let binder = binders.fetch(0)
+        unless @choosing
+          error("`∃` of the values of a type is of the premises of a rule of a least predicate or function, as `| ∃ y :: node. above(x, y) ∧ parent(y, z) ⟹ above(x, z)`", node.location)
+          return nil
+        end
+        if scope.variables.key?(binder.name)
+          error("`#{binder.name}` is already a name of the rule, whose value is not the one of `∃`: write another name", binder.name_location)
+          return nil
+        end
+        let declared = @definitions.resolve(domain.type, scope.type_context)
+        if declared.is_a?(Types::Invalid)
+          return nil
+        end
+        unless changeless?(declared, [], DEPTH)
+          error("`#{binder.name}` is `#{declared}`, whose objects can change: a variable of `∃` is of the values that do not change, as those of a `data` whose fields are such values", domain.location)
+          return nil
+        end
+        @ghost_reads += 1
+        let variable = SMT.named("?#{@binding}")
+        @binding += 1
+        let inner = scope.with(variables: scope.variables.merge({ binder.name => new Bound(term: variable, type: declared) }))
+        let body = quantifier(node, binders.last(binders.size - 1), inner, new Shared::Table⟨frozen String, SMT::term⟩(), given)
+        let typed = type_fact(variable, declared)
+        @binding -= 1
+        unless body
+          return nil
+        end
+        new SMT::Quantifier(kind: node.kind, variable: variable, body: node.kind == :exists ? SMT.conjunction([typed, body]) : SMT.implication(typed, body))
+      end
+
+      # Whether the values of the type are the same in every state: nil, the booleans, the numbers, the symbols, the
+      # values of the specifications, the frozen collections of such values, and the values of a `data` whose fields
+      # are of such types. `seen` are the `data` that are being read, which have their own values in their fields.
+      def changeless?(subject :: Types::ty, seen :: frozen Array⟨frozen Array⟨Symbol⟩⟩, depth :: Integer) → bool
+        decreases depth
+        if depth <= 0
+          return false
+        end
+        case subject
+        when Types::Nil, Types::Bool, Types::Literal
+          true
+        when Types::Alias
+          changeless?(@definitions.expand(subject), seen, depth - 1)
+        when Types::Union
+          subject.types.all? { |member| changeless?(member, seen, depth - 1) }
+        when Types::Tuple
+          subject.types.all? { |member| changeless?(member, seen, depth - 1) }
+        when Types::Refinement
+          changeless?(subject.base, seen, depth - 1)
+        when Types::ClassInstance
+          let name = subject.name
+          let definition = @definitions.class_definition(name)
+          if [[:Integer], [:Float], [:Symbol], [:NilClass], [:TrueClass], [:FalseClass]].include?(name)
+            true
+          elsif [[:seq], [:text], [:map], [:set]].include?(name)
+            subject.arguments.all? { |argument| changeless?(argument, seen, depth - 1) }
+          elsif definition && definition.kind == :data
+            seen.include?(name) ||
+              (subject.arguments.all? { |argument| changeless?(argument, seen, depth - 1) } &&
+                definition.fields.all? { |field| changeless?(field.type, (seen + [name]).freeze, depth - 1) })
+          elsif subject.ownership == :frozen || subject.ownership == :freezing
+            [[:Array], [:Hash], [:Set], [:String]].include?(name) && subject.arguments.all? { |argument| changeless?(argument, seen, depth - 1) }
+          else
+            false
+          end
+        else
+          false
+        end
       end
 
       # The type that a formula reads the variable of a binder as, whose values, the `kind` of its domain, are of the type
@@ -3481,7 +3562,7 @@ module Parfe
         modifies self
         let callee = site.callee
         let text = site.node.location.text
-        if site.quantified
+        if site.within != :nothing
           error("`#{definition.node.name}` calls `#{callee.node.name}` in a quantifier, a sum, or a comprehension, which is not supported yet", site.node.location)
           return
         end
@@ -3980,12 +4061,15 @@ module Parfe
         let free = rule_free(node, reading.scope.variables, {}, scopes)
         if free
           error(
-            "`#{free.name}` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`: a name that only a premise reads, which would be a witness, is not supported yet",
+            "`#{free.name}` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`: write `∃ #{free.name} :: T.` before the premises that read another value",
             free.location
           )
           return nil
         end
+        let choosing = @choosing
+        @choosing = true
         let term = formula(node, reading.scope, new Shared::Table⟨frozen String, SMT::term⟩())
+        @choosing = choosing
         unless term
           return nil
         end
@@ -4203,7 +4287,9 @@ module Parfe
             return
           end
           @measure_calls.sites(definition, group).dup.freeze.each do |site|
-            if site.quantified
+            # A derivation has one of the call for a value of `∃`, and many for `∀`. The calls of a function are premises
+            # that they have values, which are written outside the quantifiers.
+            if site.within == :every || (site.within == :some && least_function?(site.callee))
               error("`#{node.name}` reads `#{site.callee.node.name}` in a quantifier, a sum, or a comprehension, which is not supported yet", site.node.location)
             end
           end
@@ -4693,6 +4779,15 @@ module Parfe
               return facts.dup
             end
             scope = scope.with(variables: scope.variables.merge({ name => bound }))
+          when AST::ProofWitnessNode
+            let chosen = witness(statement, facts, scope, labels, proving)
+            unless chosen
+              # The statements after it, which can read the name, are not checked
+              return facts.dup
+            end
+            let named, terms = chosen
+            facts += terms
+            scope = narrow(statement.formula, true, scope.with(variables: scope.variables.merge({ statement.name => named })), labels)
           when AST::ProofIfNode
             let condition = formula(statement.condition, scope, labels)
             unless condition
@@ -4749,6 +4844,73 @@ module Parfe
         facts.dup
       end
 
+      # The name of `let y :: node where φ`, and what is known of its value: that it is of the type, and `φ`. That there
+      # is one is proved from the facts. In a proof by induction on the derivations of a least predicate, the calls of
+      # the group of the predicate in `φ` are of the derivations that are one step lower where the facts show that one of
+      # those has such a value, so that a lemma of the group is used of it.
+      private def witness(node :: AST::ProofWitnessNode, facts :: view Array⟨SMT::term⟩, scope :: SpecScope, labels :: Shared::Table⟨frozen String, SMT::term⟩, proving :: Proving?) → [Bound, frozen Array⟨SMT::term⟩]?
+        modifies self
+        let name = node.name
+        if scope.variables.key?(name)
+          error("`#{name}` is already a parameter or a name of the proof", node.name_location)
+          return nil
+        end
+        let domain = new AST::Spec::Every(type: node.type, location: node.type.location)
+        let binder = new AST::Spec::Binder(name: name, name_location: node.name_location, type: nil, domain: domain, location: node.name_location)
+        @choosing = true
+        let goal = formula(new AST::Spec::Quantifier(kind: :exists, binders: [binder], body: node.formula, location: node.location), scope, labels)
+        @choosing = false
+        unless goal.is_a?(SMT::Quantifier)
+          return nil
+        end
+        let lower = lower_calls(goal.body, scope, proving)
+        var body = goal.body
+        var found = false
+        if lower
+          let both = SMT.conjunction([goal.body, lower])
+          found = prove(facts, goal.with(body: both), labels).status == :unsat
+          if found
+            body = both
+          end
+        end
+        unless found
+          let answer = prove(facts, goal, labels)
+          report(answer, "cannot prove that there is `#{name}` with `#{node.formula.location.text.gsub(/\s+/, " ")}`", node.location, labels)
+          unless answer.status == :unsat
+            return nil
+          end
+        end
+        # The facts say its type, as those of a case that is not possible can be of a type without values
+        let chosen = fresh(name.to_s, new Types::Unknown())
+        labels[name.to_s] = chosen
+        let declared = @definitions.resolve(node.type, scope.type_context)
+        let origins = new Array⟨[frozen String, frozen String]⟩()
+        [new Bound(term: chosen, type: declared), SMT.conjuncts(SMT.substitute(body, goal.variable.name, chosen, origins)).freeze] :: [Bound, frozen Array⟨SMT::term⟩]
+      end
+
+      # The formula with the calls of the least predicates of the group that the proof decreases a derivation of made
+      # calls of their derivations that are one step lower than the one of the proof, or nil where it has none
+      private def lower_calls(subject :: SMT::term, scope :: SpecScope, proving :: Proving?) → SMT::term?
+        modifies self
+        let derivation = proving ? proving.derivation : nil
+        let height = derivation ? derivation.height : nil
+        let group = derivation ? @measure_calls.group(derivation.predicate) : nil
+        unless height && group
+          return nil
+        end
+        let base = recursive_functions(group, scope.state)
+        let prefixes = prefix_functions(group, scope.state)
+        unless base && prefixes
+          return nil
+        end
+        let names = new Hash⟨frozen String, frozen String⟩()
+        group.each { |member| names[base.fetch(member.name)] = prefixes.fetch(member.name) }
+        unless SMT.function_list(subject).any? { |function| names.key?(function) }
+          return nil
+        end
+        Recursions.lowered(subject, names, SMT.integer(SMT.apply("-", [height, SMT.number(1)])))
+      end
+
       # Reports the end of a proof, or of a case of it, that does not say what it concludes
       private def check_end(statements :: frozen Array⟨AST::proof_statement⟩, conclusion :: Conclusion) → void
         modifies self
@@ -4756,7 +4918,7 @@ module Parfe
         case last
         when nil
           error("this case of the proof of `#{conclusion.lemma}` does not say what it concludes: write `show φ`, or `show false` of a case that is not possible", conclusion.location)
-        when AST::AssertNode, AST::ProofLetNode
+        when AST::AssertNode, AST::ProofLetNode, AST::ProofWitnessNode
           error("the proof of `#{conclusion.lemma}` does not say what it concludes here: end it with `show φ`, which gives the postconditions", last.location)
         when AST::ProofIfNode
           if last.else_body.empty?
@@ -5270,6 +5432,7 @@ module Parfe
         let variables = new Hash⟨Symbol, Bound⟩()
         method_parameters(defined).each { |parameter| variables[parameter.name] = new Bound(term: fresh(parameter.name.to_s, parameter.type), type: parameter.type) }
         @measuring = 0
+        @choosing = false
         @collecting = nil
         @probing = probe
         let self_type = defined.definition.self_type

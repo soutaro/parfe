@@ -40,8 +40,10 @@ module Parfe
       # for a measure of `bool`, whose `body` is a formula, and `Value` for the others, `type` is the type of the
       # values of the others, and `decreases` the integers of its `decreases`, of the sort `Int`, or nil. `link` is
       # the function of a least predicate whose derivations of a height the function is, of its arguments after the
-      # height, which it implies, or nil.
-      ::Parfe::TypeChecker::Recursions::Function = ::Data.define(:name, :parameters, :body, :sort, :type, :decreases, :link); class ::Parfe::TypeChecker::Recursions::Function; def initialize(name:, parameters:, body:, sort:, type:, decreases: nil, link: nil) = super(name: name.freeze, parameters: parameters.freeze, body: body, sort: sort.freeze, type: type, decreases: decreases.freeze, link: link.freeze)
+      # height, which it implies, or nil. `choosing` is whether the body has a quantifier of every value, as
+      # `∃ y :: node. φ` of a rule.
+      ::Parfe::TypeChecker::Recursions::Function = ::Data.define(:name, :parameters, :body, :sort, :type, :decreases, :link, :choosing); class ::Parfe::TypeChecker::Recursions::Function; def initialize(name:, parameters:, body:, sort:, type:, decreases: nil, link: nil, choosing: false) = super(name: name.freeze, parameters: parameters.freeze, body: body, sort: sort.freeze, type: type, decreases: decreases.freeze, link: link.freeze, choosing: choosing)
+
 
 
 
@@ -128,7 +130,7 @@ module Parfe
           body = rename(template.body, names)
           @functions[name] = ::Parfe::TypeChecker::Recursions::Function.new(
             name: name, parameters: template.parameters, body: body, sort: template.sort, type: template.type, decreases: template.decreases,
-            link: template.link
+            link: template.link, choosing: ::Parfe::TypeChecker::SMT.chosen?(body)
           )
         end
         named = ::Hash.new()
@@ -193,8 +195,12 @@ module Parfe
       end
 
       # What the functions are of the calls of the term that are not in `defined` yet, except the functions of
-      # `ending`: their terms, whose calls are not unfolded, of a term that a quantifier writes for an element
-      def unfold(term, ending, defined)
+      # `ending`: their terms, whose calls are not unfolded, of a term that a quantifier writes for an element.
+      #
+      # A term with `∃ y :: node. φ` gives a new value where the call holds, whose calls would give others: so a query is
+      # given that the call holds where the term does, and not what the term is where the call holds. Of a term that a
+      # quantifier of every value writes, `chosen`, it is given neither, as each value would ask for all the others.
+      def unfold(term, ending, defined, chosen)
         facts = ::Array.new()
         added = ::Hash.new()
         origins = ::Array.new()
@@ -204,10 +210,13 @@ module Parfe
             next
           end
           added[key] = true
-          definition = definition(call)
-          origins.concat(definition.origins)
-          facts << definition.term
           function = @functions.fetch(call.function)
+          unless function.choosing && chosen
+            definition = definition(call)
+            whole = definition.term
+            origins.concat(definition.origins)
+            facts << (function.choosing && whole.is_a?(::Parfe::TypeChecker::SMT::Apply) && whole.function == "=".freeze ? ::Parfe::TypeChecker::SMT.implication(whole.arguments.fetch(1), whole.arguments.fetch(0)) : whole)
+          end
           link = function.link
           if link
             facts << linked(link, function, call)
@@ -636,6 +645,30 @@ module Parfe
       # with `?`
       private def bound?(subject)
         ::Parfe::TypeChecker::SMT.bound?(subject)
+      end
+
+      # The term with the calls of the functions made calls of the ones that `names` has for them, of the height and the
+      # same arguments
+      def self.lowered(subject, names, height)
+
+        case subject
+        when ::Parfe::TypeChecker::SMT::Apply
+          arguments = subject.arguments.map { |argument| lowered(argument, names, height) }
+          name = names[subject.function]
+          name ? ::Parfe::TypeChecker::SMT.apply(name, [height].freeze + arguments) : ::Parfe::TypeChecker::SMT.apply(subject.function, arguments)
+        when ::Parfe::TypeChecker::SMT::Quantifier
+          low = subject.low
+          high = subject.high
+          set = subject.set
+          subject.with(
+            low: low ? lowered(low, names, height) : nil, high: high ? lowered(high, names, height) : nil,
+            set: set ? lowered(set, names, height) : nil, body: lowered(subject.body, names, height)
+          )
+        when ::Parfe::TypeChecker::SMT::Sum
+          subject.with(sequence: lowered(subject.sequence, names, height), body: lowered(subject.body, names, height))
+        else
+          subject
+        end
       end
 
       # The term with the names of the functions for the placeholders

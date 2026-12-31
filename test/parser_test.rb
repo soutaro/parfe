@@ -1103,6 +1103,36 @@ end")[1][:body][1][:body][0]
     n ≠ t ⟹ means(n, t)
   | means(:a, :a)")
     )
+    # `∃` with a type is of every value of it, up to `⟹`
+    assert_equal(
+      [:MeasureNode, {
+        name: :above,
+        parameters: [[:MeasureParameterNode, { name: :x, type: named(:Symbol) }], [:MeasureParameterNode, { name: :z, type: named(:Symbol) }]],
+        return_type: [:Bool],
+        rules: [
+          [:RuleNode, {
+            premises: [:Quantifier, {
+              kind: :exists,
+              binders: [
+                [:Binder, { name: :y, domain: [:Every, { type: named(:Symbol) }] }],
+                [:Binder, { name: :w, domain: [:Every, { type: named(:Symbol) }] }],
+                [:Binder, { name: :n, domain: [:Every, { type: named(:Integer) }] }]
+              ],
+              body: binary(:"∧", [:Call, { name: :above, arguments: [spec_var(:x), spec_var(:y)] }], [:Call, { name: :parent, arguments: [spec_var(:y), spec_var(:z)] }])
+            }],
+            conclusion: [:Call, { name: :above, arguments: [spec_var(:x), spec_var(:z)] }]
+          }]
+        ]
+      }],
+      statement("least predicate above(x :: Symbol, z :: Symbol)
+  | ∃ y, w :: Symbol, n :: Integer. above(x, y) ∧
+      parent(y, z) ⟹ above(x, z)")
+    )
+    assert_syntax_error "expected `::` and the type of the variables, but found `∈`", "least predicate p(n :: Integer)\n  | ∃ y, z ∈ s. y > z ⟹ p(n)"
+    assert_syntax_error(
+      "expected `.` and a space after the variables, but found `∈`", "least predicate p(n :: Integer)\n  | ∃ y, z :: Integer ∈ s. y > z ⟹ p(n)"
+    )
+    assert_syntax_error "expected `∈`, or `.` and a space, but found `y`", "least predicate p(n :: Integer)\n  | ∃ y :: Integer y > n ⟹ p(n)"
     # `least` is a name elsewhere
     assert_equal(
       [:StatementsNode, { body: [[:LocalVariableWriteNode, { name: :least, value: [:IntegerNode, { value: 1 }] }], [:LocalVariableReadNode, { name: :least }]] }],
@@ -1264,6 +1294,12 @@ lemma other:
       ],
       statement("lemma other(n)\n  let m =\n    n - 1\n  assert m ≥ 0 by total(m)\nend")[1][:body]
     )
+    # `let` with a type names a value that a formula holds of
+    assert_equal(
+      [[:ProofWitnessNode, { name: :y, type: named(:Symbol), formula: [:Call, { name: :above, arguments: [spec_var(:x), spec_var(:y)] }] }]],
+      statement("lemma other(x)\n  let y :: Symbol where\n    above(x, y)\nend")[1][:body]
+    )
+    assert_syntax_error "expected `where` and what holds of `y`, but found `=`", "lemma other(x)\n  let y :: Symbol = x\nend"
     # `show` ends a proof, with a lemma or without, and is a name elsewhere
     assert_equal(
       [[:ShowNode, { formula: compare(spec_var(:n), :"≥", spec_int(0)), lemma: [:Call, { name: :total, arguments: [spec_var(:n)] }] }]],

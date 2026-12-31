@@ -12,15 +12,18 @@ module Parfe
       let @definitions :: Definitions
       var @groups :: Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨MeasureDefinition⟩⟩?
 
+      # What is around a call: no quantifier, sum, or comprehension, `∃` only, or another of them
+      type within = :nothing | :some | :every
+
       # A call of a measure of the group in the term of a measure: `node` is the `Spec::Call`, or the `Spec::Variable` of
       # a measure without parameters. `conditions` are the `Condition`s where it is called, `lets` the `Spec::Let`s
-      # around it, outermost first, and `quantified` is whether a quantifier, a sum, or a comprehension is around it.
+      # around it, outermost first, and `within` is what is around it of the quantifiers, the sums, and the comprehensions.
       data Site(
         callee :: MeasureDefinition,
         node :: AST::Spec::Call | AST::Spec::Variable,
         conditions :: frozen Array⟨Condition⟩,
         lets :: frozen Array⟨AST::Spec::Let⟩,
-        quantified :: bool
+        within :: within
       )
       end
 
@@ -61,7 +64,7 @@ module Parfe
       # The calls of the measures in the terms, which are written in the measure
       def calls(terms :: view Array⟨AST::Spec::node⟩, definition :: MeasureDefinition) → fresh Array⟨Site⟩
         let found = new Array⟨Site⟩()
-        terms.each { |term| walk(term, definition, bound_names(definition), [], [], false, found) }
+        terms.each { |term| walk(term, definition, bound_names(definition), [], [], :nothing, found) }
         # The variable is read in a block, so it is not new there
         found.dup
       end
@@ -122,14 +125,14 @@ module Parfe
         modifies found
         let rules = definition.node.rules
         unless rules
-          walk(definition.node.body, definition, bound_names(definition), [], [], false, found)
+          walk(definition.node.body, definition, bound_names(definition), [], [], :nothing, found)
           return
         end
         rules.each do |rule|
           let bound = MeasureCalls.rule_variables(rule)
-          rule.conclusion.arguments.each { |argument| walk(argument, definition, bound, [], [], false, found) }
-          walk(rule.premises, definition, bound, [], [], false, found)
-          walk(rule.value, definition, bound, [], [], false, found)
+          rule.conclusion.arguments.each { |argument| walk(argument, definition, bound, [], [], :nothing, found) }
+          walk(rule.premises, definition, bound, [], [], :nothing, found)
+          walk(rule.value, definition, bound, [], [], :nothing, found)
         end
       end
 
@@ -208,90 +211,90 @@ module Parfe
       end
 
       # The calls of the measures in the node, with the conditions where they are
-      private def walk(node :: AST::Spec::node?, definition :: MeasureDefinition, bound :: view Hash⟨Symbol, bool⟩, conditions :: frozen Array⟨Condition⟩, lets :: frozen Array⟨AST::Spec::Let⟩, quantified :: bool, found :: Array⟨Site⟩) → void
+      private def walk(node :: AST::Spec::node?, definition :: MeasureDefinition, bound :: view Hash⟨Symbol, bool⟩, conditions :: frozen Array⟨Condition⟩, lets :: frozen Array⟨AST::Spec::Let⟩, within :: within, found :: Array⟨Site⟩) → void
         modifies found
         decreases node
         case node
         when AST::Spec::Quantifier
           let inner = bound.dup
           node.binders.each do |binder|
-            walk(binder.domain, definition, inner, conditions, lets, quantified, found)
+            walk(binder.domain, definition, inner, conditions, lets, within, found)
             inner[binder.name] = true
           end
-          walk(node.body, definition, inner, conditions, lets, true, found)
+          walk(node.body, definition, inner, conditions, lets, node.kind == :exists && within != :every ? :some : :every, found)
         when AST::Spec::Sum
           let inner = bound.dup
           node.binders.each do |binder|
-            walk(binder.domain, definition, inner, conditions, lets, quantified, found)
+            walk(binder.domain, definition, inner, conditions, lets, within, found)
             inner[binder.name] = true
           end
-          walk(node.body, definition, inner, conditions, lets, true, found)
+          walk(node.body, definition, inner, conditions, lets, :every, found)
         when AST::Spec::Comprehension
-          walk(node.binder.domain, definition, bound, conditions, lets, quantified, found)
+          walk(node.binder.domain, definition, bound, conditions, lets, within, found)
           let inner = bound.dup
           inner[node.binder.name] = true
-          walk(node.body, definition, inner, conditions, lets, true, found)
+          walk(node.body, definition, inner, conditions, lets, :every, found)
         when AST::Spec::Binary
-          walk(node.left, definition, bound, conditions, lets, quantified, found)
+          walk(node.left, definition, bound, conditions, lets, within, found)
           case node.operator
           when :"∧", :"⇒"
-            walk(node.right, definition, bound, conditions + [new Condition(formula: node.left, holds: true, lets: lets.size)], lets, quantified, found)
+            walk(node.right, definition, bound, conditions + [new Condition(formula: node.left, holds: true, lets: lets.size)], lets, within, found)
           when :"∨"
-            walk(node.right, definition, bound, conditions + [new Condition(formula: node.left, holds: false, lets: lets.size)], lets, quantified, found)
+            walk(node.right, definition, bound, conditions + [new Condition(formula: node.left, holds: false, lets: lets.size)], lets, within, found)
           else
-            walk(node.right, definition, bound, conditions, lets, quantified, found)
+            walk(node.right, definition, bound, conditions, lets, within, found)
           end
         when AST::Spec::Unary
-          walk(node.operand, definition, bound, conditions, lets, quantified, found)
+          walk(node.operand, definition, bound, conditions, lets, within, found)
         when AST::Spec::Range
-          walk(node.left, definition, bound, conditions, lets, quantified, found)
-          walk(node.right, definition, bound, conditions, lets, quantified, found)
+          walk(node.left, definition, bound, conditions, lets, within, found)
+          walk(node.right, definition, bound, conditions, lets, within, found)
         when AST::Spec::Comparison
-          node.operands.each { |operand| walk(operand, definition, bound, conditions, lets, quantified, found) }
+          node.operands.each { |operand| walk(operand, definition, bound, conditions, lets, within, found) }
         when AST::Spec::Is
-          walk(node.subject, definition, bound, conditions, lets, quantified, found)
+          walk(node.subject, definition, bound, conditions, lets, within, found)
         when AST::Spec::If
-          walk(node.condition, definition, bound, conditions, lets, quantified, found)
-          walk(node.then_branch, definition, bound, conditions + [new Condition(formula: node.condition, holds: true, lets: lets.size)], lets, quantified, found)
-          walk(node.else_branch, definition, bound, conditions + [new Condition(formula: node.condition, holds: false, lets: lets.size)], lets, quantified, found)
+          walk(node.condition, definition, bound, conditions, lets, within, found)
+          walk(node.then_branch, definition, bound, conditions + [new Condition(formula: node.condition, holds: true, lets: lets.size)], lets, within, found)
+          walk(node.else_branch, definition, bound, conditions + [new Condition(formula: node.condition, holds: false, lets: lets.size)], lets, within, found)
         when AST::Spec::Let
-          walk(node.value, definition, bound, conditions, lets, quantified, found)
+          walk(node.value, definition, bound, conditions, lets, within, found)
           let inner = bound.dup
           inner[node.name] = true
-          walk(node.body, definition, inner, conditions, lets + [node], quantified, found)
+          walk(node.body, definition, inner, conditions, lets + [node], within, found)
         when AST::Spec::Call
           let receiver = node.receiver
           if receiver
-            walk(receiver, definition, bound, conditions, lets, quantified, found)
+            walk(receiver, definition, bound, conditions, lets, within, found)
           end
-          node.arguments.each { |argument| walk(argument, definition, bound, conditions, lets, quantified, found) }
+          node.arguments.each { |argument| walk(argument, definition, bound, conditions, lets, within, found) }
           let callee = receiver.nil? && !bound.key?(node.name) ? @definitions.resolve_measure(node.name, definition.scopes) : nil
           if callee
-            found << new Site(callee: callee, node: node, conditions: conditions, lets: lets, quantified: quantified)
+            found << new Site(callee: callee, node: node, conditions: conditions, lets: lets, within: within)
           end
         when AST::Spec::Variable
           let callee = bound.key?(node.name) ? nil : @definitions.resolve_measure(node.name, definition.scopes)
           if callee
-            found << new Site(callee: callee, node: node, conditions: conditions, lets: lets, quantified: quantified)
+            found << new Site(callee: callee, node: node, conditions: conditions, lets: lets, within: within)
           end
         when AST::Spec::InstanceVariable
           let receiver = node.receiver
           if receiver
-            walk(receiver, definition, bound, conditions, lets, quantified, found)
+            walk(receiver, definition, bound, conditions, lets, within, found)
           end
         when AST::Spec::Post
-          walk(node.subject, definition, bound, conditions, lets, quantified, found)
+          walk(node.subject, definition, bound, conditions, lets, within, found)
         when AST::Spec::Sequence
-          node.elements.each { |element| walk(element, definition, bound, conditions, lets, quantified, found) }
+          node.elements.each { |element| walk(element, definition, bound, conditions, lets, within, found) }
         when AST::Spec::Set
-          node.elements.each { |element| walk(element, definition, bound, conditions, lets, quantified, found) }
+          node.elements.each { |element| walk(element, definition, bound, conditions, lets, within, found) }
         when AST::Spec::Map
           node.entries.each do |entry|
-            walk(entry.key, definition, bound, conditions, lets, quantified, found)
-            walk(entry.value, definition, bound, conditions, lets, quantified, found)
+            walk(entry.key, definition, bound, conditions, lets, within, found)
+            walk(entry.value, definition, bound, conditions, lets, within, found)
           end
         when AST::Spec::Data
-          node.arguments.each { |argument| walk(argument, definition, bound, conditions, lets, quantified, found) }
+          node.arguments.each { |argument| walk(argument, definition, bound, conditions, lets, within, found) }
         end
       end
     end

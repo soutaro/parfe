@@ -21,6 +21,11 @@ module Parfe
     # in a set or a map, `(select a x)`, those that a set or a map is written with, `x` of `(store a x v)`, and the new
     # names, which are the members that `∃` that is true and `∀` that is false say.
     #
+    # A quantifier of every value, as `∃ y :: node. above(x, y) ∧ y ∈ s` where it does not hold, is written for the values
+    # that the query has where the body has the variable: those that it gives to the same function at the same place,
+    # as `b` of `above(a, b)`, that it looks up in a set or a map, and that the body compares the variable with. The new
+    # names, of the values that `∃` that is true says, are of them, as the body has them.
+    #
     # What is written for an index or a member has calls of the measures that call themselves for it, whose terms the
     # query does not have yet: `expand` is given what to write with it, a `Recursions::Unfolding`.
     #
@@ -55,6 +60,10 @@ module Parfe
       # A quantifier that is written for the indexes: `atom` is the formula that stands for it, and `holds` whether it
       # is written where the atom is true, or where it is false
       ::Parfe::TypeChecker::Quantifiers::Universal = ::Data.define(:atom, :quantifier, :holds); class ::Parfe::TypeChecker::Quantifiers::Universal
+      end
+
+      # A value that the query gives to a function at a place: `key` is the text of its term
+      ::Parfe::TypeChecker::Quantifiers::Given = ::Data.define(:function, :index, :key, :value); class ::Parfe::TypeChecker::Quantifiers::Given; def initialize(function:, index:, key:, value:) = super(function: function.freeze, index: index, key: key.freeze, value: value)
       end
 
       # `rounds` are the times that the quantifiers are written for the indexes and the members
@@ -149,12 +158,20 @@ module Parfe
             end
             known = indexes.reject { |key, index| ::Parfe::TypeChecker::SMT.bound?(index) || @inert.key?(key) }
             known_members = members.reject { |key, member| ::Parfe::TypeChecker::SMT.bound?(member) }
-            @universals.dup.freeze.each { |universal| instantiate(universal, universal.quantifier.set ? known_members : known) }
+            places = value_places
+            given = given_values(written, places)
+            @universals.dup.freeze.each do |universal|
+              if universal.quantifier.every?
+                instantiate(universal, values_of(universal.quantifier, given, known_members))
+              else
+                instantiate(universal, universal.quantifier.set ? known_members : known)
+              end
+            end
           end
           round += 1
           continue = !@pending.empty?
         end
-        written
+        written.dup
       end
 
       # The term without quantifiers. `side` is 1 where the term is asserted, -1 where what it negates is, and 0 where
@@ -218,13 +235,13 @@ module Parfe
           @universals << ::Parfe::TypeChecker::Quantifiers::Universal.new(atom: atom, quantifier: quantifier, holds: holds)
           return
         end
-        if quantifier.set
-          # A member of the set, whose type the query says of the members of its set
+        if quantifier.set || quantifier.every?
+          # A member of the set, whose type the query says of the members of its set, or a value, whose type the body says
           found = ::Parfe::TypeChecker::SMT.named(@values.fresh("member".freeze, ::Parfe::TypeChecker::Types::Unknown.new()).freeze)
           @members[found.to_s.freeze] = found
           within, matter = instance(quantifier, holds, found)
           guard = holds ? ::Parfe::TypeChecker::SMT.negation(atom) : atom
-          add(::Parfe::TypeChecker::SMT.disjunction([guard, ::Parfe::TypeChecker::SMT.conjunction([within, matter].freeze)].freeze))
+          add(::Parfe::TypeChecker::SMT.disjunction([guard, ::Parfe::TypeChecker::SMT.conjunction([within, matter].freeze)].freeze), false)
           return
         end
         integer = ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Integer].freeze, arguments: [].freeze)
@@ -241,16 +258,17 @@ module Parfe
         end
         within, matter = instance(quantifier, holds, index)
         guard = holds ? ::Parfe::TypeChecker::SMT.negation(atom) : atom
-        add(::Parfe::TypeChecker::SMT.disjunction([guard, ::Parfe::TypeChecker::SMT.conjunction([within, matter].freeze)].freeze))
+        add(::Parfe::TypeChecker::SMT.disjunction([guard, ::Parfe::TypeChecker::SMT.conjunction([within, matter].freeze)].freeze), false)
       end
 
-      # Writes what a quantifier says of an index or a member, with what the unfolding gives of it
-      private def add(written)
+      # Writes what a quantifier says of an index or a member, with what the unfolding gives of it. `chosen` is whether it
+      # is what a quantifier of every value says of a value.
+      private def add(written, chosen)
 
         @pending << written
         unfolding = @unfolding
         if unfolding
-          unfolded = unfolding.recursions.unfold(written, unfolding.ending, @defined)
+          unfolded = unfolding.recursions.unfold(written, unfolding.ending, @defined, chosen)
           unfolded.defined.each { |key| @defined[key] = true }
           @origins.concat(unfolded.origins)
           @pending.concat(unfolded.facts)
@@ -296,7 +314,120 @@ module Parfe
           @used[[universal, key].freeze] = true
           @count += 1
           within, matter = instance(universal.quantifier, universal.holds, index)
-          add(::Parfe::TypeChecker::SMT.disjunction([guard, ::Parfe::TypeChecker::SMT.negation(within), matter].freeze))
+          add(::Parfe::TypeChecker::SMT.disjunction([guard, ::Parfe::TypeChecker::SMT.negation(within), matter].freeze), universal.quantifier.every?)
+        end
+      end
+
+      # The places of the functions where the body of a quantifier of every value has its variable, as `[above, 1]` of
+      # `above(x, y)`, without those of the tests of the classes
+      private def value_places
+        found = ::Hash.new()
+        @universals.each do |universal|
+          if universal.quantifier.every?
+            collect_places(universal.quantifier.body, universal.quantifier.variable, found)
+          end
+        end
+        found.dup
+      end
+
+      private def collect_places(subject, variable, found)
+
+
+        case subject
+        when ::Parfe::TypeChecker::SMT::Apply
+          named = subject.function != "=".freeze && !subject.function.start_with?("is ".freeze)
+          subject.arguments.each_with_index do |argument, index|
+            if named && argument == variable
+              found[[subject.function, index].freeze] = true
+            end
+          end
+          subject.arguments.each { |argument| collect_places(argument, variable, found) }
+        when ::Parfe::TypeChecker::SMT::Quantifier
+          collect_places(subject.body, variable, found)
+        when ::Parfe::TypeChecker::SMT::Sum
+          collect_places(subject.body, variable, found)
+        end
+      end
+
+      # The values that the assertions, and the bodies of the quantifiers, have in the places
+      private def given_values(written, places)
+        found = ::Array.new()
+        if places.empty?
+          return found
+        end
+        seen = ::Hash.new()
+        written.each { |assertion| collect_given(assertion, places, seen, found) }
+        @universals.each { |universal| collect_given(universal.quantifier.body, places, seen, found) }
+        found.dup
+      end
+
+      private def collect_given(subject, places, seen, found)
+
+
+        case subject
+        when ::Parfe::TypeChecker::SMT::Apply
+          function = subject.function
+          subject.arguments.each_with_index do |argument, index|
+            if places.key?([function, index].freeze) && !::Parfe::TypeChecker::SMT.bound?(argument)
+              key = argument.to_s.freeze
+              unless seen.key?([function, index, key].freeze)
+                seen[[function, index, key].freeze] = true
+                found << ::Parfe::TypeChecker::Quantifiers::Given.new(function: function, index: index, key: key, value: argument)
+              end
+            end
+          end
+          subject.arguments.each { |argument| collect_given(argument, places, seen, found) }
+        when ::Parfe::TypeChecker::SMT::Quantifier
+          collect_given(subject.body, places, seen, found)
+        when ::Parfe::TypeChecker::SMT::Sum
+          collect_given(subject.body, places, seen, found)
+        end
+      end
+
+      # The values that a quantifier of every value is written for: those that the query has in the places of its variable,
+      # and those that its body compares the variable with. Where the body has the variable in no place, as in the fields
+      # of a value only, they are the members of the query.
+      private def values_of(quantifier, given, members)
+        places = ::Hash.new()
+        collect_places(quantifier.body, quantifier.variable, places)
+        found = ::Hash.new()
+        looked = places.empty?
+        places.each_key do |place|
+          function, _index = place
+          if function == "select".freeze || function == "store".freeze
+            looked = true
+          end
+        end
+        given.each do |value|
+          if places.key?([value.function, value.index].freeze)
+            found[value.key] = value.value
+          end
+        end
+        if looked
+          members.each { |key, value| found[key] = value }
+        end
+        collect_equal(quantifier.body, quantifier.variable, found)
+        found.dup
+      end
+
+      # The terms that the body compares the variable with
+      private def collect_equal(subject, variable, found)
+
+
+        case subject
+        when ::Parfe::TypeChecker::SMT::Apply
+          if subject.function == "=".freeze && subject.arguments.include?(variable)
+            subject.arguments.each do |argument|
+              if !::Parfe::TypeChecker::SMT.bound?(argument)
+                found[argument.to_s.freeze] = argument
+              end
+            end
+          end
+          subject.arguments.each { |argument| collect_equal(argument, variable, found) }
+        when ::Parfe::TypeChecker::SMT::Quantifier
+          collect_equal(subject.body, variable, found)
+        when ::Parfe::TypeChecker::SMT::Sum
+          collect_equal(subject.body, variable, found)
         end
       end
 

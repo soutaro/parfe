@@ -615,7 +615,7 @@ module Parfe
               end
               if declared.is_a?(Types::Refinement)
                 error("a call knows the postcondition of the values of the type that it has: write the condition of `#{variable.name}` on the left of `⇒`", written.location)
-              elsif !changeless?(declared, [], DEPTH)
+              elsif !@verifier.changeless?(declared, [], DEPTH)
                 error(
                   "`#{variable.name}` is `#{declared}`, whose objects can change: a variable of `∀` of a postcondition is of the values that do not change, as those of a `data` whose fields are such values",
                   written.location
@@ -629,46 +629,6 @@ module Parfe
           end
         end
         variables.dup.freeze
-      end
-
-      # Whether the values of the type are the same in every state: nil, the booleans, the numbers, the symbols, the
-      # values of the specifications, the frozen collections of such values, and the values of a `data` whose fields
-      # are of such types. `seen` are the `data` that are being read, which have their own values in their fields.
-      private def changeless?(subject :: Types::ty, seen :: frozen Array⟨frozen Array⟨Symbol⟩⟩, depth :: Integer) → bool
-        decreases depth
-        if depth <= 0
-          return false
-        end
-        case subject
-        when Types::Nil, Types::Bool, Types::Literal
-          true
-        when Types::Alias
-          changeless?(@definitions.expand(subject), seen, depth - 1)
-        when Types::Union
-          subject.types.all? { |member| changeless?(member, seen, depth - 1) }
-        when Types::Tuple
-          subject.types.all? { |member| changeless?(member, seen, depth - 1) }
-        when Types::Refinement
-          changeless?(subject.base, seen, depth - 1)
-        when Types::ClassInstance
-          let name = subject.name
-          let definition = @definitions.class_definition(name)
-          if [[:Integer], [:Float], [:Symbol], [:NilClass], [:TrueClass], [:FalseClass]].include?(name)
-            true
-          elsif [[:seq], [:text], [:map], [:set]].include?(name)
-            subject.arguments.all? { |argument| changeless?(argument, seen, depth - 1) }
-          elsif definition && definition.kind == :data
-            seen.include?(name) ||
-              (subject.arguments.all? { |argument| changeless?(argument, seen, depth - 1) } &&
-                definition.fields.all? { |field| changeless?(field.type, (seen + [name]).freeze, depth - 1) })
-          elsif subject.ownership == :frozen || subject.ownership == :freezing
-            [[:Array], [:Hash], [:Set], [:String]].include?(name) && subject.arguments.all? { |argument| changeless?(argument, seen, depth - 1) }
-          else
-            false
-          end
-        else
-          false
-        end
       end
 
       # The values that a call has, of which it knows a postcondition with `∀`: the object and the arguments of the
@@ -713,7 +673,7 @@ module Parfe
           let extended = new Array⟨SpecScope⟩()
           scopes.each do |inner|
             candidates.each do |candidate|
-              if declared && extended.size < UNIVERSAL_LIMIT && changeless?(declared, [], DEPTH) && @subtyping.subtype?(candidate.type, declared)
+              if declared && extended.size < UNIVERSAL_LIMIT && @verifier.changeless?(declared, [], DEPTH) && @subtyping.subtype?(candidate.type, declared)
                 extended << inner.with(variables: inner.variables.merge({ variable.name => candidate }))
               end
             end

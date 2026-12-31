@@ -4831,8 +4831,9 @@ module Parfe
       new ::Parfe::AST::ShowNode(formula: formula, lemma: lemma_use, location: location_from(start))
     end
 
-    # `let full = placed(d, a, n)`, a name of a term for the statements after it
-    private def parse_proof_let → AST::ProofLetNode
+    # `let full = placed(d, a, n)`, a name of a term for the statements after it, and `let y :: node where φ`, a name of
+    # a value that the formula holds of
+    private def parse_proof_let → AST::ProofLetNode | AST::ProofWitnessNode
       decreases remaining, 0
       raises SyntaxError
       modifies self
@@ -4840,6 +4841,21 @@ module Parfe
       let start = peek.location.start_pos
       advance(:expr_end)
       let name = expect(:identifier, :spec)
+      if peek.type == :annotation
+        advance(:type)
+        let ty = parse_type
+        switch_mode(:expr_end)
+        unless peek.type == :where
+          raise expected("`where` and what holds of `#{name.value}`")
+        end
+        advance(:spec)
+        skip_spec_newlines
+        let formula = parse_formula
+        switch_mode(:expr_end)
+        return new ::Parfe::AST::ProofWitnessNode(
+          name: name.value.to_sym, name_location: name.location, type: ty, formula: formula, location: location_from(start)
+        )
+      end
       expect(:"=", :spec)
       skip_spec_newlines
       let value = parse_term
@@ -5496,7 +5512,7 @@ module Parfe
       let start = peek.location.start_pos
       let kind = (advance(:spec).type == :"∀" ? :forall : :exists) :: :exists | :forall
       open_scope(false)
-      let binders = parse_binders
+      let binders = parse_binders(kind == :exists)
       let body = parse_formula
       close_scope
       new ::Parfe::AST::Spec::Quantifier(kind: kind, binders: binders, body: body, location: location_from(start))
@@ -5511,7 +5527,7 @@ module Parfe
       let start = peek.location.start_pos
       advance(:spec)
       open_scope(false)
-      let binders = parse_binders
+      let binders = parse_binders(false)
       let body = parse_formula
       close_scope
       new ::Parfe::AST::Spec::Sum(binders: binders, body: body, location: location_from(start))
@@ -5539,20 +5555,56 @@ module Parfe
       ty
     end
 
-    # `i ∈ 0...n, x :: Integer ∈ s. `, whose names are declared in the scope
-    private def parse_binders → fresh Array⟨AST::Spec::Binder⟩
+    # `i ∈ 0...n, x :: Integer ∈ s. `, whose names are declared in the scope, and `y :: node. ` too where `every` is
+    # true, of every value of the type
+    private def parse_binders(every :: bool) → fresh Array⟨AST::Spec::Binder⟩
       decreases remaining, 0
       raises SyntaxError
       modifies self
       ensures remaining′ < remaining
       let binders = new Array⟨AST::Spec::Binder⟩()
+      # The variables that are written before one type, as `x` of `∃ x, y :: node.`
+      var untyped = [] :: frozen Array⟨Token⟩
       let _remaining_before_loop = remaining
       while true
         decreases remaining
         invariant remaining ≤ _remaining_before_loop
         let start = peek.location.start_pos
         let name = expect(:identifier, :spec)
-        let ty = parse_binder_type
+        if every && accept(:",", :spec)
+          untyped = (untyped + [name]).freeze
+          next
+        end
+        unless untyped.empty? || peek.type == :annotation
+          raise expected("`::` and the type of the variables")
+        end
+        var ty = nil :: AST::Types::node?
+        if every && peek.type == :annotation
+          advance(:type)
+          let written = parse_type
+          switch_mode(:spec)
+          if peek.type == :"." || peek.type == :","
+            let values = new ::Parfe::AST::Spec::Every(type: written, location: written.location)
+            untyped.each do |token|
+              declare(token.value.to_sym)
+              binders << new ::Parfe::AST::Spec::Binder(name: token.value.to_sym, name_location: token.location, type: nil, domain: values, location: token.location)
+            end
+            untyped = []
+            declare(name.value.to_sym)
+            binders << new ::Parfe::AST::Spec::Binder(name: name.value.to_sym, name_location: name.location, type: nil, domain: values, location: location_from(start))
+            unless accept(:",", :spec)
+              break
+            end
+            next
+          end
+          ty = written
+          unless untyped.empty? && (peek.type == :"∈" || peek.type == :in)
+            raise expected(untyped.empty? ? "`∈`, or `.` and a space" : "`.` and a space after the variables")
+          end
+          advance(:spec)
+        else
+          ty = parse_binder_type
+        end
         let domain_start = peek.location.start_pos
         var domain = parse_term
         if peek.type == :"..." || peek.type == :".."
@@ -5570,7 +5622,8 @@ module Parfe
         raise expected("`.` and a space after the binders")
       end
       advance_operator
-      binders
+      # The variable is read in a block, so it is not new there
+      binders.dup
     end
 
     # `if φ then a else b`. The branch after `else` extends as far as it can.
