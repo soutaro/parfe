@@ -1027,6 +1027,26 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  # A union can have more types than Ruby has places on its stack
+  def test_wide_union
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal("{T: :covariant}\nfalse\n", run_port(<<~'RUBY'))
+      require "rbs"
+
+      signature = "type a[T] = #{(1..20000).map { |i| ":s#{i}" }.join(" | ")} | T\n"
+      buffer = RBS::Buffer.new(name: "a.rbs", content: signature)
+      _, directives, declarations = RBS::Parser.parse_signature(buffer)
+      env = RBS::Environment.new
+      env.add_source(RBS::Source::RBS.new(buffer, directives, declarations))
+      env = env.resolve_type_names
+      name = RBS::TypeName.parse("::a")
+      calculator = RBS::VarianceCalculator.new(builder: RBS::DefinitionBuilder.new(env: env))
+      puts calculator.in_type_alias(name: name).result.inspect
+      puts RBS::TypeAliasDependency.new(env: env).circular_definition?(name)
+    RUBY
+  end
+
   # The graph of the gem gives the ancestors and the descendants by the port, in the order of the gem
   def test_ancestor_graph
     _, status = run_parfe("build")
