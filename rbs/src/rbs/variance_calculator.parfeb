@@ -103,12 +103,11 @@ module RBS
       when Types::ClassInstance, Types::Interface, Types::Alias
         let places = @signatures.variances(ty.name)
         raise new NoTypeFoundError(type_name: ty.name, location: ty.location) if places.nil?
-        walk_args(ty.args, places, ty.args.size, found, at)
-      when Types::Tuple, Types::Union, Types::Intersection
-        walk_types(ty.types, ty.types.size, found, at)
-      when Types::ClassSingleton then walk_types(ty.args, ty.args.size, found, at)
+        walk_args(ty.args, places, found, at)
+      when Types::Tuple, Types::Union, Types::Intersection then walk_types(ty.types, found, at)
+      when Types::ClassSingleton then walk_types(ty.args, found, at)
       when Types::Optional then walk(ty.type, found, at)
-      when Types::Record then walk_fields(ty.field_list, ty.field_list.size, found, at)
+      when Types::Record then walk_fields(ty.field_list, found, at)
       when Types::Proc
         walk_function(ty.type, found, at)
         walk_block(ty.block, found, nested(at, :contravariant))
@@ -130,70 +129,94 @@ module RBS
       walk(ty, found, at) if ty
     end
 
-    private def walk_types(
-      types :: frozen Array⟨Types::t⟩,
-      n :: Integer where n ≥ 0,
-      found :: Result,
-      at :: place
-    ) → void
+    private def walk_types(types :: frozen Array⟨Types::t⟩, found :: Result, at :: place) → void
       modifies  found
       raises    NoTypeFoundError
-      decreases types, n
+      decreases types, 0
       ensures   ∀ x :: Symbol.
         recorded(
           found->variances,
           found->variances′,
           x,
-          placed(at, variance_of_types(signatures->parameters, x, types, n))
+          placed(at, variance_of_types(signatures->parameters, x, types, types.size))
         )
-      return if n == 0
-      walk_types(types, n - 1, found, at)
-      walk(types.fetch(n - 1), found, at)
+      let before = found.result.dup.freeze
+      var i = 0
+      while i < types.size
+        invariant 0 ≤ i ≤ types.size
+        invariant recorded(
+          before->entries,
+          found->variances,
+          x,
+          placed(at, variance_of_types(signatures->parameters, x, types, i))
+        )
+        decreases types.size - i
+        walk(types.fetch(i), found, at)
+        i += 1
+      end
     end
 
     private def walk_args(
       args :: frozen Array⟨Types::t⟩,
       places :: frozen Array⟨place⟩,
-      n :: Integer where n ≥ 0,
       found :: Result,
       at :: place
     ) → void
       modifies  found
       raises    NoTypeFoundError
-      decreases args, n
+      decreases args, 0
       ensures   ∀ x :: Symbol.
         recorded(
           found->variances,
           found->variances′,
           x,
-          placed(at, variance_of_args(signatures->parameters, x, args, places->elements, n))
+          placed(at, variance_of_args(signatures->parameters, x, args, places->elements, args.size))
         )
-      return if n == 0
-      walk_args(args, places, n - 1, found, at)
-      let arg = args.fetch(n - 1)
-      return if n > places.size
-      walk(arg, found, nested(at, places.fetch(n - 1)))
+      let before = found.result.dup.freeze
+      var i = 0
+      while i < args.size
+        invariant 0 ≤ i ≤ args.size
+        invariant recorded(
+          before->entries,
+          found->variances,
+          x,
+          placed(at, variance_of_args(signatures->parameters, x, args, places->elements, i))
+        )
+        decreases args.size - i
+        walk(args.fetch(i), found, nested(at, places.fetch(i))) if i < places.size
+        i += 1
+      end
     end
 
     private def walk_fields(
       fields :: frozen Array⟨Types::Record::Field⟩,
-      n :: Integer where n ≥ 0,
       found :: Result,
       at :: place
     ) → void
       modifies  found
       raises    NoTypeFoundError
-      decreases fields, n
+      decreases fields, 0
       ensures   ∀ x :: Symbol.
         recorded(
           found->variances,
           found->variances′,
           x,
-          placed(at, variance_of_fields(signatures->parameters, x, fields, n))
+          placed(at, variance_of_fields(signatures->parameters, x, fields, fields.size))
         )
-      return if n == 0
-      walk_fields(fields, n - 1, found, at)
-      walk(fields.fetch(n - 1).type, found, at)
+      let before = found.result.dup.freeze
+      var i = 0
+      while i < fields.size
+        invariant 0 ≤ i ≤ fields.size
+        invariant recorded(
+          before->entries,
+          found->variances,
+          x,
+          placed(at, variance_of_fields(signatures->parameters, x, fields, i))
+        )
+        decreases fields.size - i
+        walk(fields.fetch(i).type, found, at)
+        i += 1
+      end
     end
 
     private def walk_function(f :: Types::function, found :: Result, at :: place) → void
@@ -222,12 +245,12 @@ module RBS
           x,
           placed(at, variance_of_taken(signatures->parameters, x, f))
         )
-      walk_params(f.required_positionals, f.required_positionals.size, found, at)
-      walk_params(f.optional_positionals, f.optional_positionals.size, found, at)
+      walk_params(f.required_positionals, found, at)
+      walk_params(f.optional_positionals, found, at)
       walk_param(f.rest_positionals, found, at)
-      walk_params(f.trailing_positionals, f.trailing_positionals.size, found, at)
-      walk_keywords(f.required_keywords, f.required_keywords.size, found, at)
-      walk_keywords(f.optional_keywords, f.optional_keywords.size, found, at)
+      walk_params(f.trailing_positionals, found, at)
+      walk_keywords(f.required_keywords, found, at)
+      walk_keywords(f.optional_keywords, found, at)
       walk_param(f.rest_keywords, found, at)
     end
 
@@ -247,44 +270,65 @@ module RBS
 
     private def walk_params(
       params :: frozen Array⟨Types::Function::Param⟩,
-      n :: Integer where n ≥ 0,
       found :: Result,
       at :: place
     ) → void
       modifies  found
       raises    NoTypeFoundError
-      decreases params, n
+      decreases params, 0
       ensures   ∀ x :: Symbol.
         recorded(
           found->variances,
           found->variances′,
           x,
-          placed(at, variance_of_params(signatures->parameters, x, params, n))
+          placed(at, variance_of_params(signatures->parameters, x, params, params.size))
         )
-      return if n == 0
-      walk_params(params, n - 1, found, at)
-      walk(params.fetch(n - 1).type, found, at)
+      let before = found.result.dup.freeze
+      var i = 0
+      while i < params.size
+        invariant 0 ≤ i ≤ params.size
+        invariant recorded(
+          before->entries,
+          found->variances,
+          x,
+          placed(at, variance_of_params(signatures->parameters, x, params, i))
+        )
+        decreases params.size - i
+        walk(params.fetch(i).type, found, at)
+        i += 1
+      end
     end
 
     private def walk_keywords(
       params :: frozen Hash⟨Symbol, Types::Function::Param⟩,
-      n :: Integer where 0 ≤ n,
       found :: Result,
       at :: place
     ) → void
       modifies  found
       raises    NoTypeFoundError
-      decreases params, n
+      decreases params, 1
       ensures   ∀ x :: Symbol.
         recorded(
           found->variances,
           found->variances′,
           x,
-          placed(at, variance_of_keywords(signatures->parameters, x, params, n))
+          placed(at, variance_of_keywords(signatures->parameters, x, params, params->keys.size))
         )
-      return if n == 0
-      walk_keywords(params, n - 1, found, at)
-      walk_keyword(params, params.keys.fetch(n - 1), found, at)
+      let before = found.result.dup.freeze
+      let names = params.keys.freeze
+      var i = 0
+      while i < names.size
+        invariant 0 ≤ i ≤ names.size
+        invariant recorded(
+          before->entries,
+          found->variances,
+          x,
+          placed(at, variance_of_keywords(signatures->parameters, x, params, i))
+        )
+        decreases names.size - i
+        walk_keyword(params, names.fetch(i), found, at)
+        i += 1
+      end
     end
 
     private def walk_keyword(
