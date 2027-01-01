@@ -97,6 +97,15 @@ module RBS
         names.declare_all(placed(decl, namespace, Contexts.read(context)))
       end
 
+      # The declarations of a file with absolute names, by the names that its `use` directives give. `resolver` resolves a
+      # name in a context of the port: it is a `TypeNameResolver`, or one that records the names.
+      def resolve_signature(resolver, table, dirs, decls, only: nil)
+        uses = UseMap.new(table: table)
+        dirs.grep(AST::Directives::Use) { |dir| dir.clauses.each { |clause| uses.build_map(clause) } }
+        scope = RBS::Resolver::Scope.new(resolver, uses, nil)
+        [dirs, decls.map { |decl| only && !only.member?(decl) ? decl : Absolute.resolve(decl, scope) }]
+      end
+
       private
 
       # The tables are those of the names, which the methods of the gem read

@@ -44,14 +44,17 @@ module RBS
 
         private
 
-        # The context of the port for a context of the gem, `[outer, TypeName | false]` or nil, with what the type names
-        # resolve to in it, and with their dependencies. The contexts are looked up as objects first, as a declaration
-        # gives one array for its names.
+        # The context of the port, which is given or is that of a context of the gem, `[outer, TypeName | false]` or nil,
+        # with what the type names resolve to in it, and with their dependencies. The contexts are looked up as objects
+        # first, as a declaration gives one for its names.
         def resolutions(context)
-          @contexts[context] ||= @equal_contexts[context] ||= begin
-            outer, inner = context
-            [context && Context.new(outer: resolutions(outer)[0], module_name: inner || nil), {}, {}].freeze
-          end
+          @contexts[context] ||=
+            if context.is_a?(Array)
+              outer, inner = context
+              resolutions(Context.new(outer: resolutions(outer)[0], module_name: inner || nil))
+            else
+              @equal_contexts[context] ||= [context, {}, {}].freeze
+            end
         end
       end
 

@@ -56,6 +56,6 @@ module RBS
 
     # The substitution that writes the type parameters of a declaration, `ps`, as those of its entry, `qs`
     measure alignment(ps :: seq⟨TypeParam⟩, qs :: seq⟨TypeParam⟩) → Types::subst ≜
-      Types::subst(aligned(ps, qs, ps.size), nil, nil)
+      Types::subst(aligned(ps, qs, ps.size), nil, nil, nil)
   end
 end

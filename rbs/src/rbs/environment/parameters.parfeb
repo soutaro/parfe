@@ -89,7 +89,12 @@ module RBS
         var i = 0
         while i < ps.size
           invariant 0 ≤ i ≤ ps.size
-          invariant value(subst) = Types::subst(aligned(ps->elements, qs->elements, i), nil, nil)
+          invariant value(subst) = Types::subst(
+            aligned(ps->elements, qs->elements, i),
+            nil,
+            nil,
+            nil
+          )
           decreases ps.size - i
           let param = qs.fetch(i)
           subst.add(

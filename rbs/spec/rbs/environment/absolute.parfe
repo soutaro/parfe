@@ -1,0 +1,267 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Environment
+    # The declarations of a file with the absolute names of what they declare and of what they name, as
+    # `resolve_type_names` gives them. A rule says what each kind of member and of declaration is with absolute names:
+    # what it has twice, before and after, is not changed.
+    module Absolute
+      import AST::{Declarations, Members}
+      import AST::substituted_type_params
+      import Members::MethodDefinition
+      import Types::{substituted, substituted_first, named}
+      import Resolver::scope_of
+      import Placed::full
+
+      # What gives the names that are written in the modules of a context their absolute names
+      measure at(names :: Resolver::scope, context :: Resolver::Context?) → Types::subst ≜
+        Types::subst(
+          {},
+          nil,
+          nil,
+          Resolver::scope(names.declared, names.aliases, names.uses, context)
+        )
+
+      # The absolute name of what is declared in the modules of a context
+      measure declared(context :: Resolver::Context?, name :: TypeName) → TypeName ≜
+        if context = nil ∨ context.module_name = nil
+          then full(Namespace(nil, nil, true), name)
+          else full(context.module_name.to_namespace, name)
+
+      # Whether the types of `rs` are those of `ts` with the names that a substitution gives
+      measure types(by :: Types::subst, ts :: frozen Array⟨Types::t⟩, rs :: frozen Array⟨Types::t⟩) → bool ≜
+        rs.size = ts.size ∧ substituted_first(ts, rs, ts.size, by)
+
+      # The same of the type parameters of a declaration
+      measure params(by :: Types::subst, ps :: frozen Array⟨AST::TypeParam⟩, qs :: frozen Array⟨AST::TypeParam⟩) → bool ≜
+        qs.size = ps.size ∧ substituted_type_params(ps, qs, ps.size, by)
+
+      # The same of the overloads of a method
+      least predicate overloads(by :: Types::subst, os :: seq⟨MethodDefinition::Overload⟩, rs :: seq⟨MethodDefinition::Overload⟩)
+        | overloads(by, [], [])
+        | overloads(by, os, rs) ∧ substituted_method_type(ty, new_ty, by) ⟹
+          overloads(
+            by,
+            os + [MethodDefinition::Overload(ty, annotations)],
+            rs + [MethodDefinition::Overload(new_ty, annotations)]
+          )
+
+      # The same of a member
+      least predicate member(by :: Types::subst, m :: Declarations::Class::member, r :: Declarations::Class::member)
+        | overloads(by, all->elements, new_all->elements) ⟹
+          member(
+            by,
+            MethodDefinition(x, kind, all, annotations, loc, comment, overloading, visibility),
+            MethodDefinition(x, kind, new_all, annotations, loc, comment, overloading, visibility)
+          )
+        | substituted(ty, new_ty, by) ⟹
+          member(
+            by,
+            Members::InstanceVariable(x, ty, loc, comment),
+            Members::InstanceVariable(x, new_ty, loc, comment)
+          )
+        | substituted(ty, new_ty, by) ⟹
+          member(
+            by,
+            Members::ClassInstanceVariable(x, ty, loc, comment),
+            Members::ClassInstanceVariable(x, new_ty, loc, comment)
+          )
+        | substituted(ty, new_ty, by) ⟹
+          member(
+            by,
+            Members::ClassVariable(x, ty, loc, comment),
+            Members::ClassVariable(x, new_ty, loc, comment)
+          )
+        | substituted(ty, new_ty, by) ⟹
+          member(
+            by,
+            Members::AttrReader(x, ty, ivar, kind, annotations, loc, comment, visibility),
+            Members::AttrReader(x, new_ty, ivar, kind, annotations, loc, comment, visibility)
+          )
+        | substituted(ty, new_ty, by) ⟹
+          member(
+            by,
+            Members::AttrWriter(x, ty, ivar, kind, annotations, loc, comment, visibility),
+            Members::AttrWriter(x, new_ty, ivar, kind, annotations, loc, comment, visibility)
+          )
+        | substituted(ty, new_ty, by) ⟹
+          member(
+            by,
+            Members::AttrAccessor(x, ty, ivar, kind, annotations, loc, comment, visibility),
+            Members::AttrAccessor(x, new_ty, ivar, kind, annotations, loc, comment, visibility)
+          )
+        | types(by, args, new_args) ⟹
+          member(
+            by,
+            Members::Include(name, args, annotations, loc, comment),
+            Members::Include(named(by, name), new_args, annotations, loc, comment)
+          )
+        | types(by, args, new_args) ⟹
+          member(
+            by,
+            Members::Extend(name, args, annotations, loc, comment),
+            Members::Extend(named(by, name), new_args, annotations, loc, comment)
+          )
+        | types(by, args, new_args) ⟹
+          member(
+            by,
+            Members::Prepend(name, args, annotations, loc, comment),
+            Members::Prepend(named(by, name), new_args, annotations, loc, comment)
+          )
+        | m is Members::Public ∨ m is Members::Private ∨ m is Members::Alias ⟹ member(by, m, m)
+
+      # The same of the superclass of a class
+      least predicate super_class(by :: Types::subst, s :: Declarations::Class::Super?, r :: Declarations::Class::Super?)
+        | super_class(by, nil, nil)
+        | types(by, args, new_args) ⟹
+          super_class(
+            by,
+            Declarations::Class::Super(name, args, loc),
+            Declarations::Class::Super(named(by, name), new_args, loc)
+          )
+
+      # The same of what the objects that mix a module in are
+      least predicate self_types(by :: Types::subst, ss :: seq⟨Declarations::Module::self_type⟩, rs :: seq⟨Declarations::Module::self_type⟩)
+        | self_types(by, [], [])
+        | self_types(by, ss, rs) ∧ types(by, args, new_args) ⟹
+          self_types(
+            by,
+            ss + [Declarations::Module::Self(name, args, loc)],
+            rs + [Declarations::Module::Self(named(by, name), new_args, loc)]
+          )
+        | self_types(by, ss, rs) ⟹
+          self_types(
+            by,
+            ss + [Declarations::Module::SingletonSelf(name, loc)],
+            rs + [Declarations::Module::SingletonSelf(named(by, name), loc)]
+          )
+
+      # Whether `r` is the declaration `d` with absolute names, where it is written in the modules of a context. The type
+      # parameters, the self types, and the members of a class or a module are in it, and its superclass is around it. A
+      # global variable is in no module.
+      least predicate declaration(names :: Resolver::scope, context :: Resolver::Context?, d :: Declarations::Class::member, r :: Declarations::Class::member)
+        | params(at(names, Resolver::Context(context, declared(context, x))), ps, new_ps) ∧
+            super_class(at(names, context), s, new_s) ∧
+            members(
+              names,
+              Resolver::Context(context, declared(context, x)),
+              all->elements,
+              new_all->elements
+            ) ⟹
+          declaration(
+            names,
+            context,
+            Declarations::Class(x, ps, s, all, annotations, loc, comment),
+            Declarations::Class(
+              declared(context, x),
+              new_ps,
+              new_s,
+              new_all,
+              annotations,
+              loc,
+              comment
+            )
+          )
+        | params(at(names, Resolver::Context(context, declared(context, x))), ps, new_ps) ∧
+            self_types(
+              at(names, Resolver::Context(context, declared(context, x))),
+              ss->elements,
+              new_ss->elements
+            ) ∧
+            members(
+              names,
+              Resolver::Context(context, declared(context, x)),
+              all->elements,
+              new_all->elements
+            ) ⟹
+          declaration(
+            names,
+            context,
+            Declarations::Module(x, ps, all, ss, annotations, loc, comment),
+            Declarations::Module(
+              declared(context, x),
+              new_ps,
+              new_all,
+              new_ss,
+              annotations,
+              loc,
+              comment
+            )
+          )
+        | params(at(names, context), ps, new_ps) ∧
+            members(names, context, all->elements, new_all->elements) ⟹
+          declaration(
+            names,
+            context,
+            Declarations::Interface(x, ps, all, annotations, loc, comment),
+            Declarations::Interface(
+              declared(context, x),
+              new_ps,
+              new_all,
+              annotations,
+              loc,
+              comment
+            )
+          )
+        | params(at(names, context), ps, new_ps) ∧ substituted(ty, new_ty, at(names, context)) ⟹
+          declaration(
+            names,
+            context,
+            Declarations::TypeAlias(x, ps, ty, annotations, loc, comment),
+            Declarations::TypeAlias(declared(context, x), new_ps, new_ty, annotations, loc, comment)
+          )
+        | substituted(ty, new_ty, at(names, context)) ⟹
+          declaration(
+            names,
+            context,
+            Declarations::Constant(x, ty, loc, comment, annotations),
+            Declarations::Constant(declared(context, x), new_ty, loc, comment, annotations)
+          )
+        | substituted(ty, new_ty, at(names, nil)) ⟹
+          declaration(
+            names,
+            context,
+            Declarations::Global(g, ty, loc, comment, annotations),
+            Declarations::Global(g, new_ty, loc, comment, annotations)
+          )
+        | declaration(
+          names,
+          context,
+          Declarations::ClassAlias(x, old, loc, comment, annotations, unresolved),
+          Declarations::ClassAlias(
+            declared(context, x),
+            named(at(names, context), old),
+            loc,
+            comment,
+            annotations,
+            unresolved
+          )
+        )
+        | declaration(
+          names,
+          context,
+          Declarations::ModuleAlias(x, old, loc, comment, annotations, unresolved),
+          Declarations::ModuleAlias(
+            declared(context, x),
+            named(at(names, context), old),
+            loc,
+            comment,
+            annotations,
+            unresolved
+          )
+        )
+
+      # The same of the members and the declarations that a class or a module has, whose context is that of what is in it
+      least predicate members(names :: Resolver::scope, context :: Resolver::Context?, ms :: seq⟨Declarations::Class::member⟩, rs :: seq⟨Declarations::Class::member⟩)
+        | members(names, context, [], [])
+        | members(names, context, ms, rs) ∧ member(at(names, context), m, r) ⟹
+          members(names, context, ms + [m], rs + [r])
+        | members(names, context, ms, rs) ∧ declaration(names, context, m, r) ⟹
+          members(names, context, ms + [m], rs + [r])
+
+      # A declaration that is written in a scope, with absolute names
+      def self.resolve(decl :: Declarations::t, scope :: Resolver::Scope) → Declarations::t
+        ensures declaration(scope_of(scope), scope.context, decl, result)
+    end
+  end
+end

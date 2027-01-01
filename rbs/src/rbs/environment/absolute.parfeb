@@ -1,0 +1,388 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Environment
+    module Absolute
+      import AST::{Declarations, Members}
+      import Members::MethodDefinition
+      import Resolver::scope_of
+      import Substitution::value
+
+      # The first elements of a sequence, and the next one
+      lemma next_member: ∀ s :: seq⟨Declarations::Class::member⟩, i :: Integer.
+        0 ≤ i < s.size ⇒ s.first(i + 1) = s.first(i) + [s[i]]
+      end
+
+      lemma next_type: ∀ s :: seq⟨Declarations::Module::self_type⟩, i :: Integer.
+        0 ≤ i < s.size ⇒ s.first(i + 1) = s.first(i) + [s[i]]
+      end
+
+      def self.resolve(decl, scope)
+        declare(decl, scope, scope.context)
+      end
+
+      # What gives the names that are written in the modules of a context their absolute names
+      private def self.names_at(
+        scope :: Resolver::Scope,
+        context :: Resolver::Context?
+      ) → fresh Substitution
+        ensures value(result)′ = at(scope_of(scope), context)
+        let by = new Substitution
+        by.scope = new Resolver::Scope(scope.resolver, scope.uses, context)
+        by
+      end
+
+      private def self.name_at(context :: Resolver::Context?, name :: TypeName) → TypeName
+        ensures result = declared(context, name)
+        let around = context ? context.module_name : nil
+        let space = if around
+          around.to_namespace
+        else
+          new Namespace(outer: nil, last: nil, absolute: true)
+        end
+        Placed.full_name(space, name)
+      end
+
+      private def self.types_by(
+        all :: frozen Array⟨Types::t⟩,
+        by :: Substitution
+      ) → frozen Array⟨Types::t⟩
+        ensures types(value(by), all, result)
+        Types::Substituting.types(all, by)
+      end
+
+      private def self.params_by(
+        all :: frozen Array⟨AST::TypeParam⟩,
+        by :: Substitution
+      ) → frozen Array⟨AST::TypeParam⟩
+        ensures params(value(by), all, result)
+        AST::TypeParam.substituted(all, by)
+      end
+
+      private def self.overloads_by(
+        all :: frozen Array⟨MethodDefinition::Overload⟩,
+        by :: Substitution
+      ) → frozen Array⟨MethodDefinition::Overload⟩
+        ensures overloads(value(by), all->elements, result->elements)
+        let out = new Array⟨MethodDefinition::Overload⟩
+        var index = 0
+        while index < all.size
+          invariant 0 ≤ index ≤ all.size ∧ out.size = index
+          invariant overloads(value(by), all->elements.first(index), out->elements)
+          decreases all.size - index
+          out << all.fetch(index).sub(by)
+          assert all->elements.first(index + 1) = all->elements.first(
+            index
+          ) + [all->elements[index]]
+          index += 1
+        end
+        out
+      end
+
+      private def self.member_by(item :: Members::t, by :: Substitution) → Members::t
+        ensures member(value(by), item, result)
+        case item
+        when MethodDefinition
+          new MethodDefinition(
+            name: item.name,
+            kind: item.kind,
+            overloads: overloads_by(item.overloads, by),
+            annotations: item.annotations,
+            location: item.location,
+            comment: item.comment,
+            overloading: item.overloading,
+            visibility: item.visibility
+          )
+        when Members::InstanceVariable
+          new Members::InstanceVariable(
+            name: item.name,
+            type: item.type.sub(by),
+            location: item.location,
+            comment: item.comment
+          )
+        when Members::ClassInstanceVariable
+          new Members::ClassInstanceVariable(
+            name: item.name,
+            type: item.type.sub(by),
+            location: item.location,
+            comment: item.comment
+          )
+        when Members::ClassVariable
+          new Members::ClassVariable(
+            name: item.name,
+            type: item.type.sub(by),
+            location: item.location,
+            comment: item.comment
+          )
+        when Members::AttrReader
+          new Members::AttrReader(
+            name: item.name,
+            type: item.type.sub(by),
+            ivar_name: item.ivar_name,
+            kind: item.kind,
+            annotations: item.annotations,
+            location: item.location,
+            comment: item.comment,
+            visibility: item.visibility
+          )
+        when Members::AttrWriter
+          new Members::AttrWriter(
+            name: item.name,
+            type: item.type.sub(by),
+            ivar_name: item.ivar_name,
+            kind: item.kind,
+            annotations: item.annotations,
+            location: item.location,
+            comment: item.comment,
+            visibility: item.visibility
+          )
+        when Members::AttrAccessor
+          new Members::AttrAccessor(
+            name: item.name,
+            type: item.type.sub(by),
+            ivar_name: item.ivar_name,
+            kind: item.kind,
+            annotations: item.annotations,
+            location: item.location,
+            comment: item.comment,
+            visibility: item.visibility
+          )
+        when Members::Include
+          new Members::Include(
+            name: by.rename(item.name),
+            args: types_by(item.args, by),
+            annotations: item.annotations,
+            location: item.location,
+            comment: item.comment
+          )
+        when Members::Extend
+          new Members::Extend(
+            name: by.rename(item.name),
+            args: types_by(item.args, by),
+            annotations: item.annotations,
+            location: item.location,
+            comment: item.comment
+          )
+        when Members::Prepend
+          new Members::Prepend(
+            name: by.rename(item.name),
+            args: types_by(item.args, by),
+            annotations: item.annotations,
+            location: item.location,
+            comment: item.comment
+          )
+        else
+          item
+        end
+      end
+
+      private def self.super_by(
+        inherited :: Declarations::Class::Super?,
+        by :: Substitution
+      ) → Declarations::Class::Super?
+        ensures super_class(value(by), inherited, result)
+        return nil unless inherited
+        new Declarations::Class::Super(
+          name: by.rename(inherited.name),
+          args: types_by(inherited.args, by),
+          location: inherited.location
+        )
+      end
+
+      private def self.self_types_by(
+        all :: frozen Array⟨Declarations::Module::self_type⟩,
+        by :: Substitution
+      ) → frozen Array⟨Declarations::Module::self_type⟩
+        ensures self_types(value(by), all->elements, result->elements)
+        let out = new Array⟨Declarations::Module::self_type⟩
+        var index = 0
+        while index < all.size
+          invariant 0 ≤ index ≤ all.size ∧ out.size = index
+          invariant self_types(value(by), all->elements.first(index), out->elements)
+          decreases all.size - index
+          let before = out.dup.freeze
+          let item = all.fetch(index)
+          case item
+          when Declarations::Module::Self
+            let made = new Declarations::Module::Self(
+              name: by.rename(item.name),
+              args: types_by(item.args, by),
+              location: item.location
+            )
+            assert self_types(
+              value(by),
+              all->elements.first(index) + [item],
+              before->elements + [made]
+            )
+            out << made
+          when Declarations::Module::SingletonSelf
+            let made = new Declarations::Module::SingletonSelf(
+              name: by.rename(item.name),
+              location: item.location
+            )
+            assert self_types(
+              value(by),
+              all->elements.first(index) + [item],
+              before->elements + [made]
+            )
+            out << made
+          end
+          assert all->elements.first(index + 1) = all->elements.first(
+            index
+          ) + [all->elements[index]]
+            by next_type(all->elements, index)
+          index += 1
+        end
+        out
+      end
+
+      # The declaration with absolute names, in the modules of a context
+      private def self.declare(
+        decl :: Declarations::t,
+        scope :: Resolver::Scope,
+        context :: Resolver::Context?
+      ) → Declarations::t
+        ensures   declaration(scope_of(scope), context, decl, result)
+        decreases decl, 0
+        let by = names_at(scope, context)
+        case decl
+        when Declarations::Class
+          let name = name_at(context, decl.name)
+          let inside = new Resolver::Context(outer: context, module_name: name)
+          let inner = names_at(scope, inside)
+          new Declarations::Class(
+            name: name,
+            type_params: params_by(decl.type_params, inner),
+            super_class: super_by(decl.super_class, by),
+            members: declare_all(decl.members, scope, inside, inner),
+            annotations: decl.annotations,
+            location: decl.location,
+            comment: decl.comment
+          )
+        when Declarations::Module
+          let name = name_at(context, decl.name)
+          let inside = new Resolver::Context(outer: context, module_name: name)
+          let inner = names_at(scope, inside)
+          new Declarations::Module(
+            name: name,
+            type_params: params_by(decl.type_params, inner),
+            members: declare_all(decl.members, scope, inside, inner),
+            self_types: self_types_by(decl.self_types, inner),
+            annotations: decl.annotations,
+            location: decl.location,
+            comment: decl.comment
+          )
+        when Declarations::Interface
+          new Declarations::Interface(
+            name: name_at(context, decl.name),
+            type_params: params_by(decl.type_params, by),
+            members: members_by(decl.members, scope, context, by),
+            annotations: decl.annotations,
+            location: decl.location,
+            comment: decl.comment
+          )
+        when Declarations::TypeAlias
+          new Declarations::TypeAlias(
+            name: name_at(context, decl.name),
+            type_params: params_by(decl.type_params, by),
+            type: decl.type.sub(by),
+            annotations: decl.annotations,
+            location: decl.location,
+            comment: decl.comment
+          )
+        when Declarations::Constant
+          new Declarations::Constant(
+            name: name_at(context, decl.name),
+            type: decl.type.sub(by),
+            location: decl.location,
+            comment: decl.comment,
+            annotations: decl.annotations
+          )
+        when Declarations::Global
+          # RBS resolves the names in the type of a global variable at the top, wherever it is written
+          new Declarations::Global(
+            name: decl.name,
+            type: decl.type.sub(names_at(scope, nil)),
+            location: decl.location,
+            comment: decl.comment,
+            annotations: decl.annotations
+          )
+        when Declarations::ClassAlias
+          new Declarations::ClassAlias(
+            new_name: name_at(context, decl.new_name),
+            old_name: by.rename(decl.old_name),
+            location: decl.location,
+            comment: decl.comment,
+            annotations: decl.annotations,
+            unresolved_old_name: decl.unresolved_old_name
+          )
+        when Declarations::ModuleAlias
+          new Declarations::ModuleAlias(
+            new_name: name_at(context, decl.new_name),
+            old_name: by.rename(decl.old_name),
+            location: decl.location,
+            comment: decl.comment,
+            annotations: decl.annotations,
+            unresolved_old_name: decl.unresolved_old_name
+          )
+        end
+      end
+
+      # The members of an interface, which are no declarations
+      private def self.members_by(
+        all :: frozen Array⟨Members::t⟩,
+        scope :: Resolver::Scope,
+        context :: Resolver::Context?,
+        by :: Substitution
+      ) → frozen Array⟨Members::t⟩
+        requires value(by) = at(scope_of(scope), context)
+        ensures  members(scope_of(scope), context, all->elements, result->elements)
+        let out = new Array⟨Members::t⟩
+        var index = 0
+        while index < all.size
+          invariant 0 ≤ index ≤ all.size ∧ out.size = index
+          invariant members(scope_of(scope), context, all->elements.first(index), out->elements)
+          decreases all.size - index
+          out << member_by(all.fetch(index), by)
+          assert all->elements.first(index + 1) = all->elements.first(
+            index
+          ) + [all->elements[index]]
+            by next_member(all->elements, index)
+          index += 1
+        end
+        out
+      end
+
+      private def self.declare_all(
+        all :: frozen Array⟨Declarations::Class::member⟩,
+        scope :: Resolver::Scope,
+        context :: Resolver::Context?,
+        by :: Substitution
+      ) → frozen Array⟨Declarations::Class::member⟩
+        requires  value(by) = at(scope_of(scope), context)
+        ensures   members(scope_of(scope), context, all->elements, result->elements)
+        decreases all, 0
+        let out = new Array⟨Declarations::Class::member⟩
+        var index = 0
+        while index < all.size
+          invariant 0 ≤ index ≤ all.size ∧ out.size = index
+          invariant members(scope_of(scope), context, all->elements.first(index), out->elements)
+          decreases all.size - index
+          let item = all.fetch(index)
+          case item
+          when Declarations::Class, Declarations::Module, Declarations::Interface, Declarations::Constant, Declarations::Global, Declarations::TypeAlias, Declarations::ClassAlias, Declarations::ModuleAlias
+            out << declare(item, scope, context)
+          else
+            out << member_by(item, by)
+          end
+          assert all->elements.first(index + 1) = all->elements.first(
+            index
+          ) + [all->elements[index]]
+            by next_member(all->elements, index)
+          index += 1
+        end
+        out
+      end
+    end
+  end
+end

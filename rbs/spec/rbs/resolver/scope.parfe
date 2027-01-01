@@ -1,0 +1,46 @@
+module RBS
+  module Resolver
+    import TypeNameResolver::resolved
+    import Environment::UseMap::imported
+
+    # Where a type name is written, as a value: the declared names and the aliases of the signatures, the type names
+    # that the `use` directives of the file give, and the modules around the name
+    model data scope(
+      declared :: set⟨TypeName⟩,
+      aliases :: map⟨TypeName, Alias⟩,
+      uses :: map⟨Symbol, TypeName⟩,
+      context :: Context?
+    )
+
+    # The absolute name of a type name that is written in a scope: what the name that `use` gives it resolves to, and
+    # where that is nothing declared, the name that `use` gives it
+    measure absolute(scope :: scope, name :: TypeName) → TypeName ≜
+      let used = (if imported(scope.uses, name) ≠ nil then imported(scope.uses, name) else name) in
+        let full = resolved(scope.declared, scope.aliases, used, scope.context) in
+        if full ≠ nil then full else used
+
+    measure scope_of(s :: Scope) → scope ≜
+      scope(s.resolver->declared, s.resolver->aliases, s.uses->map, s.context)
+
+    # Where a type name is written: the resolver of the signatures, the names that `use` gives in the file, and the
+    # modules around the name
+    class Scope
+      def resolver → TypeNameResolver
+
+      def uses → Environment::UseMap
+
+      def context → Context?
+
+      def initialize(
+        resolver :: TypeNameResolver,
+        uses :: Environment::UseMap,
+        context :: Context?
+      ) → void
+        ensures self.resolver′ = resolver ∧ self.uses′ = uses ∧ self.context′ = context
+
+      # The absolute name of a type name that is written there
+      def absolute(name :: TypeName) → TypeName
+        ensures result = absolute(scope_of(self), name)
+    end
+  end
+end

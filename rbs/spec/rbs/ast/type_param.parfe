@@ -99,7 +99,7 @@ module RBS
         else let p = ps[n - 1] in
           if p.default_type ≠ nil ∧ argument_index(ps, n - 1) ≥ args.size
             then (p.name ∈ ignored ∨
-              substituted_optional(p.default_type, m[p.name], Types::subst(scope, nil, nil))) ∧
+              substituted_optional(p.default_type, m[p.name], Types::subst(scope, nil, nil, nil))) ∧
               defaulted(ps, args, n - 1, m0, m, scope, ignored ∪ {p.name})
             else defaulted(ps, args, n - 1, m0, m, scope, ignored)
       decreases n
@@ -217,8 +217,21 @@ module RBS
             params->elements[i],
             result->elements[i],
             new_names->elements[i],
-            Types::subst(renaming(params->elements, new_names->elements, params.size), nil, nil)
+            Types::subst(
+              renaming(params->elements, new_names->elements, params.size),
+              nil,
+              nil,
+              nil
+            )
           )
+
+      # The parameters with the types of a substitution in their bounds and their default types
+      def self.substituted(
+        params :: frozen Array⟨TypeParam⟩,
+        by :: Substitution
+      ) → frozen Array⟨TypeParam⟩
+        ensures result.size = params.size
+        ensures substituted_type_params(params, result, params.size, value(by))
 
       # The substitution of the arguments for the parameters, with the default types of those without an argument, and
       # `untyped` for a parameter without an argument and a default type, or nil where there are no parameters

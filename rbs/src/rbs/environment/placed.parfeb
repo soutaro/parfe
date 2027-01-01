@@ -43,15 +43,15 @@ module RBS
 
         case decl
         when AST::Declarations::Class, AST::Declarations::Module
-          let name = name_in(space, decl.name)
+          let name = full_name(space, decl.name)
           found << new Placed(name: name, context: context, decl: decl)
           enter_members(decl.members, name, context, found)
         when AST::Declarations::Global
           found << new Placed(name: nil, context: context, decl: decl)
         when AST::Declarations::ClassAlias, AST::Declarations::ModuleAlias
-          found << new Placed(name: name_in(space, decl.new_name), context: context, decl: decl)
+          found << new Placed(name: full_name(space, decl.new_name), context: context, decl: decl)
         else
-          found << new Placed(name: name_in(space, decl.name), context: context, decl: decl)
+          found << new Placed(name: full_name(space, decl.name), context: context, decl: decl)
         end
       end
 
@@ -79,9 +79,7 @@ module RBS
         end
       end
 
-      private def self.name_in(space :: Namespace, name :: TypeName) → TypeName
-        ensures result = full(space, name)
-
+      def self.full_name(space, name)
         let found = name.with_prefix(space)
         return found if name.absolute?
         assert found.namespace = joined(space, name.namespace)
