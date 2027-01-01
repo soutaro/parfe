@@ -1,0 +1,188 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Environment
+    class Names
+      let @resolver :: Resolver
+      let @classes :: own Hash⟨TypeName, module_entry⟩
+      let @aliases :: own Hash⟨TypeName, alias_entry⟩
+      let @constants :: own Hash⟨TypeName, ConstantEntry⟩
+      let @interfaces :: own Hash⟨TypeName, InterfaceEntry⟩
+      let @type_aliases :: own Hash⟨TypeName, TypeAliasEntry⟩
+      let @globals :: own Hash⟨Symbol, GlobalEntry⟩
+
+      model classes = @classes
+      model aliases = @aliases
+      model constants = @constants
+      model interfaces = @interfaces
+      model type_aliases = @type_aliases
+      model globals = @globals
+
+      def initialize(resolver, from = nil)
+        @resolver = resolver
+        if from
+          @classes = from.class_table.dup
+          @aliases = from.alias_table.dup
+          @constants = from.constant_table.dup
+          @interfaces = from.interface_table.dup
+          @type_aliases = from.type_alias_table.dup
+          @globals = from.global_table.dup
+        else
+          @classes = new Hash⟨TypeName, module_entry⟩
+          @aliases = new Hash⟨TypeName, alias_entry⟩
+          @constants = new Hash⟨TypeName, ConstantEntry⟩
+          @interfaces = new Hash⟨TypeName, InterfaceEntry⟩
+          @type_aliases = new Hash⟨TypeName, TypeAliasEntry⟩
+          @globals = new Hash⟨Symbol, GlobalEntry⟩
+        end
+      end
+
+      def copy(resolver)
+        new Names(resolver, self)
+      end
+
+      def constant(name)
+        let opened = @classes[name]
+        return opened if opened
+        let renamed = @aliases[name]
+        return renamed if renamed
+        @constants[name]
+      end
+
+      def module_name?(name)
+        !@classes[name].nil? || !@aliases[name].nil?
+      end
+
+      def type_name?(name)
+        !@interfaces[name].nil? || !@type_aliases[name].nil? || module_name?(name)
+      end
+
+      def open_class(name)
+        let known = constant(name)
+        return known if known
+        let entry = new ClassEntry(name)
+        @classes[name] = entry
+        entry
+      end
+
+      def open_module(name)
+        let known = constant(name)
+        return known if known
+        let entry = new ModuleEntry(name)
+        @classes[name] = entry
+        entry
+      end
+
+      def add_alias(name, entry)
+        let known = constant(name)
+        @aliases[name] = entry unless known
+        known
+      end
+
+      def add_constant(name, entry)
+        let known = constant(name)
+        @constants[name] = entry unless known
+        known
+      end
+
+      def add_interface(name, entry)
+        let known = @interfaces[name]
+        @interfaces[name] = entry unless known
+        known
+      end
+
+      def add_type_alias(name, entry)
+        let known = @type_aliases[name]
+        @type_aliases[name] = entry unless known
+        known
+      end
+
+      def add_global(name, entry)
+        let known = @globals[name]
+        @globals[name] = entry unless known
+        known
+      end
+
+      def normalize_module(name)
+        raise "Class/module name is expected: #{name}" unless name.class?
+        let full = name.absolute!
+        let entry = @aliases[full]
+        return @classes[full] ? full : nil unless entry
+        let target = target_of(entry)
+        return @resolver.resolve(full) unless target.absolute?
+        if @classes[target]
+          target
+        else
+          nil
+        end
+      end
+
+      def normalize(name)
+        return normalize_module(name) if name.class?
+        let full = place(name)
+        return full unless full
+        if type_name?(full)
+          full
+        else
+          nil
+        end
+      end
+
+      def normalized_constant(name)
+        let full = normalize_module(name)
+        return @classes[full] if full
+        return nil if name.namespace.empty?
+        let place = place(name)
+        if place
+          @constants[place]
+        else
+          nil
+        end
+      end
+
+      def class_table
+        @classes
+      end
+
+      def alias_table
+        @aliases
+      end
+
+      def constant_table
+        @constants
+      end
+
+      def interface_table
+        @interfaces
+      end
+
+      def type_alias_table
+        @type_aliases
+      end
+
+      def global_table
+        @globals
+      end
+
+      private def target_of(entry :: alias_entry) → TypeName
+        ensures result = old_name(entry)
+
+        case entry
+        when ClassAliasEntry then entry.old_name
+        else
+          entry.old_name
+        end
+      end
+
+      # The name in the module that its namespace means
+      private def place(name :: TypeName) → TypeName | false | nil
+        ensures resolved(self) ⇒ result = placed(self, name)
+
+        return name if name.namespace.empty?
+        let parent = normalize_module(name.namespace.to_type_name)
+        return parent unless parent
+        new TypeName(namespace: parent.to_namespace, name: name.name, kind: name.kind)
+      end
+    end
+  end
+end

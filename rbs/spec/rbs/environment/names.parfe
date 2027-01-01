@@ -1,0 +1,178 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Environment
+    # What the names of an environment are declared as, and what a name means with the aliases of classes and modules
+    class Names
+      import Namespace::module_name
+
+      type module_entry = ClassEntry | ModuleEntry
+      type alias_entry = ClassAliasEntry | ModuleAliasEntry
+
+      # What a constant of Ruby is declared as
+      type constant_entry = module_entry | alias_entry | ConstantEntry
+
+      # The declared names, each with its entry
+      model classes :: map⟨TypeName, module_entry⟩
+      model aliases :: map⟨TypeName, alias_entry⟩
+      model constants :: map⟨TypeName, ConstantEntry⟩
+      model interfaces :: map⟨TypeName, InterfaceEntry⟩
+      model type_aliases :: map⟨TypeName, TypeAliasEntry⟩
+      model globals :: map⟨Symbol, GlobalEntry⟩
+
+      # A constant is declared as one of a class or a module, an alias of one, and a constant with a type
+      invariant apart(self)
+
+      measure apart(names :: view Names) → bool ≜
+        (∀ x ∈ names->classes. x ∉ names->aliases ∧ x ∉ names->constants) ∧
+          (∀ x ∈ names->aliases. x ∉ names->constants)
+
+      # Whether each alias says an absolute name, as it does when the names are resolved
+      measure resolved(names :: Names) → bool ≜
+        ∀ x ∈ names->aliases. old_name(names->aliases[x]).absolute?
+
+      measure old_name(entry :: alias_entry) → TypeName ≜
+        if entry is ClassAliasEntry then entry->old_name else entry->old_name
+
+      # The class or the module that an absolute name means: the one that is declared with the name, or with the old name
+      # of its alias
+      measure meant(names :: Names, name :: TypeName) → TypeName? ≜
+        let target = (if name ∈ names->aliases then old_name(names->aliases[name]) else name) in
+          if target ∈ names->classes then target else nil
+
+      # The name in the module that its namespace means, or nil where the namespace means none
+      measure placed(names :: Names, name :: TypeName) → TypeName? ≜
+        let space = module_name(name.namespace) in
+          if space = nil
+            then name
+            else let parent = meant(names, space.absolute!) in
+              if parent = nil then nil else TypeName(parent.to_namespace, name.name, name.kind)
+
+      # The declared class, module, interface, or type alias that a name means. The namespace of the name of a class or a
+      # module is as it is declared, as in the gem: where `::B` is another name of `::A`, `::B::t` means `::A::t`, and
+      # `::B::M` means nothing.
+      measure normal(names :: Names, name :: TypeName) → TypeName? ≜
+        if name.class?
+          then meant(names, name.absolute!)
+          else let full = placed(names, name) in
+            if full ≠ nil ∧ names.type_name?(full) then full else nil
+
+      # Nothing is declared, or what `from` has is
+      def initialize(resolver :: Resolver, from = nil :: view Names?) → void
+        requires from ≠ nil ⇒ apart(from)
+        ensures  from = nil ⇒ classes′ = {} ∧ aliases′ = {} ∧ constants′ = {}
+        ensures  from = nil ⇒ interfaces′ = {} ∧ type_aliases′ = {} ∧ globals′ = {}
+        ensures  from ≠ nil ⇒
+          classes′ = from->classes ∧ aliases′ = from->aliases ∧ constants′ = from->constants
+        ensures  from ≠ nil ⇒
+          interfaces′ = from->interfaces ∧
+            type_aliases′ = from->type_aliases ∧
+            globals′ = from->globals
+
+      # Other names with the same declarations
+      def copy(resolver :: Resolver) → fresh Names
+        ensures result->classes = classes ∧
+          result->aliases = aliases ∧
+          result->constants = constants
+        ensures result->interfaces = interfaces ∧
+          result->type_aliases = type_aliases ∧
+          result->globals = globals
+
+      # The entry of a constant, or nil where it is not declared
+      def constant(name :: TypeName) → constant_entry? ≜
+          if name ∈ classes
+            then classes[name]
+            else if name ∈ aliases then aliases[name] else constants[name]
+
+      # Whether the name is of a class or a module, or is an alias of one
+      def module_name?(name :: TypeName) → bool ≜ name ∈ classes ∨ name ∈ aliases
+
+      def type_name?(name :: TypeName) → bool ≜
+          name ∈ interfaces ∨ name ∈ type_aliases ∨ module_name?(name)
+
+      # The entry of a class, which is made where the constant is not declared. A constant that is declared as another
+      # one gives the entry that it has.
+      def open_class(name :: TypeName) → constant_entry
+        modifies classes
+        ensures  constant(name) ≠ nil ⇒ result = constant(name) ∧ classes′ = classes
+        ensures  constant(name) = nil ⇒ result is ClassEntry ∧ classes′ = classes + {name => result}
+
+      # The same of a module
+      def open_module(name :: TypeName) → constant_entry
+        modifies classes
+        ensures  constant(name) ≠ nil ⇒ result = constant(name) ∧ classes′ = classes
+        ensures  constant(name) = nil ⇒
+          result is ModuleEntry ∧ classes′ = classes + {name => result}
+
+      # Adds an alias of a class or a module where the constant is not declared, or gives the entry that it has
+      def add_alias(name :: TypeName, entry :: alias_entry) → constant_entry?
+        modifies aliases
+        ensures  result = constant(name)
+        ensures  aliases′ = (if result = nil then aliases + {name => entry} else aliases)
+
+      # The same of a constant with a type
+      def add_constant(name :: TypeName, entry :: ConstantEntry) → constant_entry?
+        modifies constants
+        ensures  result = constant(name)
+        ensures  constants′ = (if result = nil then constants + {name => entry} else constants)
+
+      def add_interface(name :: TypeName, entry :: InterfaceEntry) → InterfaceEntry?
+        modifies interfaces
+        ensures  result = interfaces[name]
+        ensures  interfaces′ = (if result = nil then interfaces + {name => entry} else interfaces)
+
+      def add_type_alias(name :: TypeName, entry :: TypeAliasEntry) → TypeAliasEntry?
+        modifies type_aliases
+        ensures  result = type_aliases[name]
+        ensures  type_aliases′ = (if result = nil
+          then type_aliases + {name => entry}
+          else type_aliases)
+
+      def add_global(name :: Symbol, entry :: GlobalEntry) → GlobalEntry?
+        modifies globals
+        ensures  result = globals[name]
+        ensures  globals′ = (if result = nil then globals + {name => entry} else globals)
+
+      # The declared class or module that the name of one means, or nil. It is false where an alias that is not resolved
+      # leads to itself. Another name stops the program.
+      def normalize_module(name :: TypeName) → TypeName | false | nil
+        ensures name.class?
+        ensures resolved(self) ⇒ result = meant(self, name.absolute!)
+
+      # The same of any name of a type, with its namespace
+      def normalize(name :: TypeName) → TypeName | false | nil
+        ensures resolved(self) ⇒ result = normal(self, name)
+
+      # The entry of the class or the module that a name means, or of the constant of the name in the module that its
+      # namespace means. A constant at the top, which has no namespace, has none, as in the gem.
+      def normalized_constant(name :: TypeName) → module_entry | ConstantEntry | nil
+        ensures resolved(self) ⇒
+          (let full = meant(self, name.absolute!) in
+            if full ≠ nil
+              then result = classes[full]
+              else if module_name(name.namespace) = nil
+                then result = nil
+                else let place = placed(self, name) in
+                  result = (if place = nil then nil else constants[place]))
+
+      # The tables, which a caller reads
+      def class_table → view Hash⟨TypeName, module_entry⟩
+        ensures result->entries = classes
+
+      def alias_table → view Hash⟨TypeName, alias_entry⟩
+        ensures result->entries = aliases
+
+      def constant_table → view Hash⟨TypeName, ConstantEntry⟩
+        ensures result->entries = constants
+
+      def interface_table → view Hash⟨TypeName, InterfaceEntry⟩
+        ensures result->entries = interfaces
+
+      def type_alias_table → view Hash⟨TypeName, TypeAliasEntry⟩
+        ensures result->entries = type_aliases
+
+      def global_table → view Hash⟨Symbol, GlobalEntry⟩
+        ensures result->entries = globals
+    end
+  end
+end
