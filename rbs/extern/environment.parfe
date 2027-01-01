@@ -5,13 +5,32 @@ extern
       def initialize(name: :: TypeName, decl: :: Environment::declaration) → void
     end
 
+    # A declaration of a name that is declared already, with the other ones
+    class DuplicatedDeclarationError < StandardError
+      def initialize(
+        name :: TypeName | Symbol,
+        *decls :: Array⟨Environment::any_declaration⟩
+      ) → void
+    end
+
     class Environment
       # The entries of the names that have one declaration. The name and the declaration of one do not change.
       class SingleEntry
         model name :: TypeName
+        model decl :: single_declaration
+
+        def initialize(
+          name: :: TypeName,
+          decl: :: single_declaration,
+          context: :: Resolver::Context?
+        ) → void
+          ensures self->name′ = name ∧ self->decl′ = decl
 
         def name → TypeName
           ensures result = name
+
+        def decl → single_declaration
+          ensures result = decl
       end
 
       class InterfaceEntry < SingleEntry
@@ -27,6 +46,13 @@ extern
       class ClassAliasEntry < SingleEntry
         model old_name :: TypeName
 
+        def initialize(
+          name: :: TypeName,
+          decl: :: alias_declaration,
+          context: :: Resolver::Context?
+        ) → void
+          ensures self->name′ = name ∧ self->decl′ = decl ∧ self->old_name′ = aliased(decl)
+
         def old_name → TypeName
           ensures result = old_name
       end
@@ -34,15 +60,33 @@ extern
       class ModuleAliasEntry < SingleEntry
         model old_name :: TypeName
 
+        def initialize(
+          name: :: TypeName,
+          decl: :: alias_declaration,
+          context: :: Resolver::Context?
+        ) → void
+          ensures self->name′ = name ∧ self->decl′ = decl ∧ self->old_name′ = aliased(decl)
+
         def old_name → TypeName
           ensures result = old_name
       end
 
       class GlobalEntry
         model name :: Symbol
+        model decl :: AST::Declarations::Global
+
+        def initialize(
+          name: :: Symbol,
+          decl: :: AST::Declarations::Global,
+          context: :: Resolver::Context?
+        ) → void
+          ensures self->name′ = name ∧ self->decl′ = decl
 
         def name → Symbol
           ensures result = name
+
+        def decl → AST::Declarations::Global
+          ensures result = decl
       end
 
       class Names
@@ -79,6 +123,27 @@ extern
 
             def type_params → frozen Array⟨TypeParam⟩
               ensures result->elements = []
+          end
+
+          class ConstantDecl
+          end
+
+          # Another name of a class or a module, by the annotation that says which of the two it is
+          class ClassModuleAliasDecl
+            model old_name :: TypeName
+
+            def old_name → TypeName
+              ensures result = old_name
+
+            def annotation → Annotations::ClassAliasAnnotation | Annotations::ModuleAliasAnnotation
+          end
+        end
+
+        module Annotations
+          class ClassAliasAnnotation
+          end
+
+          class ModuleAliasAnnotation
           end
         end
       end

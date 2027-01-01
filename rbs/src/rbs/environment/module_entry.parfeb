@@ -5,25 +5,37 @@ module RBS
     class ModuleEntry
       let @name :: TypeName
       let @decls :: own Array⟨module_declaration⟩
+      let @contexts :: own Array⟨Resolver::Context?⟩
 
       # That the type parameters agree, until a declaration is added
       untracked var @validated :: bool
 
       model decls = @decls
+      model contexts = @contexts
 
       invariant @validated ⇒ (∀ decl ∈ decls. alike(params_of(decls[0]), params_of(decl)))
 
       def initialize(name)
         @name = name
         @decls = new Array⟨module_declaration⟩
+        @contexts = new Array⟨Resolver::Context?⟩
         @validated = false
       end
 
       attr_reader :name
 
-      def add_decl(decl)
+      def add_decl(decl, context)
         @validated = false
         @decls << decl
+        @contexts << context
+      end
+
+      def declarations
+        @decls
+      end
+
+      def surroundings
+        @contexts
       end
 
       def empty?

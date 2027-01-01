@@ -4,7 +4,7 @@ module RBS
   class Environment
     class Names
       let @resolver :: Resolver
-      let @classes :: own Hash⟨TypeName, module_entry⟩
+      let @classes :: own Hash⟨TypeName, own ClassEntry | own ModuleEntry⟩
       let @aliases :: own Hash⟨TypeName, alias_entry⟩
       let @constants :: own Hash⟨TypeName, ConstantEntry⟩
       let @interfaces :: own Hash⟨TypeName, InterfaceEntry⟩
@@ -18,27 +18,14 @@ module RBS
       model type_aliases = @type_aliases
       model globals = @globals
 
-      def initialize(resolver, from = nil)
+      def initialize(resolver)
         @resolver = resolver
-        if from
-          @classes = from.class_table.dup
-          @aliases = from.alias_table.dup
-          @constants = from.constant_table.dup
-          @interfaces = from.interface_table.dup
-          @type_aliases = from.type_alias_table.dup
-          @globals = from.global_table.dup
-        else
-          @classes = new Hash⟨TypeName, module_entry⟩
-          @aliases = new Hash⟨TypeName, alias_entry⟩
-          @constants = new Hash⟨TypeName, ConstantEntry⟩
-          @interfaces = new Hash⟨TypeName, InterfaceEntry⟩
-          @type_aliases = new Hash⟨TypeName, TypeAliasEntry⟩
-          @globals = new Hash⟨Symbol, GlobalEntry⟩
-        end
-      end
-
-      def copy(resolver)
-        new Names(resolver, self)
+        @classes = new Hash⟨TypeName, own ClassEntry | own ModuleEntry⟩
+        @aliases = new Hash⟨TypeName, alias_entry⟩
+        @constants = new Hash⟨TypeName, ConstantEntry⟩
+        @interfaces = new Hash⟨TypeName, InterfaceEntry⟩
+        @type_aliases = new Hash⟨TypeName, TypeAliasEntry⟩
+        @globals = new Hash⟨Symbol, GlobalEntry⟩
       end
 
       def constant(name)
@@ -57,50 +44,161 @@ module RBS
         !@interfaces[name].nil? || !@type_aliases[name].nil? || module_name?(name)
       end
 
-      def open_class(name)
+      def declare(placed)
+        let decl = placed.decl
+        let name = placed.name
+        if decl.is_a?(AST::Declarations::Global)
+          let known = @globals[decl.name]
+          raise new DuplicatedDeclarationError(decl.name, decl, known.decl) if known
+          @globals[decl.name] = new GlobalEntry(
+            name: decl.name,
+            decl: decl,
+            context: placed.context
+          )
+          return
+        end
+        raise "A declaration without a name" unless name
+        case decl
+        when AST::Declarations::Interface
+          let known = @interfaces[name]
+          raise new DuplicatedDeclarationError(name, decl, known.decl) if known
+          @interfaces[name] = new InterfaceEntry(name: name, decl: decl, context: placed.context)
+        when AST::Declarations::TypeAlias
+          let known = @type_aliases[name]
+          raise new DuplicatedDeclarationError(name, decl, known.decl) if known
+          @type_aliases[name] = new TypeAliasEntry(name: name, decl: decl, context: placed.context)
+        when AST::Declarations::Class, AST::Ruby::Declarations::ClassDecl
+          let known = @classes[name]
+          if known.is_a?(ClassEntry)
+            known.add_decl(decl, placed.context)
+          else
+            refuse(name, decl)
+            let entry = new ClassEntry(name)
+            entry.add_decl(decl, placed.context)
+            @classes[name] = entry
+          end
+        when AST::Declarations::Module, AST::Ruby::Declarations::ModuleDecl
+          let known = @classes[name]
+          if known.is_a?(ModuleEntry)
+            known.add_decl(decl, placed.context)
+          else
+            refuse(name, decl)
+            let entry = new ModuleEntry(name)
+            entry.add_decl(decl, placed.context)
+            @classes[name] = entry
+          end
+        when AST::Declarations::Constant, AST::Ruby::Declarations::ConstantDecl
+          refuse(name, decl)
+          @constants[name] = new ConstantEntry(name: name, decl: decl, context: placed.context)
+        else
+          refuse(name, decl)
+          @aliases[name] = if module_alias?(decl)
+            new ModuleAliasEntry(name: name, decl: decl, context: placed.context)
+          else
+            new ClassAliasEntry(name: name, decl: decl, context: placed.context)
+          end
+        end
+      end
+
+      def declare_all(list)
+        declare_between(list, 0, list.size)
+      end
+
+      # Adds those from the one at `first` to before the one at `last`, by halves, so that many take few places of the
+      # stack
+      private def declare_between(
+        list :: frozen Array⟨Placed⟩,
+        first :: Integer,
+        last :: Integer
+      ) → void
+        requires  0 ≤ first ≤ last ≤ list.size
+        raises    DuplicatedDeclarationError
+        modifies  classes, aliases, constants, interfaces, type_aliases, globals
+        ensures   ∀ of :: table, x :: TypeName.
+          has(self, of, x)′ ⇔ has(self, of, x) ∨ x ∈ declared(list->elements, of, first, last)
+        decreases last - first
+
+        return if first == last
+        if first + 1 == last
+          declare(list.fetch(first))
+        else
+          let middle = (first + last) / 2
+          declare_between(list, first, middle)
+          declare_between(list, middle, last)
+          assert declared(list->elements, of, first, last) = declared(
+            list->elements,
+            of,
+            first,
+            middle
+          ) ∪ declared(list->elements, of, middle, last)
+            by halves(list->elements, of, first, middle, last)
+        end
+      end
+
+      lemma halves: ∀ list :: seq⟨Placed⟩, of :: table, first, middle, last :: Integer.
+        0 ≤ first ≤ middle ≤ last ≤ list.size ⇒
+          declared(list, of, first, last) = declared(list, of, first, middle) ∪ declared(
+            list,
+            of,
+            middle,
+            last
+          )
+        decreases last
+
+        if middle = last
+          show declared(list, of, first, last) = declared(list, of, first, middle) ∪ declared(
+            list,
+            of,
+            middle,
+            last
+          )
+        else
+          assert declared(list, of, first, last - 1) = declared(list, of, first, middle) ∪ declared(
+            list,
+            of,
+            middle,
+            last - 1
+          )
+            by halves(list, of, first, middle, last - 1)
+          show declared(list, of, first, last) = declared(list, of, first, middle) ∪ declared(
+            list,
+            of,
+            middle,
+            last
+          )
+        end
+      end
+
+      # Stops where the constant is declared. The error names the first declaration that says the superclass of a class
+      # for another module in RBS, and every one otherwise, as that of the gem.
+      private def refuse(name :: TypeName, decl :: any_declaration) → void
+        raises DuplicatedDeclarationError when constant(name) ≠ nil
+
         let known = constant(name)
-        return known if known
-        let entry = new ClassEntry(name)
-        @classes[name] = entry
-        entry
+        case known
+        when nil then return
+        when ClassEntry
+          if decl.is_a?(AST::Declarations::Module)
+            raise new DuplicatedDeclarationError(name, decl, known.primary_decl)
+          end
+          raise new DuplicatedDeclarationError(name, decl, *known.declarations)
+        when ModuleEntry
+          if decl.is_a?(AST::Declarations::Class)
+            raise new DuplicatedDeclarationError(name, decl, known.primary_decl)
+          end
+          raise new DuplicatedDeclarationError(name, decl, *known.declarations)
+        else
+          raise new DuplicatedDeclarationError(name, decl, known.decl)
+        end
       end
 
-      def open_module(name)
-        let known = constant(name)
-        return known if known
-        let entry = new ModuleEntry(name)
-        @classes[name] = entry
-        entry
-      end
+      private def module_alias?(decl :: alias_declaration) → bool
+        ensures decl is AST::Declarations::ClassAlias ⇒ ¬result
+        ensures decl is AST::Declarations::ModuleAlias ⇒ result
 
-      def add_alias(name, entry)
-        let known = constant(name)
-        @aliases[name] = entry unless known
-        known
-      end
-
-      def add_constant(name, entry)
-        let known = constant(name)
-        @constants[name] = entry unless known
-        known
-      end
-
-      def add_interface(name, entry)
-        let known = @interfaces[name]
-        @interfaces[name] = entry unless known
-        known
-      end
-
-      def add_type_alias(name, entry)
-        let known = @type_aliases[name]
-        @type_aliases[name] = entry unless known
-        known
-      end
-
-      def add_global(name, entry)
-        let known = @globals[name]
-        @globals[name] = entry unless known
-        known
+        return false if decl.is_a?(AST::Declarations::ClassAlias)
+        return true if decl.is_a?(AST::Declarations::ModuleAlias)
+        decl.annotation.is_a?(AST::Ruby::Annotations::ModuleAliasAnnotation)
       end
 
       def normalize_module(name)

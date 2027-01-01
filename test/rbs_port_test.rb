@@ -1201,13 +1201,16 @@ class RBSPortTest < Minitest::Test
       ::Loop: ModuleAliasEntry, normalized false nothing
       Type name `::Loop::t` cannot be normalized because it's a cyclic definition
       Class/module name is expected: ::A::t
-      a.rbs:9:0...9:11: Duplicated declaration: ::B
-      a.rbs:1:0...8:3: Duplicated declaration: ::A
-      a.rbs:1:0...8:3: Duplicated declaration: ::A
-      a.rbs:7:2...7:19: Duplicated declaration: ::A::VERSION
-      a.rbs:12:0...12:13: Duplicated declaration: $g
-      a.rbs:1:0...8:3: Duplicated declaration: ::A
-      false in the copy, true in the other, 2 declarations of ::A
+      a.rbs:11:0...11:11: Duplicated declaration: ::B
+      a.rbs:1:0...10:3: Duplicated declaration: ::A
+      a.rbs:1:0...10:3: Duplicated declaration: ::A
+      a.rbs:9:2...9:19: Duplicated declaration: ::A::VERSION
+      a.rbs:14:0...14:13: Duplicated declaration: $g
+      a.rbs:1:0...10:3: Duplicated declaration: ::A
+      ::C is declared: false, in the copy: true
+      declarations of ::A: 1, in the copy: 2
+      ::A::M::N: [[nil, ::A], ::A::M]
+      ::A::VERSION: [nil, ::A]
     OUTPUT
       require "rbs"
 
@@ -1223,6 +1226,8 @@ class RBSPortTest < Minitest::Test
       raw.add_source(source("a.rbs", <<~RBS))
         class A
           module M
+            class N
+            end
           end
           interface _I
           end
@@ -1258,10 +1263,17 @@ class RBSPortTest < Minitest::Test
       attempt.() { env.dup.add_source(source("b.rb", "module A\nend")) }
 
       copy = env.dup
-      copy.add_source(source("c.rbs", "class C\nend"))
+      copy.add_source(source("c.rbs", "class C\nend\nclass A\nend"))
+      a = RBS::TypeName.parse("::A")
       c = RBS::TypeName.parse("::C")
-      env.add_source(source("d.rbs", "class A\nend"))
-      puts "#{env.class_decl?(c)} in the copy, #{copy.class_decl?(c)} in the other, #{env.class_decls[RBS::TypeName.parse("::A")].each_decl.count} declarations of ::A"
+      puts "#{c} is declared: #{env.class_decl?(c)}, in the copy: #{copy.class_decl?(c)}"
+      puts "declarations of #{a}: #{env.class_decls[a].each_decl.count}, in the copy: #{copy.class_decls[a].each_decl.count}"
+
+      written = ->(context) { context ? "[#{written[context[0]]}, #{context[1]}]" : "nil" }
+      inner = RBS::TypeName.parse("::A::M::N")
+      puts "#{inner}: #{written[env.class_decls[inner].context_decls[0][0]]}"
+      version = RBS::TypeName.parse("::A::VERSION")
+      puts "#{version}: #{written[env.constant_decls[version].context]}"
     RUBY
   end
 

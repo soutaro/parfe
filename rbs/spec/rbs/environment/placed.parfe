@@ -1,0 +1,58 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Environment
+    # A declaration with its full name, and the classes and the modules that it is in. A global variable has no such name.
+    data Placed(name :: TypeName?, context :: Resolver::Context?, decl :: any_declaration)
+      # A namespace in another one
+      measure joined(outer :: Namespace, inner :: Namespace) → Namespace ≜
+        if inner.outer = nil ∨ inner.last = nil
+          then outer
+          else joined(outer, inner.outer).append(inner.last)
+        decreases inner
+
+      # The full name of a name that is written in a namespace
+      measure full(space :: Namespace, name :: TypeName) → TypeName ≜
+        if name.absolute?
+          then name
+          else TypeName(joined(space, name.namespace), name.name, name.kind)
+
+      # A declaration that is written in a namespace, and then those in it, in their order
+      measure placed(decl :: AST::Declarations::t, space :: Namespace, context :: Resolver::Context?) → seq⟨Placed⟩ ≜
+        if decl is AST::Declarations::Class ∨ decl is AST::Declarations::Module
+          then let name = full(space, decl.name) in
+            [Placed(name, context, decl)] + members(decl.members, name, context, decl.members.size)
+          else if decl is AST::Declarations::Global
+            then [Placed(nil, context, decl)]
+            else if decl is AST::Declarations::ClassAlias ∨ decl is AST::Declarations::ModuleAlias
+              then [Placed(full(space, decl.new_name), context, decl)]
+              else [Placed(full(space, decl.name), context, decl)]
+        decreases decl, 0
+
+      # Those in the first `n` members of a class or a module
+      measure members(all :: frozen Array⟨AST::Declarations::Class::member⟩, name :: TypeName, context :: Resolver::Context?, n :: Integer) → seq⟨Placed⟩ ≜
+        if n ≤ 0 ∨ n > all.size
+          then []
+          else let member = all->elements[n - 1] in
+            members(all, name, context, n - 1) + (if member is AST::Declarations::Class ∨
+              member is AST::Declarations::Module ∨
+              member is AST::Declarations::Interface ∨
+              member is AST::Declarations::Constant ∨
+              member is AST::Declarations::Global ∨
+              member is AST::Declarations::TypeAlias ∨
+              member is AST::Declarations::ClassAlias ∨
+              member is AST::Declarations::ModuleAlias
+              then placed(member, name.to_namespace, Resolver::Context(context, name))
+              else [])
+        decreases all, n
+
+      # What a declaration at the top of a file, or in `space`, declares
+      def self.list(
+        decl :: AST::Declarations::t,
+        space :: Namespace,
+        context :: Resolver::Context?
+      ) → frozen Array⟨Placed⟩
+        ensures result->elements = placed(decl, space, context)
+    end
+  end
+end

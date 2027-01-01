@@ -9,6 +9,25 @@ module RBS
     type module_declaration = AST::Declarations::Module | AST::Ruby::Declarations::ModuleDecl
     type declaration = class_declaration | module_declaration
 
+    # Those of another name of a class or a module, of a constant, and of the names that have one declaration
+    type alias_declaration =
+      AST::Declarations::ClassAlias
+      | AST::Declarations::ModuleAlias
+      | AST::Ruby::Declarations::ClassModuleAliasDecl
+    type constant_declaration = AST::Declarations::Constant | AST::Ruby::Declarations::ConstantDecl
+    type single_declaration =
+      alias_declaration
+      | constant_declaration
+      | AST::Declarations::Interface
+      | AST::Declarations::TypeAlias
+    type any_declaration = declaration | single_declaration | AST::Declarations::Global
+
+    # The name that an alias is another name of
+    measure aliased(decl :: alias_declaration) → TypeName ≜
+      if decl is AST::Declarations::ClassAlias ∨ decl is AST::Declarations::ModuleAlias
+        then decl.old_name
+        else decl->old_name
+
     # The type parameters of a declaration, which one in Ruby does not have
     measure params_of(decl :: declaration) → seq⟨TypeParam⟩ ≜
       if decl is AST::Declarations::Class ∨ decl is AST::Declarations::Module

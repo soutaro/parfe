@@ -5,12 +5,14 @@ module RBS
     class ClassEntry
       let @name :: TypeName
       let @decls :: own Array⟨class_declaration⟩
+      let @contexts :: own Array⟨Resolver::Context?⟩
 
       # The primary declaration, and that the type parameters agree, until a declaration is added
       untracked var @primary :: class_declaration?
       untracked var @validated :: bool
 
       model decls = @decls
+      model contexts = @contexts
 
       invariant @primary ≠ nil ⇒ @primary = primary(decls, decls.size)
       invariant @validated ⇒ (∀ decl ∈ decls. alike(params_of(decls[0]), params_of(decl)))
@@ -18,16 +20,26 @@ module RBS
       def initialize(name)
         @name = name
         @decls = new Array⟨class_declaration⟩
+        @contexts = new Array⟨Resolver::Context?⟩
         @primary = nil
         @validated = false
       end
 
       attr_reader :name
 
-      def add_decl(decl)
+      def add_decl(decl, context)
         @primary = nil
         @validated = false
         @decls << decl
+        @contexts << context
+      end
+
+      def declarations
+        @decls
+      end
+
+      def surroundings
+        @contexts
       end
 
       def empty?

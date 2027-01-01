@@ -8,28 +8,19 @@ require_relative "../../../build/loader"
 module RBS
   class Environment
     class ModuleEntry
-      # The declarations with the contexts that they are in, which the port does not read
-      module Contexts
-        attr_reader :context_decls
-
-        def initialize(name)
-          @context_decls = []
-          super
-        end
-      end
-
-      prepend Contexts
+      # The declarations, each with the context that it is in, `[context, decl]`
+      def context_decls = surroundings.map { |context| Contexts.write(context) }.zip(declarations)
 
       def <<(context_decl)
-        context_decls << context_decl
-        add_decl(context_decl.last)
+        context, decl = context_decl
+        add_decl(decl, Contexts.read(context))
         self
       end
 
-      def each_decl
-        return enum_for(:each_decl) unless block_given?
+      def each_decl(&block)
+        return enum_for(:each_decl) unless block
 
-        context_decls.each { |_, decl| yield decl }
+        declarations.each(&block)
       end
     end
   end
