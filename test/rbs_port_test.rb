@@ -1185,6 +1185,86 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  def test_environment_names
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~'OUTPUT', run_port(<<~'RUBY'))
+      ::A: ClassEntry, normalized ::A ClassEntry
+      B: nothing, normalized ::A ClassEntry
+      ::B: ClassAliasEntry, normalized ::A ClassEntry
+      ::B::M: nothing, normalized nil nothing
+      ::B::VERSION: nothing, normalized nil ConstantEntry
+      ::B::t: normalized ::A::t
+      ::B::_I: normalized ::A::_I
+      ::B::u: normalized nil
+      ::Lost: ClassAliasEntry, normalized nil nothing
+      ::Loop: ModuleAliasEntry, normalized false nothing
+      Type name `::Loop::t` cannot be normalized because it's a cyclic definition
+      Class/module name is expected: ::A::t
+      a.rbs:9:0...9:11: Duplicated declaration: ::B
+      a.rbs:1:0...8:3: Duplicated declaration: ::A
+      a.rbs:1:0...8:3: Duplicated declaration: ::A
+      a.rbs:7:2...7:19: Duplicated declaration: ::A::VERSION
+      a.rbs:12:0...12:13: Duplicated declaration: $g
+      a.rbs:1:0...8:3: Duplicated declaration: ::A
+      false in the copy, true in the other, 2 declarations of ::A
+    OUTPUT
+      require "rbs"
+
+      def source(name, content)
+        buffer = RBS::Buffer.new(name: name, content: content)
+        return RBS::Source::RBS.new(*RBS::Parser.parse_signature(buffer)) if name.end_with?(".rbs")
+
+        parsed = RBS::InlineParser.parse(buffer, Prism.parse(content))
+        RBS::Source::Ruby.new(buffer, parsed.prism_result, parsed.declarations, parsed.diagnostics)
+      end
+
+      raw = RBS::Environment.new
+      raw.add_source(source("a.rbs", <<~RBS))
+        class A
+          module M
+          end
+          interface _I
+          end
+          type t = ::Integer
+          VERSION: ::String
+        end
+        class B = A
+        class Lost = Nothing
+        module Loop = Loop
+        $g: ::Integer
+      RBS
+      env = raw.resolve_type_names
+      kind = ->(entry) { entry ? entry.class.name.split("::").last : "nothing" }
+      shown = ->(name) { name ? name.to_s : name.inspect }
+      %w[::A B ::B ::B::M ::B::VERSION ::B::t ::B::_I ::B::u ::Lost ::Loop].each do |text|
+        name = RBS::TypeName.parse(text)
+        if name.class?
+          puts "#{text}: #{kind[env.constant_entry(name)]}, normalized #{shown[env.normalize_type_name?(name)]} #{kind[env.constant_entry(name, normalized: true)]}"
+        else
+          puts "#{text}: normalized #{shown[env.normalize_type_name?(name)]}"
+        end
+      end
+
+      attempt = ->(&block) do
+        block.call
+        puts "no error"
+      rescue => e
+        puts e.message
+      end
+      attempt.() { env.normalize_type_name!(RBS::TypeName.parse("::Loop::t")) }
+      attempt.() { env.normalize_module_name?(RBS::TypeName.parse("::A::t")) }
+      ["class B\nend", "module A\nend", "class A = B", "A::VERSION: Integer", "$g: String"].each { |text| attempt.() { env.dup.add_source(source("b.rbs", text)) } }
+      attempt.() { env.dup.add_source(source("b.rb", "module A\nend")) }
+
+      copy = env.dup
+      copy.add_source(source("c.rbs", "class C\nend"))
+      c = RBS::TypeName.parse("::C")
+      env.add_source(source("d.rbs", "class A\nend"))
+      puts "#{env.class_decl?(c)} in the copy, #{copy.class_decl?(c)} in the other, #{env.class_decls[RBS::TypeName.parse("::A")].each_decl.count} declarations of ::A"
+    RUBY
+  end
+
   def test_ancestor_graph
     _, status = run_parfe("build")
     assert_predicate(status, :success?)

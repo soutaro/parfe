@@ -5,6 +5,55 @@ extern
       def initialize(name: :: TypeName, decl: :: Environment::declaration) → void
     end
 
+    class Environment
+      # The entries of the names that have one declaration. The name and the declaration of one do not change.
+      class SingleEntry
+        model name :: TypeName
+
+        def name → TypeName
+          ensures result = name
+      end
+
+      class InterfaceEntry < SingleEntry
+      end
+
+      class TypeAliasEntry < SingleEntry
+      end
+
+      class ConstantEntry < SingleEntry
+      end
+
+      # The name that the declaration is another name of
+      class ClassAliasEntry < SingleEntry
+        model old_name :: TypeName
+
+        def old_name → TypeName
+          ensures result = old_name
+      end
+
+      class ModuleAliasEntry < SingleEntry
+        model old_name :: TypeName
+
+        def old_name → TypeName
+          ensures result = old_name
+      end
+
+      class GlobalEntry
+        model name :: Symbol
+
+        def name → Symbol
+          ensures result = name
+      end
+
+      class Names
+        # Finds what an alias means whose old name was not resolved, by the contexts of the declarations. Nothing is
+        # said of it: `resolve_type_names` leaves no such alias, but of a name that is not declared.
+        class Resolver
+          def resolve(name :: TypeName) → TypeName | false | nil
+        end
+      end
+    end
+
     module AST
       module Ruby
         # The declarations of a file of Ruby, which have no type parameters. The proofs take them not to change.
