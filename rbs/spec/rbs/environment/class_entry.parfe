@@ -27,15 +27,26 @@ module RBS
         let decl = primary(decls, decls.size) in if decl = nil then [] else params_of(decl)
 
       model decls :: seq⟨class_declaration⟩
+      model contexts :: seq⟨Resolver::Context?⟩
+
+      invariant contexts.size = decls.size
 
       def name → TypeName
 
       def initialize(name :: TypeName) → void
-        ensures self.name = name ∧ decls′ = []
+        ensures self.name = name ∧ decls′ = [] ∧ contexts′ = []
 
-      def add_decl(decl :: class_declaration) → void
-        modifies decls
-        ensures  decls′ = decls + [decl]
+      # Adds a declaration, which is in the classes and the modules of `context`
+      def add_decl(decl :: class_declaration, context :: Resolver::Context?) → void
+        modifies decls, contexts
+        ensures  decls′ = decls + [decl] ∧ contexts′ = contexts + [context]
+
+      # The declarations, and the context of each
+      def declarations → view Array⟨class_declaration⟩
+        ensures result->elements = decls
+
+      def surroundings → view Array⟨Resolver::Context?⟩
+        ensures result->elements = contexts
 
       def empty? → bool
         ensures result ⇔ decls = []

@@ -9,6 +9,30 @@ require_relative "../../build/loader"
 
 module RBS
   class Environment
+    # The contexts of the gem, `[outer, TypeName | false]` or nil, and those of the port
+    module Contexts
+      def self.read(context)
+        return unless context
+
+        outer, inner = context
+        RBS::Resolver::Context.new(outer: read(outer), module_name: inner || nil)
+      end
+
+      def self.write(context) = context && [write(context.outer), context.module_name || false]
+    end
+
+    class SingleEntry
+      # The entries that the port makes have the contexts of the port
+      module Contextual
+        def context
+          context = super
+          context.is_a?(RBS::Resolver::Context) ? Contexts.write(context) : context
+        end
+      end
+
+      prepend Contextual
+    end
+
     class ClassAliasEntry
       def old_name = decl.old_name
     end
@@ -41,9 +65,16 @@ module RBS
         take(Names.new(Names::Resolver.new(self)))
       end
 
+      # The entries of a copy are its own: a class that is declared again in it has the declaration in the copy only
       def initialize_copy(other)
         super
-        take(other.names.copy(Names::Resolver.new(self)))
+        take(Names.new(Names::Resolver.new(self)))
+        other.class_decls.each_value do |entry|
+          names.declare_all(entry.declarations.zip(entry.surroundings).map { |decl, context| Placed.new(name: entry.name, context: context, decl: decl) })
+        end
+        [other.class_alias_decls, other.constant_decls, other.interface_decls, other.type_alias_decls, other.global_decls].each do |table|
+          names.declare_all(table.each_value.map { |entry| Placed.new(name: table.equal?(other.global_decls) ? nil : entry.name, context: Contexts.read(entry.context), decl: entry.decl) })
+        end
       end
 
       def constant_entry(type_name, normalized: false)
@@ -59,52 +90,11 @@ module RBS
       def normalize_type_name?(name) = names.normalize(name)
 
       def insert_rbs_decl(decl, context:, namespace:)
-        case decl
-        when AST::Declarations::Class, AST::Declarations::Module
-          name = decl.name.with_prefix(namespace)
-          entry = decl.is_a?(AST::Declarations::Class) ? names.open_class(name) : names.open_module(name)
-
-          case entry
-          when decl.is_a?(AST::Declarations::Class) ? ClassEntry : ModuleEntry
-            entry << [context, decl]
-          when ClassEntry, ModuleEntry
-            raise DuplicatedDeclarationError.new(name, decl, entry.primary_decl)
-          else
-            raise DuplicatedDeclarationError.new(name, decl, entry.decl)
-          end
-
-          decl.each_decl { |inner| insert_rbs_decl(inner, context: [context, name], namespace: name.to_namespace) }
-        when AST::Declarations::Interface
-          insert(:add_interface, InterfaceEntry, decl.name.with_prefix(namespace), decl, context)
-        when AST::Declarations::TypeAlias
-          insert(:add_type_alias, TypeAliasEntry, decl.name.with_prefix(namespace), decl, context)
-        when AST::Declarations::Constant
-          insert(:add_constant, ConstantEntry, decl.name.with_prefix(namespace), decl, context)
-        when AST::Declarations::Global
-          insert(:add_global, GlobalEntry, decl.name, decl, context)
-        when AST::Declarations::ClassAlias
-          insert(:add_alias, ClassAliasEntry, decl.new_name.with_prefix(namespace), decl, context)
-        when AST::Declarations::ModuleAlias
-          insert(:add_alias, ModuleAliasEntry, decl.new_name.with_prefix(namespace), decl, context)
-        end
+        names.declare_all(Placed.list(decl, namespace, Contexts.read(context)))
       end
 
       def insert_ruby_decl(decl, context:, namespace:)
-        case decl
-        when AST::Ruby::Declarations::ClassDecl
-          name = decl.class_name.with_prefix(namespace)
-          insert_ruby_module(names.open_class(name), ClassEntry, name, decl, context)
-        when AST::Ruby::Declarations::ModuleDecl
-          name = decl.module_name.with_prefix(namespace)
-          insert_ruby_module(names.open_module(name), ModuleEntry, name, decl, context)
-        when AST::Ruby::Declarations::ConstantDecl
-          insert(:add_constant, ConstantEntry, decl.constant_name.with_prefix(namespace), decl, context)
-        when AST::Ruby::Declarations::ClassModuleAliasDecl
-          entry_class = decl.annotation.is_a?(AST::Ruby::Annotations::ClassAliasAnnotation) ? ClassAliasEntry : ModuleAliasEntry
-          insert(:add_alias, entry_class, decl.new_name.with_prefix(namespace), decl, context)
-        else
-          raise "Unknown Ruby declaration type: #{decl.class}"
-        end
+        names.declare_all(placed(decl, namespace, Contexts.read(context)))
       end
 
       private
@@ -120,21 +110,23 @@ module RBS
         @global_decls = names.global_table
       end
 
-      def insert(method, entry_class, name, decl, context)
-        known = names.public_send(method, name, entry_class.new(name: name, decl: decl, context: context))
-        duplicated(name, decl, known) if known
-      end
-
-      def insert_ruby_module(entry, entry_class, name, decl, context)
-        duplicated(name, decl, entry) unless entry.is_a?(entry_class)
-
-        entry << [context, decl]
-        decl.each_decl { |inner| insert_ruby_decl(inner, context: [context, name], namespace: name.to_namespace) }
-      end
-
-      def duplicated(name, decl, entry)
-        known = entry.is_a?(ClassEntry) || entry.is_a?(ModuleEntry) ? entry.each_decl.to_a : [entry.decl]
-        raise DuplicatedDeclarationError.new(name, decl, *known)
+      # As `Placed.list`, of a declaration in a file of Ruby
+      def placed(decl, namespace, context)
+        written =
+          case decl
+          when AST::Ruby::Declarations::ClassDecl then decl.class_name
+          when AST::Ruby::Declarations::ModuleDecl then decl.module_name
+          when AST::Ruby::Declarations::ConstantDecl then decl.constant_name
+          when AST::Ruby::Declarations::ClassModuleAliasDecl then decl.new_name
+          else raise "Unknown Ruby declaration type: #{decl.class}"
+          end
+        name = written.with_prefix(namespace)
+        found = [Placed.new(name: name, context: context, decl: decl)]
+        if decl.respond_to?(:each_decl)
+          inner = RBS::Resolver::Context.new(outer: context, module_name: name)
+          decl.each_decl { |member| found.concat(placed(member, name.to_namespace, inner)) }
+        end
+        found
       end
     end
 

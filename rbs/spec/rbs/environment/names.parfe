@@ -6,14 +6,14 @@ module RBS
     class Names
       import Namespace::module_name
 
-      type module_entry = ClassEntry | ModuleEntry
+      type module_entry = view ClassEntry | view ModuleEntry
       type alias_entry = ClassAliasEntry | ModuleAliasEntry
 
       # What a constant of Ruby is declared as
       type constant_entry = module_entry | alias_entry | ConstantEntry
 
       # The declared names, each with its entry
-      model classes :: map⟨TypeName, module_entry⟩
+      model classes :: map⟨TypeName, own ClassEntry | own ModuleEntry⟩
       model aliases :: map⟨TypeName, alias_entry⟩
       model constants :: map⟨TypeName, ConstantEntry⟩
       model interfaces :: map⟨TypeName, InterfaceEntry⟩
@@ -21,11 +21,8 @@ module RBS
       model globals :: map⟨Symbol, GlobalEntry⟩
 
       # A constant is declared as one of a class or a module, an alias of one, and a constant with a type
-      invariant apart(self)
-
-      measure apart(names :: view Names) → bool ≜
-        (∀ x ∈ names->classes. x ∉ names->aliases ∧ x ∉ names->constants) ∧
-          (∀ x ∈ names->aliases. x ∉ names->constants)
+      invariant ∀ x ∈ classes. x ∉ aliases ∧ x ∉ constants
+      invariant ∀ x ∈ aliases. x ∉ constants
 
       # Whether each alias says an absolute name, as it does when the names are resolved
       measure resolved(names :: Names) → bool ≜
@@ -57,26 +54,9 @@ module RBS
           else let full = placed(names, name) in
             if full ≠ nil ∧ names.type_name?(full) then full else nil
 
-      # Nothing is declared, or what `from` has is
-      def initialize(resolver :: Resolver, from = nil :: view Names?) → void
-        requires from ≠ nil ⇒ apart(from)
-        ensures  from = nil ⇒ classes′ = {} ∧ aliases′ = {} ∧ constants′ = {}
-        ensures  from = nil ⇒ interfaces′ = {} ∧ type_aliases′ = {} ∧ globals′ = {}
-        ensures  from ≠ nil ⇒
-          classes′ = from->classes ∧ aliases′ = from->aliases ∧ constants′ = from->constants
-        ensures  from ≠ nil ⇒
-          interfaces′ = from->interfaces ∧
-            type_aliases′ = from->type_aliases ∧
-            globals′ = from->globals
-
-      # Other names with the same declarations
-      def copy(resolver :: Resolver) → fresh Names
-        ensures result->classes = classes ∧
-          result->aliases = aliases ∧
-          result->constants = constants
-        ensures result->interfaces = interfaces ∧
-          result->type_aliases = type_aliases ∧
-          result->globals = globals
+      def initialize(resolver :: Resolver) → void
+        ensures classes′ = {} ∧ aliases′ = {} ∧ constants′ = {}
+        ensures interfaces′ = {} ∧ type_aliases′ = {} ∧ globals′ = {}
 
       # The entry of a constant, or nil where it is not declared
       def constant(name :: TypeName) → constant_entry? ≜
@@ -90,48 +70,111 @@ module RBS
       def type_name?(name :: TypeName) → bool ≜
           name ∈ interfaces ∨ name ∈ type_aliases ∨ module_name?(name)
 
-      # The entry of a class, which is made where the constant is not declared. A constant that is declared as another
-      # one gives the entry that it has.
-      def open_class(name :: TypeName) → constant_entry
-        modifies classes
-        ensures  constant(name) ≠ nil ⇒ result = constant(name) ∧ classes′ = classes
-        ensures  constant(name) = nil ⇒ result is ClassEntry ∧ classes′ = classes + {name => result}
+      type table = :classes | :aliases | :constants | :interfaces | :type_aliases
 
-      # The same of a module
-      def open_module(name :: TypeName) → constant_entry
-        modifies classes
-        ensures  constant(name) ≠ nil ⇒ result = constant(name) ∧ classes′ = classes
-        ensures  constant(name) = nil ⇒
-          result is ModuleEntry ∧ classes′ = classes + {name => result}
+      # Whether a name is declared in a table
+      measure has(names :: Names, of :: table, x :: TypeName) → bool ≜
+        if of = :classes
+          then x ∈ names->classes
+          else if of = :aliases
+            then x ∈ names->aliases
+            else if of = :constants
+              then x ∈ names->constants
+              else if of = :interfaces then x ∈ names->interfaces else x ∈ names->type_aliases
 
-      # Adds an alias of a class or a module where the constant is not declared, or gives the entry that it has
-      def add_alias(name :: TypeName, entry :: alias_entry) → constant_entry?
-        modifies aliases
-        ensures  result = constant(name)
-        ensures  aliases′ = (if result = nil then aliases + {name => entry} else aliases)
+      # The table that a declaration is in, or nil for a global variable, which has one of its own
+      measure table_of(decl :: any_declaration) → table? ≜
+        if decl is AST::Declarations::Class ∨
+          decl is AST::Declarations::Module ∨
+          decl is AST::Ruby::Declarations::ClassDecl ∨
+          decl is AST::Ruby::Declarations::ModuleDecl
+          then :classes
+          else if decl is AST::Declarations::ClassAlias ∨
+            decl is AST::Declarations::ModuleAlias ∨
+            decl is AST::Ruby::Declarations::ClassModuleAliasDecl
+            then :aliases
+            else if decl is AST::Declarations::Constant ∨
+              decl is AST::Ruby::Declarations::ConstantDecl
+              then :constants
+              else if decl is AST::Declarations::Interface
+                then :interfaces
+                else if decl is AST::Declarations::TypeAlias then :type_aliases else nil
 
-      # The same of a constant with a type
-      def add_constant(name :: TypeName, entry :: ConstantEntry) → constant_entry?
-        modifies constants
-        ensures  result = constant(name)
-        ensures  constants′ = (if result = nil then constants + {name => entry} else constants)
+      # Whether a declaration is one more of the class or of the module that the entry is of
+      measure reopens(decl :: any_declaration, entry :: view ClassEntry | view ModuleEntry | alias_entry | ConstantEntry) → bool ≜
+        if entry is ClassEntry
+          then decl is AST::Declarations::Class ∨ decl is AST::Ruby::Declarations::ClassDecl
+          else entry is ModuleEntry ∧
+            (decl is AST::Declarations::Module ∨ decl is AST::Ruby::Declarations::ModuleDecl)
 
-      def add_interface(name :: TypeName, entry :: InterfaceEntry) → InterfaceEntry?
-        modifies interfaces
-        ensures  result = interfaces[name]
-        ensures  interfaces′ = (if result = nil then interfaces + {name => entry} else interfaces)
+      # Whether the name of a declaration is declared already, as what the declaration cannot be one more of
+      measure duplicated(names :: Names, placed :: Placed) → bool ≜
+        let decl = placed.decl in
+          let name = placed.name in
+          if decl is AST::Declarations::Global
+            then decl.name ∈ names->globals
+            else if name = nil
+              then false
+              else if decl is AST::Declarations::Interface
+                then name ∈ names->interfaces
+                else if decl is AST::Declarations::TypeAlias
+                  then name ∈ names->type_aliases
+                  else let entry = names.constant(name) in entry ≠ nil ∧ ¬reopens(decl, entry)
 
-      def add_type_alias(name :: TypeName, entry :: TypeAliasEntry) → TypeAliasEntry?
-        modifies type_aliases
-        ensures  result = type_aliases[name]
-        ensures  type_aliases′ = (if result = nil
-          then type_aliases + {name => entry}
-          else type_aliases)
+      # Whether an entry is that of an alias that is declared so
+      measure names_alias(entry :: alias_entry?, decl :: any_declaration) → bool ≜
+        if entry = nil
+          then false
+          else if decl is AST::Declarations::ClassAlias
+            then entry is ClassAliasEntry ∧ old_name(entry) = decl.old_name
+            else if decl is AST::Declarations::ModuleAlias
+              then entry is ModuleAliasEntry ∧ old_name(entry) = decl.old_name
+              else decl is AST::Ruby::Declarations::ClassModuleAliasDecl ∧
+                old_name(entry) = decl->old_name
 
-      def add_global(name :: Symbol, entry :: GlobalEntry) → GlobalEntry?
-        modifies globals
-        ensures  result = globals[name]
-        ensures  globals′ = (if result = nil then globals + {name => entry} else globals)
+      # Whether the last declaration of the entry of a class or a module is the placed one, in its context
+      measure ends_with(entry :: view ClassEntry | view ModuleEntry | nil, placed :: Placed) → bool ≜
+        if entry is ClassEntry
+          then entry->decls.last(1) = [placed.decl] ∧ entry->contexts.last(1) = [placed.context]
+          else entry is ModuleEntry ∧
+            entry->decls.last(1) = [placed.decl] ∧
+            entry->contexts.last(1) = [placed.context]
+
+      # Adds a declaration to the table that it is in, or to the entry of the class or the module that it is one more of
+      def declare(placed :: Placed) → void
+        raises   DuplicatedDeclarationError when duplicated(self, placed)
+        modifies classes, aliases, constants, interfaces, type_aliases, globals
+        ensures  ∀ of :: table, x :: TypeName.
+          has(self, of, x)′ ⇔ has(self, of, x) ∨ x = placed.name ∧ table_of(placed.decl) = of
+        ensures  ∀ g :: Symbol.
+          g ∈ globals′ ⇔
+            g ∈ globals ∨
+              (let decl = placed.decl in decl is AST::Declarations::Global ∧ g = decl.name)
+        ensures  ∀ x :: TypeName. x ∈ classes ⇒ (let after = classes′ in after[x] = classes[x])
+        ensures  ∀ x :: TypeName. x ∈ aliases ⇒ (let after = aliases′ in after[x] = aliases[x])
+        ensures  let after = aliases′ in
+          table_of(placed.decl) = :aliases ∧ placed.name ≠ nil ⇒
+            names_alias(after[placed.name], placed.decl)
+        ensures  let after = classes′ in
+          table_of(placed.decl) = :classes ∧ placed.name ≠ nil ⇒
+            ends_with(after[placed.name], placed)′
+
+      # The names that the declarations from the one at `first` to before the one at `last` have in a table
+      measure declared(list :: seq⟨Placed⟩, of :: table, first :: Integer, last :: Integer) → set⟨TypeName⟩ ≜
+        if last ≤ first ∨ first < 0 ∨ last > list.size
+          then ∅
+          else let placed = list[last - 1] in
+            declared(list, of, first, last - 1) ∪ (if placed.name ≠ nil ∧ table_of(placed.decl) = of
+              then {placed.name}
+              else ∅)
+        decreases last - first
+
+      # Adds each of the declarations, in their order, until one is of a name that is declared already
+      def declare_all(list :: frozen Array⟨Placed⟩) → void
+        raises   DuplicatedDeclarationError
+        modifies classes, aliases, constants, interfaces, type_aliases, globals
+        ensures  ∀ of :: table, x :: TypeName.
+          has(self, of, x)′ ⇔ has(self, of, x) ∨ x ∈ declared(list->elements, of, 0, list.size)
 
       # The declared class or module that the name of one means, or nil. It is false where an alias that is not resolved
       # leads to itself. Another name stops the program.

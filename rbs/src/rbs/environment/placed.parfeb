@@ -1,0 +1,102 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Environment
+    class Placed
+      import Namespace::{names, same}
+
+      lemma joined_names: ∀ outer, inner :: Namespace.
+        names(joined(outer, inner)) = names(outer) + names(inner) ∧
+        joined(outer, inner).absolute = outer.absolute
+        decreases inner
+
+        let around = inner.outer
+        if around ≠ nil ∧ inner.last ≠ nil
+          assert names(joined(outer, around)) = names(outer) + names(around) ∧
+            joined(outer, around).absolute = outer.absolute
+            by joined_names(outer, around)
+          show names(joined(outer, inner)) =
+            names(outer) + names(around) + [inner.last] =
+            names(outer) + names(inner) ∧
+            joined(outer, inner).absolute = outer.absolute
+        else
+          show names(joined(outer, inner)) = names(outer) + names(inner) ∧
+            joined(outer, inner).absolute = outer.absolute
+        end
+      end
+
+      def self.list(decl, space, context)
+        let found = new Array⟨Placed⟩
+        enter(decl, space, context, found)
+        found.dup
+      end
+
+      private def self.enter(
+        decl :: AST::Declarations::t,
+        space :: Namespace,
+        context :: Resolver::Context?,
+        found :: Array⟨Placed⟩
+      ) → void
+        modifies  found
+        ensures   found->elements′ = found->elements + placed(decl, space, context)
+        decreases decl, 0
+
+        case decl
+        when AST::Declarations::Class, AST::Declarations::Module
+          let name = name_in(space, decl.name)
+          found << new Placed(name: name, context: context, decl: decl)
+          enter_members(decl.members, name, context, found)
+        when AST::Declarations::Global
+          found << new Placed(name: nil, context: context, decl: decl)
+        when AST::Declarations::ClassAlias, AST::Declarations::ModuleAlias
+          found << new Placed(name: name_in(space, decl.new_name), context: context, decl: decl)
+        else
+          found << new Placed(name: name_in(space, decl.name), context: context, decl: decl)
+        end
+      end
+
+      private def self.enter_members(
+        all :: frozen Array⟨AST::Declarations::Class::member⟩,
+        name :: TypeName,
+        context :: Resolver::Context?,
+        found :: Array⟨Placed⟩
+      ) → void
+        modifies  found
+        ensures   found->elements′ = found->elements + members(all, name, context, all.size)
+        decreases all, 1
+
+        let space = name.to_namespace
+        let inner = new Resolver::Context(outer: context, module_name: name)
+        let before = found.dup.freeze
+        var i = 0
+        while i < all.size
+          invariant 0 ≤ i ≤ all.size
+          invariant found->elements = before->elements + members(all, name, context, i)
+          decreases all.size - i
+          let member = all.fetch(i)
+          enter(member, space, inner, found) if member.is_a?(AST::Declarations::Base)
+          i += 1
+        end
+      end
+
+      private def self.name_in(space :: Namespace, name :: TypeName) → TypeName
+        ensures result = full(space, name)
+
+        let found = name.with_prefix(space)
+        return found if name.absolute?
+        assert found.namespace = joined(space, name.namespace)
+          by in_space(space, name.namespace, found.namespace)
+        found
+      end
+
+      lemma in_space: ∀ outer, inner, found :: Namespace.
+        names(found) = names(outer) + names(inner) ∧ found.absolute = outer.absolute ⇒
+          found = joined(outer, inner)
+        assert names(joined(outer, inner)) = names(outer) + names(inner) ∧
+          joined(outer, inner).absolute = outer.absolute
+          by joined_names(outer, inner)
+        show found = joined(outer, inner) by same(found, joined(outer, inner))
+      end
+    end
+  end
+end
