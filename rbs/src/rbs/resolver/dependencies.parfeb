@@ -1,0 +1,121 @@
+# shareable_constant_value: literal
+
+module RBS
+  module Resolver
+    class Dependencies
+      def affected?(changes)
+        let names = type_names & changes.type_names
+        let spaces = namespaces & changes.namespaces
+        !(names.empty? && spaces.empty?)
+      end
+    end
+
+    class Changes
+      def self.between(old, old_types, now, now_types)
+        let before = old.names
+        let after = now.names
+        let type_names = new Set⟨TypeName⟩
+        add_names(before, after, old, now, type_names)
+        add_names(after, before, old, now, type_names)
+        add_aliases(old.module_aliases, old, now, type_names)
+        add_aliases(now.module_aliases, old, now, type_names)
+        let namespaces = new Set⟨Namespace⟩
+        add_namespaces(old_types, now_types, namespaces)
+        add_namespaces(now_types, old_types, namespaces)
+        new Changes(type_names: type_names.dup, namespaces: namespaces.dup)
+      end
+
+      # Whether one of the two declares a type name and the other does not, or it is an alias of another module in them
+      measure differs(old :: TypeNameResolver, now :: TypeNameResolver, x :: TypeName) → bool ≜
+        ¬((x ∈ old->declared ⇔ x ∈ now->declared) ∧ old->aliases[x] = now->aliases[x])
+
+      # Adds the names that only one of the resolvers declares
+      private def self.add_names(
+        some :: view Set⟨TypeName⟩,
+        others :: view Set⟨TypeName⟩,
+        old :: TypeNameResolver,
+        now :: TypeNameResolver,
+        out :: Set⟨TypeName⟩
+      ) → void
+        requires some->elements = old->declared ∧ others->elements = now->declared ∨
+          some->elements = now->declared ∧ others->elements = old->declared
+        requires ∀ x ∈ out->elements. differs(old, now, x)
+        requires some ≠ out ∧ others ≠ out
+        modifies out
+        ensures  out->elements ⊆ out->elements′
+        ensures  ∀ x ∈ some->elements. x ∈ others->elements ∨ x ∈ out->elements′
+        ensures  ∀ x ∈ out->elements′. differs(old, now, x)
+        let names = some.to_a.freeze
+        let before = out.dup.freeze
+        var index = 0
+        while index < names.size
+          invariant 0 ≤ index ≤ names.size
+          invariant before->elements ⊆ out->elements
+          invariant ∀ i ∈ 0...index.
+            names->elements[i] ∈ others->elements ∨ names->elements[i] ∈ out->elements
+          invariant ∀ x ∈ out->elements. differs(old, now, x)
+          decreases names.size - index
+          let name = names.fetch(index)
+          out << name unless others.include?(name)
+          index += 1
+        end
+      end
+
+      # Adds the aliases of one of the resolvers that are not the same in the other
+      private def self.add_aliases(
+        some :: view Hash⟨TypeName, Alias⟩,
+        old :: TypeNameResolver,
+        now :: TypeNameResolver,
+        out :: Set⟨TypeName⟩
+      ) → void
+        requires some->entries = old->aliases ∨ some->entries = now->aliases
+        requires ∀ x ∈ out->elements. differs(old, now, x)
+        modifies out
+        ensures  out->elements ⊆ out->elements′
+        ensures  ∀ x ∈ some->entries. now->aliases[x] = old->aliases[x] ∨ x ∈ out->elements′
+        ensures  ∀ x ∈ out->elements′. differs(old, now, x)
+        let names = some.keys.freeze
+        let before = out.dup.freeze
+        let left = old.module_aliases
+        let right = now.module_aliases
+        var index = 0
+        while index < names.size
+          invariant 0 ≤ index ≤ names.size
+          invariant before->elements ⊆ out->elements
+          invariant ∀ i ∈ 0...index.
+            now->aliases[names->elements[i]] = old->aliases[names->elements[i]] ∨
+              names->elements[i] ∈ out->elements
+          invariant ∀ x ∈ out->elements. differs(old, now, x)
+          decreases names.size - index
+          let name = names.fetch(index)
+          out << name unless left[name] == right[name]
+          index += 1
+        end
+      end
+
+      # Adds the namespaces of the type names that only the first set has
+      private def self.add_namespaces(
+        some :: frozen Set⟨TypeName⟩,
+        others :: frozen Set⟨TypeName⟩,
+        out :: Set⟨Namespace⟩
+      ) → void
+        modifies out
+        ensures  out->elements ⊆ out->elements′
+        ensures  ∀ x ∈ some->elements. x ∈ others->elements ∨ x.namespace ∈ out->elements′
+        let names = some.to_a.freeze
+        let before = out.dup.freeze
+        var index = 0
+        while index < names.size
+          invariant 0 ≤ index ≤ names.size
+          invariant before->elements ⊆ out->elements
+          invariant ∀ i ∈ 0...index.
+            names->elements[i] ∈ others->elements ∨ names->elements[i].namespace ∈ out->elements
+          decreases names.size - index
+          let name = names.fetch(index)
+          out << name.namespace unless others.include?(name)
+          index += 1
+        end
+      end
+    end
+  end
+end

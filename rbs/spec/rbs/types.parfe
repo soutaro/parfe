@@ -27,7 +27,7 @@ module RBS
     type function = Function | UntypedFunction
 
     import Substitution::value
-    import Resolver::absolute
+    import Resolver::{absolute, recorded}
 
     # A substitution, as a value: the types of the type variables, of `instance`, and of `class`, and the scope that
     # gives the type names their absolute names, which are nil where the substitution keeps them
@@ -51,6 +51,10 @@ module RBS
     # it has none
     measure named(by :: subst, name :: TypeName) → TypeName ≜
       if by.names = nil then name else absolute(by.names, name)
+
+    # Whether `r` is the name that a substitution gives a type name, which depends on what its scope records only
+    measure renamed(by :: subst, name :: TypeName, r :: TypeName) → bool ≜
+      r = named(by, name) ∧ (by.names ≠ nil ⇒ recorded(by.names, name))
 
     # The substitution with a type for a type variable
     measure extended(by :: subst, x :: Symbol, ty :: t) → subst ≜
@@ -79,7 +83,7 @@ module RBS
         (t is Alias ⇒ r is Alias) ∧
         (t is ClassSingleton ∨ t is Interface ∨ t is ClassInstance ∨ t is Alias ⇒
           (r is ClassSingleton ∨ r is Interface ∨ r is ClassInstance ∨ r is Alias) ∧
-            r.name = named(by, t.name) ∧
+            renamed(by, t.name, r.name) ∧
             r.location = t.location ∧
             r.args.size = t.args.size ∧
             substituted_first(t.args, r.args, t.args.size, by)) ∧
@@ -974,7 +978,7 @@ module RBS
 
   # The types of the type variables, and of `instance` and `class`, and the absolute names of the type names
   class Substitution
-    import Types::{applied, named, extended, removed}
+    import Types::{applied, renamed, extended, removed}
     import Resolver::scope_of
 
     model mapping :: map⟨Symbol, Types::t⟩
@@ -1000,7 +1004,7 @@ module RBS
 
     # The name that the substitution gives a type name
     def rename(name :: TypeName) → TypeName
-      ensures result = named(value(self), name)
+      ensures renamed(value(self), name, result)
 
     # Whether the substitution changes no type
     def empty? → bool

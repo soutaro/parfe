@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
 # Takes the place of `rbs/environment` of the gem: the file of the gem, whose environment asks the names of the port what
-# is declared and what a name means, and has the tables of the port. The rest of the environment, which walks the
-# declarations and resolves the names in them, is that of the gem. No proof reads this file.
+# is declared and what a name means, has the tables of the port, and gives the declarations of a file absolute names by
+# the port. The rest of the environment, which goes through the files, and resolves the names in those of Ruby, is that
+# of the gem. No proof reads this file.
 
 require $LOAD_PATH.lazy.map { |dir| File.expand_path("rbs/environment.rb", dir) }.find { |path| path != __FILE__ && File.exist?(path) }
 require_relative "../../build/loader"
@@ -97,12 +98,18 @@ module RBS
         names.declare_all(placed(decl, namespace, Contexts.read(context)))
       end
 
-      # The declarations of a file with absolute names, by the names that its `use` directives give. `resolver` resolves a
-      # name in a context of the port: it is a `TypeNameResolver`, or one that records the names.
+      # The declarations of a file with absolute names, by the names that its `use` directives give. `resolver` is a
+      # `TypeNameResolver`, or the recorder of what the absolute names depend on, which has it before they are made: the
+      # port stops the program where a name depends on another.
       def resolve_signature(resolver, table, dirs, decls, only: nil)
-        uses = UseMap.new(table: table)
-        dirs.grep(AST::Directives::Use) { |dir| dir.clauses.each { |clause| uses.build_map(clause) } }
-        scope = RBS::Resolver::Scope.new(resolver, uses, nil)
+        map = UseMap.new(table: table)
+        dirs.grep(AST::Directives::Use) { |dir| dir.clauses.each { |clause| map.build_map(clause) } }
+        uses = map.uses
+        if resolver.is_a?(TypeNameDependencies::Recorder)
+          within = resolver.record(uses, only ? decls.select { |decl| only.member?(decl) } : decls)
+          resolver = resolver.resolver
+        end
+        scope = RBS::Resolver::Scope.new(resolver, uses, nil, within)
         [dirs, decls.map { |decl| only && !only.member?(decl) ? decl : Absolute.resolve(decl, scope) }]
       end
 

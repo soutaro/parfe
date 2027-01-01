@@ -1,0 +1,633 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Environment
+    # The lemmas of `Absolute.unaffected`: a name, a type, a member, and a declaration keep their absolute names where
+    # the scope is of another environment, which has the same of all that they depend on
+    module Kept
+      import AST::{Declarations, Members}
+      import AST::{substituted_type_param, substituted_type_params}
+      import Members::MethodDefinition
+      import Resolver::{Dependencies, Changes, TypeNameResolver}
+      import Resolver::{used, absolute, recorded}
+      import Resolver::Changes::changed
+      import Resolver::Dependencies::{kept, part_of}
+      import Resolver::TypeNameResolver::{unchanged, still, more, depends_only, resolved}
+      import UseMap::Uses::{type_in, type_of, word, expanded, imported}
+      import Types::{renamed, removed, substituted, substituted_first, substituted_fields, substituted_field}
+      import Types::{substituted_optional, substituted_function, substituted_param, substituted_param?, substituted_params}
+      import Types::{substituted_keywords, substituted_keyword, substituted_block}
+      import Absolute::{at, types, params, overloads, member, super_class, self_types, declaration, members}
+
+      # A namespace has the same type names
+      least predicate spaced(old :: set⟨TypeName⟩, now :: set⟨TypeName⟩, space :: Namespace)
+        | (∀ x ∈ old. x.namespace = space ⇒ x ∈ now) ∧ (∀ x ∈ now. x.namespace = space ⇒ x ∈ old) ⟹
+          spaced(old, now, space)
+
+      # Each namespace of the clauses with `*` has the same type names
+      least predicate all_spaced(old :: set⟨TypeName⟩, now :: set⟨TypeName⟩, uses :: seq⟨UseMap::given⟩)
+        | all_spaced(old, now, [])
+        | all_spaced(old, now, uses) ∧ (u is UseMap::Every ⇒ spaced(old, now, u.namespace)) ⟹
+          all_spaced(old, now, uses + [u])
+
+      # The type names that the scopes depend on, and those of the namespaces, are the same in the two environments
+      least predicate same(old :: Resolver::known, now :: Resolver::known, within :: Dependencies)
+        | (∀ x ∈ within.type_names->elements.
+            (x ∈ old.declared ⇔ x ∈ now.declared) ∧ old.aliases[x] = now.aliases[x]) ∧
+            (∀ space ∈ within.namespaces->elements. spaced(old.types, now.types, space)) ⟹
+          same(old, now, within)
+
+      # Two substitutions that give the same types, with scopes of the two environments
+      least predicate moved(by :: Types::subst, to :: Types::subst)
+        | within ≠ nil ∧ all ≠ nil ∧ same(old, now, within) ∧ part_of(within, all) ⟹
+          moved(
+            Types::subst(m, i, c, Resolver::scope(old, uses, context, within)),
+            Types::subst(m, i, c, Resolver::scope(now, uses, context, all))
+          )
+
+      lemma word_kept: ∀ old, now :: set⟨TypeName⟩, uses :: seq⟨UseMap::given⟩, x :: Symbol.
+        all_spaced(old, now, uses) ⇒ word(now, uses, x) = word(old, uses, x)
+        decreases all_spaced(old, now, uses)
+        case uses
+        when []
+          show word(now, uses, x) = word(old, uses, x)
+        when rest + [u]
+          assert word(now, rest, x) = word(old, rest, x) by word_kept(old, now, rest, x)
+          if u is UseMap::Every
+            assert type_in(now, u.namespace, x) = type_in(old, u.namespace, x)
+              by type_in_kept(old, now, u.namespace, x)
+            assert type_of(now, u, x) = type_of(old, u, x)
+            show word(now, uses, x) = word(old, uses, x)
+          else
+            assert type_of(now, u, x) = type_of(old, u, x)
+            show word(now, uses, x) = word(old, uses, x)
+          end
+        end
+      end
+
+      lemma type_in_kept: ∀ old, now :: set⟨TypeName⟩, space :: Namespace, x :: Symbol.
+        spaced(old, now, space) ⇒ type_in(now, space, x) = type_in(old, space, x)
+        assert TypeName(space, x, :class) ∈ old ⇔ TypeName(space, x, :class) ∈ now
+        assert TypeName(space, x, :interface) ∈ old ⇔ TypeName(space, x, :interface) ∈ now
+        assert TypeName(space, x, :alias) ∈ old ⇔ TypeName(space, x, :alias) ∈ now
+        show type_in(now, space, x) = type_in(old, space, x)
+      end
+
+      lemma expanded_kept: ∀ old, now :: set⟨TypeName⟩, uses :: seq⟨UseMap::given⟩,
+          space :: Namespace.
+        all_spaced(old, now, uses) ⇒ expanded(now, uses, space) = expanded(old, uses, space)
+        decreases space
+        let outer = space.outer
+        let last = space.last
+        if outer ≠ nil ∧ last ≠ nil
+          assert word(now, uses, last) = word(old, uses, last) by word_kept(old, now, uses, last)
+          assert expanded(now, uses, outer) = expanded(old, uses, outer)
+            by expanded_kept(old, now, uses, outer)
+          show expanded(now, uses, space) = expanded(old, uses, space)
+        else
+          show expanded(now, uses, space) = expanded(old, uses, space)
+        end
+      end
+
+      lemma imported_kept: ∀ old, now :: set⟨TypeName⟩, uses :: seq⟨UseMap::given⟩,
+          name :: TypeName.
+        all_spaced(old, now, uses) ⇒ imported(now, uses, name) = imported(old, uses, name)
+        assert word(now, uses, name.name) = word(old, uses, name.name)
+          by word_kept(old, now, uses, name.name)
+        assert expanded(now, uses, name.namespace) = expanded(old, uses, name.namespace)
+          by expanded_kept(old, now, uses, name.namespace)
+        show imported(now, uses, name) = imported(old, uses, name)
+      end
+
+      lemma spaced_kept: ∀ old, now :: Resolver::known, within :: Dependencies,
+          uses :: seq⟨UseMap::given⟩.
+        same(old, now, within) ∧
+        (∀ u ∈ uses. u is UseMap::Every ⇒ u.namespace ∈ within.namespaces->elements) ⇒
+          all_spaced(old.types, now.types, uses)
+        decreases uses.size
+        case uses
+        when []
+          show all_spaced(old.types, now.types, uses)
+        when rest + [u]
+          assert ∀ v ∈ rest. v is UseMap::Every ⇒ v.namespace ∈ within.namespaces->elements
+          assert all_spaced(old.types, now.types, rest) by spaced_kept(old, now, within, rest)
+          show all_spaced(old.types, now.types, uses)
+        end
+      end
+
+      lemma space_kept: ∀ old, now :: Resolver::known, changes :: Changes, space :: Namespace.
+        changed(old, now, changes) ∧ space ∉ changes.namespaces->elements ⇒
+          spaced(old.types, now.types, space)
+        show spaced(old.types, now.types, space)
+      end
+
+      lemma same_types: ∀ old, now :: Resolver::known, changes :: Changes, within :: Dependencies.
+        changed(old, now, changes) ∧ kept(within, changes) ⇒ same(old, now, within)
+        show same(old, now, within)
+      end
+
+      lemma renamed_kept: ∀ x, r :: TypeName, by, to :: Types::subst.
+        moved(by, to) ∧ renamed(by, x, r) ⇒ renamed(to, x, r)
+        let old = by.names
+        let now = to.names
+        if old ≠ nil ∧ now ≠ nil ∧ old.within ≠ nil ∧ now.within ≠ nil
+          assert same(old.known, now.known, old.within)
+          assert recorded(old, x)
+          assert all_spaced(old.known.types, now.known.types, old.uses)
+            by spaced_kept(old.known, now.known, old.within, old.uses)
+          assert imported(now.known.types, now.uses, x) = imported(old.known.types, old.uses, x)
+            by imported_kept(old.known.types, now.known.types, old.uses, x)
+          let name = used(old, x)
+          assert used(now, x) = name
+          let s = old.within.type_names->elements
+          let d = old.known.declared
+          let a = old.known.aliases
+          let d2 = now.known.declared
+          let a2 = now.known.aliases
+          assert depends_only(d, a, s, name, old.context)
+          assert resolved(d2, a2, name, old.context) = resolved(d, a, name, old.context)
+            by unchanged(d, a, d2, a2, s, name, old.context)
+          assert depends_only(d2, a2, s, name, old.context)
+            by still(d, a, d2, a2, s, name, old.context)
+          let all = now.within.type_names->elements
+          assert depends_only(d2, a2, all, name, old.context)
+            by more(d2, a2, s, all, name, old.context)
+          assert recorded(now, x)
+          assert absolute(now, x) = absolute(old, x)
+          show renamed(to, x, r)
+        else
+          show false
+        end
+      end
+
+      lemma first_kept: ∀ ts, rs :: frozen Array⟨Types::t⟩, n :: Integer, by, to :: Types::subst.
+        moved(by, to) ∧ 0 ≤ n ≤ ts.size ∧ rs.size = ts.size ∧ substituted_first(ts, rs, n, by) ⇒
+          substituted_first(ts, rs, n, to)
+        decreases ts, n
+        if n > 0
+          assert substituted_first(ts, rs, n - 1, to) by first_kept(ts, rs, n - 1, by, to)
+          assert substituted(ts->elements[n - 1], rs->elements[n - 1], to)
+            by substituted_kept(ts->elements[n - 1], rs->elements[n - 1], by, to)
+          show substituted_first(ts, rs, n, to)
+        else
+          show substituted_first(ts, rs, n, to)
+        end
+      end
+
+      lemma params_kept: ∀ ts, rs :: frozen Array⟨Types::Function::Param⟩, n :: Integer,
+          by, to :: Types::subst.
+        moved(by, to) ∧ 0 ≤ n ≤ ts.size ∧ rs.size = ts.size ∧ substituted_params(ts, rs, n, by) ⇒
+          substituted_params(ts, rs, n, to)
+        decreases ts, n
+        if n > 0
+          assert substituted_params(ts, rs, n - 1, to) by params_kept(ts, rs, n - 1, by, to)
+          assert substituted_param(ts->elements[n - 1], rs->elements[n - 1], to)
+            by substituted_param_kept(ts->elements[n - 1], rs->elements[n - 1], by, to)
+          show substituted_params(ts, rs, n, to)
+        else
+          show substituted_params(ts, rs, n, to)
+        end
+      end
+
+      lemma fields_kept: ∀ ts, rs :: frozen Array⟨Types::Record::Field⟩, n :: Integer,
+          by, to :: Types::subst.
+        moved(by, to) ∧ 0 ≤ n ≤ ts.size ∧ rs.size = ts.size ∧ substituted_fields(ts, rs, n, by) ⇒
+          substituted_fields(ts, rs, n, to)
+        decreases ts, n
+        if n > 0
+          assert substituted_fields(ts, rs, n - 1, to) by fields_kept(ts, rs, n - 1, by, to)
+          assert substituted_field(ts->elements[n - 1], rs->elements[n - 1], to)
+            by substituted_field_kept(ts->elements[n - 1], rs->elements[n - 1], by, to)
+          show substituted_fields(ts, rs, n, to)
+        else
+          show substituted_fields(ts, rs, n, to)
+        end
+      end
+
+      lemma substituted_param_kept: ∀ p, q :: Types::Function::Param, by, to :: Types::subst.
+        moved(by, to) ∧ substituted_param(p, q, by) ⇒ substituted_param(p, q, to)
+        decreases p, 0
+        assert substituted(p.type, q.type, to) by substituted_kept(p.type, q.type, by, to)
+        show substituted_param(p, q, to)
+      end
+
+      lemma substituted_field_kept: ∀ f, g :: Types::Record::Field, by, to :: Types::subst.
+        moved(by, to) ∧ substituted_field(f, g, by) ⇒ substituted_field(f, g, to)
+        decreases f, 0
+        assert substituted(f.type, g.type, to) by substituted_kept(f.type, g.type, by, to)
+        show substituted_field(f, g, to)
+      end
+
+      lemma param_kept: ∀ p, q :: Types::Function::Param?, by, to :: Types::subst.
+        moved(by, to) ∧ substituted_param?(p, q, by) ⇒ substituted_param?(p, q, to)
+        decreases p, 1
+        if p ≠ nil ∧ q ≠ nil
+          assert substituted_param(p, q, to) by substituted_param_kept(p, q, by, to)
+          show substituted_param?(p, q, to)
+        else
+          show substituted_param?(p, q, to)
+        end
+      end
+
+      lemma optional_kept: ∀ t, r :: Types::t?, by, to :: Types::subst.
+        moved(by, to) ∧ substituted_optional(t, r, by) ⇒ substituted_optional(t, r, to)
+        decreases t, 1
+        if t ≠ nil ∧ r ≠ nil
+          assert substituted(t, r, to) by substituted_kept(t, r, by, to)
+          show substituted_optional(t, r, to)
+        else
+          show substituted_optional(t, r, to)
+        end
+      end
+
+      lemma keywords_kept: ∀ ps, qs :: frozen Hash⟨Symbol, Types::Function::Param⟩, n :: Integer,
+          by, to :: Types::subst.
+        moved(by, to) ∧ 0 ≤ n ≤ ps->keys.size ∧ substituted_keywords(ps, qs, n, by) ⇒
+          substituted_keywords(ps, qs, n, to)
+        decreases ps, n
+        if n > 0
+          assert substituted_keywords(ps, qs, n - 1, to) by keywords_kept(ps, qs, n - 1, by, to)
+          let k = ps->keys[n - 1]
+          let p = ps->entries[k]
+          let q = qs->entries[k]
+          assert substituted_keyword(ps, qs, k, by)
+          if p ≠ nil ∧ q ≠ nil
+            assert substituted_param(p, q, to) by substituted_param_kept(p, q, by, to)
+            assert substituted_keyword(ps, qs, k, to)
+          else
+            assert substituted_keyword(ps, qs, k, to)
+          end
+          show substituted_keywords(ps, qs, n, to)
+        else
+          show substituted_keywords(ps, qs, n, to)
+        end
+      end
+
+      lemma function_kept: ∀ f, g :: Types::function, by, to :: Types::subst.
+        moved(by, to) ∧ substituted_function(f, g, by) ⇒ substituted_function(f, g, to)
+        decreases f, 0
+        assert substituted(f.return_type, g.return_type, to)
+          by substituted_kept(f.return_type, g.return_type, by, to)
+        if f is Types::Function ∧ g is Types::Function
+          assert substituted_params(
+            f.required_positionals,
+            g.required_positionals,
+            f.required_positionals.size,
+            to
+          )
+            by params_kept(
+              f.required_positionals,
+              g.required_positionals,
+              f.required_positionals.size,
+              by,
+              to
+            )
+          assert substituted_params(
+            f.optional_positionals,
+            g.optional_positionals,
+            f.optional_positionals.size,
+            to
+          )
+            by params_kept(
+              f.optional_positionals,
+              g.optional_positionals,
+              f.optional_positionals.size,
+              by,
+              to
+            )
+          assert substituted_param?(f.rest_positionals, g.rest_positionals, to)
+            by param_kept(f.rest_positionals, g.rest_positionals, by, to)
+          assert substituted_params(
+            f.trailing_positionals,
+            g.trailing_positionals,
+            f.trailing_positionals.size,
+            to
+          )
+            by params_kept(
+              f.trailing_positionals,
+              g.trailing_positionals,
+              f.trailing_positionals.size,
+              by,
+              to
+            )
+          assert substituted_keywords(
+            f.required_keywords,
+            g.required_keywords,
+            f.required_keywords->keys.size,
+            to
+          )
+            by keywords_kept(
+              f.required_keywords,
+              g.required_keywords,
+              f.required_keywords->keys.size,
+              by,
+              to
+            )
+          assert substituted_keywords(
+            f.optional_keywords,
+            g.optional_keywords,
+            f.optional_keywords->keys.size,
+            to
+          )
+            by keywords_kept(
+              f.optional_keywords,
+              g.optional_keywords,
+              f.optional_keywords->keys.size,
+              by,
+              to
+            )
+          assert substituted_param?(f.rest_keywords, g.rest_keywords, to)
+            by param_kept(f.rest_keywords, g.rest_keywords, by, to)
+          show substituted_function(f, g, to)
+        else
+          show substituted_function(f, g, to)
+        end
+      end
+
+      lemma block_kept: ∀ b, c :: Types::Block?, by, to :: Types::subst.
+        moved(by, to) ∧ substituted_block(b, c, by) ⇒ substituted_block(b, c, to)
+        decreases b, 1
+        if b ≠ nil ∧ c ≠ nil
+          assert substituted_function(b.type, c.type, to) by function_kept(b.type, c.type, by, to)
+          assert substituted_optional(b.self_type, c.self_type, to)
+            by optional_kept(b.self_type, c.self_type, by, to)
+          show substituted_block(b, c, to)
+        else
+          show substituted_block(b, c, to)
+        end
+      end
+
+      lemma substituted_kept: ∀ t, r :: Types::t, by, to :: Types::subst.
+        moved(by, to) ∧ substituted(t, r, by) ⇒ substituted(t, r, to)
+        decreases t, 0
+        if (t is Types::ClassSingleton ∨
+          t is Types::Interface ∨
+          t is Types::ClassInstance ∨
+          t is Types::Alias) ∧
+          (r is Types::ClassSingleton ∨
+            r is Types::Interface ∨
+            r is Types::ClassInstance ∨
+            r is Types::Alias)
+          assert renamed(to, t.name, r.name) by renamed_kept(t.name, r.name, by, to)
+          assert substituted_first(t.args, r.args, t.args.size, to)
+            by first_kept(t.args, r.args, t.args.size, by, to)
+          show substituted(t, r, to)
+        elsif (t is Types::Tuple ∨ t is Types::Union ∨ t is Types::Intersection) ∧
+          (r is Types::Tuple ∨ r is Types::Union ∨ r is Types::Intersection)
+          assert substituted_first(t.types, r.types, t.types.size, to)
+            by first_kept(t.types, r.types, t.types.size, by, to)
+          show substituted(t, r, to)
+        elsif t is Types::Optional ∧ r is Types::Optional
+          assert substituted(t.type, r.type, to) by substituted_kept(t.type, r.type, by, to)
+          show substituted(t, r, to)
+        elsif t is Types::Record ∧ r is Types::Record
+          assert substituted_fields(t.field_list, r.field_list, t.field_list.size, to)
+            by fields_kept(t.field_list, r.field_list, t.field_list.size, by, to)
+          show substituted(t, r, to)
+        elsif t is Types::Proc ∧ r is Types::Proc
+          assert substituted_function(t.type, r.type, to) by function_kept(t.type, r.type, by, to)
+          assert substituted_block(t.block, r.block, to) by block_kept(t.block, r.block, by, to)
+          assert substituted_optional(t.self_type, r.self_type, to)
+            by optional_kept(t.self_type, r.self_type, by, to)
+          show substituted(t, r, to)
+        else
+          show substituted(t, r, to)
+        end
+      end
+
+      lemma type_params_kept: ∀ ts, rs :: frozen Array⟨AST::TypeParam⟩, n :: Integer,
+          by, to :: Types::subst.
+        moved(by, to) ∧
+        0 ≤ n ≤ ts.size ∧
+        rs.size = ts.size ∧
+        substituted_type_params(ts, rs, n, by) ⇒
+          substituted_type_params(ts, rs, n, to)
+        decreases n
+        if n > 0
+          assert substituted_type_params(ts, rs, n - 1, to)
+            by type_params_kept(ts, rs, n - 1, by, to)
+          assert substituted_type_param(ts->elements[n - 1], rs->elements[n - 1], to)
+            by substituted_type_param_kept(ts->elements[n - 1], rs->elements[n - 1], by, to)
+          show substituted_type_params(ts, rs, n, to)
+        else
+          show substituted_type_params(ts, rs, n, to)
+        end
+      end
+
+      lemma substituted_type_param_kept: ∀ p, q :: AST::TypeParam, by, to :: Types::subst.
+        moved(by, to) ∧ substituted_type_param(p, q, by) ⇒ substituted_type_param(p, q, to)
+        assert substituted_optional(p.upper_bound_type, q.upper_bound_type, to)
+          by optional_kept(p.upper_bound_type, q.upper_bound_type, by, to)
+        assert substituted_optional(p.lower_bound_type, q.lower_bound_type, to)
+          by optional_kept(p.lower_bound_type, q.lower_bound_type, by, to)
+        assert substituted_optional(p.default_type, q.default_type, to)
+          by optional_kept(p.default_type, q.default_type, by, to)
+        show substituted_type_param(p, q, to)
+      end
+
+      lemma method_type_kept: ∀ p, q :: MethodType, by, to :: Types::subst.
+        moved(by, to) ∧ substituted_method_type(p, q, by) ⇒ substituted_method_type(p, q, to)
+        let names = names_of(p.type_params->elements, p.type_params.size)
+        let inner = removed(by, names)
+        let inner_to = removed(to, names)
+        assert moved(inner, inner_to)
+        assert substituted_type_params(p.type_params, q.type_params, p.type_params.size, inner_to)
+          by type_params_kept(p.type_params, q.type_params, p.type_params.size, inner, inner_to)
+        assert substituted_function(p.type, q.type, inner_to)
+          by function_kept(p.type, q.type, inner, inner_to)
+        assert substituted_block(p.block, q.block, inner_to)
+          by block_kept(p.block, q.block, inner, inner_to)
+        show substituted_method_type(p, q, to)
+      end
+
+      lemma args_kept: ∀ ts, rs :: frozen Array⟨Types::t⟩, by, to :: Types::subst.
+        moved(by, to) ∧ types(by, ts, rs) ⇒ types(to, ts, rs)
+        show types(to, ts, rs) by first_kept(ts, rs, ts.size, by, to)
+      end
+
+      lemma decl_params_kept: ∀ ts, rs :: frozen Array⟨AST::TypeParam⟩, by, to :: Types::subst.
+        moved(by, to) ∧ params(by, ts, rs) ⇒ params(to, ts, rs)
+        show params(to, ts, rs) by type_params_kept(ts, rs, ts.size, by, to)
+      end
+
+      lemma overloads_kept: ∀ os, rs :: seq⟨MethodDefinition::Overload⟩, by, to :: Types::subst.
+        moved(by, to) ∧ overloads(by, os, rs) ⇒ overloads(to, os, rs)
+        decreases overloads(by, os, rs)
+        case os
+        when []
+          show overloads(to, os, rs)
+        when before + [o]
+          case rs
+          when []
+            show false
+          when after + [r]
+            assert overloads(to, before, after) by overloads_kept(before, after, by, to)
+            assert substituted_method_type(o.method_type, r.method_type, to)
+              by method_type_kept(o.method_type, r.method_type, by, to)
+            show overloads(to, os, rs)
+          end
+        end
+      end
+
+      lemma member_kept: ∀ m, r :: Declarations::Class::member, by, to :: Types::subst.
+        moved(by, to) ∧ member(by, m, r) ⇒ member(to, m, r)
+        if m is MethodDefinition ∧ r is MethodDefinition
+          assert overloads(to, m.overloads->elements, r.overloads->elements)
+            by overloads_kept(m.overloads->elements, r.overloads->elements, by, to)
+          show member(to, m, r)
+        elsif (m is Members::InstanceVariable ∨
+          m is Members::ClassInstanceVariable ∨
+          m is Members::ClassVariable ∨
+          m is Members::AttrReader ∨
+          m is Members::AttrWriter ∨
+          m is Members::AttrAccessor) ∧
+          (r is Members::InstanceVariable ∨
+            r is Members::ClassInstanceVariable ∨
+            r is Members::ClassVariable ∨
+            r is Members::AttrReader ∨
+            r is Members::AttrWriter ∨
+            r is Members::AttrAccessor)
+          assert substituted(m.type, r.type, to) by substituted_kept(m.type, r.type, by, to)
+          show member(to, m, r)
+        elsif (m is Members::Include ∨ m is Members::Extend ∨ m is Members::Prepend) ∧
+          (r is Members::Include ∨ r is Members::Extend ∨ r is Members::Prepend)
+          assert renamed(to, m.name, r.name) by renamed_kept(m.name, r.name, by, to)
+          assert types(to, m.args, r.args) by args_kept(m.args, r.args, by, to)
+          show member(to, m, r)
+        else
+          show member(to, m, r)
+        end
+      end
+
+      lemma super_kept: ∀ s, r :: Declarations::Class::Super?, by, to :: Types::subst.
+        moved(by, to) ∧ super_class(by, s, r) ⇒ super_class(to, s, r)
+        if s ≠ nil ∧ r ≠ nil
+          assert renamed(to, s.name, r.name) by renamed_kept(s.name, r.name, by, to)
+          assert types(to, s.args, r.args) by args_kept(s.args, r.args, by, to)
+          show super_class(to, s, r)
+        else
+          show super_class(to, s, r)
+        end
+      end
+
+      lemma self_types_kept: ∀ ss, rs :: seq⟨Declarations::Module::self_type⟩,
+          by, to :: Types::subst.
+        moved(by, to) ∧ self_types(by, ss, rs) ⇒ self_types(to, ss, rs)
+        decreases self_types(by, ss, rs)
+        case ss
+        when []
+          show self_types(to, ss, rs)
+        when before + [s]
+          case rs
+          when []
+            show false
+          when after + [r]
+            assert self_types(to, before, after) by self_types_kept(before, after, by, to)
+            assert renamed(to, s.name, r.name) by renamed_kept(s.name, r.name, by, to)
+            if s is Declarations::Module::Self ∧ r is Declarations::Module::Self
+              assert types(to, s.args, r.args) by args_kept(s.args, r.args, by, to)
+              show self_types(to, ss, rs)
+            else
+              show self_types(to, ss, rs)
+            end
+          end
+        end
+      end
+
+      # Two scopes of the two environments
+      measure apart(old :: Resolver::scope, now :: Resolver::scope) → bool ≜
+        old.within ≠ nil ∧
+          now.within ≠ nil ∧
+          part_of(old.within, now.within) ∧
+          now.uses = old.uses ∧
+          same(old.known, now.known, old.within)
+
+      lemma declaration_kept: ∀ old, now :: Resolver::scope, context :: Resolver::Context?,
+          d, r :: Declarations::Class::member.
+        apart(old, now) ∧ declaration(old, context, d, r) ⇒ declaration(now, context, d, r)
+        decreases declaration(old, context, d, r)
+        let by = at(old, context)
+        let to = at(now, context)
+        assert moved(by, to)
+        if d is Declarations::Class ∧ r is Declarations::Class
+          let inside = Resolver::Context(context, r.name)
+          assert moved(at(old, inside), at(now, inside))
+          assert params(at(now, inside), d.type_params, r.type_params)
+            by decl_params_kept(d.type_params, r.type_params, at(old, inside), at(now, inside))
+          assert super_class(to, d.super_class, r.super_class)
+            by super_kept(d.super_class, r.super_class, by, to)
+          assert members(now, inside, d.members->elements, r.members->elements)
+            by members_kept(old, now, inside, d.members->elements, r.members->elements)
+          show declaration(now, context, d, r)
+        elsif d is Declarations::Module ∧ r is Declarations::Module
+          let inside = Resolver::Context(context, r.name)
+          assert moved(at(old, inside), at(now, inside))
+          assert params(at(now, inside), d.type_params, r.type_params)
+            by decl_params_kept(d.type_params, r.type_params, at(old, inside), at(now, inside))
+          assert self_types(at(now, inside), d.self_types->elements, r.self_types->elements)
+            by self_types_kept(
+              d.self_types->elements,
+              r.self_types->elements,
+              at(old, inside),
+              at(now, inside)
+            )
+          assert members(now, inside, d.members->elements, r.members->elements)
+            by members_kept(old, now, inside, d.members->elements, r.members->elements)
+          show declaration(now, context, d, r)
+        elsif d is Declarations::Interface ∧ r is Declarations::Interface
+          assert params(to, d.type_params, r.type_params)
+            by decl_params_kept(d.type_params, r.type_params, by, to)
+          assert members(now, context, d.members->elements, r.members->elements)
+            by members_kept(old, now, context, d.members->elements, r.members->elements)
+          show declaration(now, context, d, r)
+        elsif d is Declarations::TypeAlias ∧ r is Declarations::TypeAlias
+          assert params(to, d.type_params, r.type_params)
+            by decl_params_kept(d.type_params, r.type_params, by, to)
+          assert substituted(d.type, r.type, to) by substituted_kept(d.type, r.type, by, to)
+          show declaration(now, context, d, r)
+        elsif d is Declarations::Constant ∧ r is Declarations::Constant
+          assert substituted(d.type, r.type, to) by substituted_kept(d.type, r.type, by, to)
+          show declaration(now, context, d, r)
+        elsif d is Declarations::Global ∧ r is Declarations::Global
+          assert moved(at(old, nil), at(now, nil))
+          assert substituted(d.type, r.type, at(now, nil))
+            by substituted_kept(d.type, r.type, at(old, nil), at(now, nil))
+          show declaration(now, context, d, r)
+        elsif (d is Declarations::ClassAlias ∨ d is Declarations::ModuleAlias) ∧
+          (r is Declarations::ClassAlias ∨ r is Declarations::ModuleAlias)
+          assert renamed(to, d.old_name, r.old_name) by renamed_kept(d.old_name, r.old_name, by, to)
+          show declaration(now, context, d, r)
+        else
+          show false
+        end
+      end
+
+      lemma members_kept: ∀ old, now :: Resolver::scope, context :: Resolver::Context?,
+          ms, rs :: seq⟨Declarations::Class::member⟩.
+        apart(old, now) ∧ members(old, context, ms, rs) ⇒ members(now, context, ms, rs)
+        decreases members(old, context, ms, rs)
+        case ms
+        when []
+          show members(now, context, ms, rs)
+        when before + [m]
+          case rs
+          when []
+            show false
+          when after + [r]
+            assert members(now, context, before, after)
+              by members_kept(old, now, context, before, after)
+            if member(at(old, context), m, r)
+              assert moved(at(old, context), at(now, context))
+              assert member(at(now, context), m, r)
+                by member_kept(m, r, at(old, context), at(now, context))
+              show members(now, context, ms, rs)
+            else
+              assert declaration(now, context, m, r) by declaration_kept(old, now, context, m, r)
+              show members(now, context, ms, rs)
+            end
+          end
+        end
+      end
+    end
+  end
+end

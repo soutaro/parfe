@@ -1,46 +1,82 @@
 module RBS
   module Resolver
-    import TypeNameResolver::resolved
-    import Environment::UseMap::imported
+    import TypeNameResolver::{resolved, depends_only}
+    import Environment::UseMap
+    import Environment::UseMap::Uses::imported
 
-    # Where a type name is written, as a value: the declared names and the aliases of the signatures, the type names
-    # that the `use` directives of the file give, and the modules around the name
+    # Where a type name is written, as a value: what the environment declares, what the `use` directives of the file
+    # give, and the modules around the name. `within` is what the absolute names depend on, where it is recorded.
     model data scope(
-      declared :: set⟨TypeName⟩,
-      aliases :: map⟨TypeName, Alias⟩,
-      uses :: map⟨Symbol, TypeName⟩,
-      context :: Context?
+      known :: known,
+      uses :: seq⟨UseMap::given⟩,
+      context :: Context?,
+      within :: Dependencies?
     )
+
+    # The type name that the `use` directives give a type name, or itself
+    measure used(scope :: scope, name :: TypeName) → TypeName ≜
+      let given = imported(scope.known.types, scope.uses, name) in
+        if given ≠ nil then given else name
 
     # The absolute name of a type name that is written in a scope: what the name that `use` gives it resolves to, and
     # where that is nothing declared, the name that `use` gives it
     measure absolute(scope :: scope, name :: TypeName) → TypeName ≜
-      let used = (if imported(scope.uses, name) ≠ nil then imported(scope.uses, name) else name) in
-        let full = resolved(scope.declared, scope.aliases, used, scope.context) in
-        if full ≠ nil then full else used
+      let full = resolved(
+          scope.known.declared,
+          scope.known.aliases,
+          used(scope, name),
+          scope.context
+        ) in
+        if full ≠ nil then full else used(scope, name)
+
+    # Whether the absolute name of a type name depends on nothing but what is recorded, where something is
+    least predicate recorded(scope :: scope, name :: TypeName)
+      | recorded(scope(known, uses, context, nil), name)
+      | within ≠ nil ∧
+          depends_only(
+            known.declared,
+            known.aliases,
+            within.type_names->elements,
+            used(scope(known, uses, context, within), name),
+            context
+          ) ∧
+          (∀ u ∈ uses. u is UseMap::Every ⇒ u.namespace ∈ within.namespaces->elements) ⟹
+        recorded(scope(known, uses, context, within), name)
 
     measure scope_of(s :: Scope) → scope ≜
-      scope(s.resolver->declared, s.resolver->aliases, s.uses->map, s.context)
+      scope(
+        known(s.resolver->declared, s.resolver->aliases, s.uses.types->elements),
+        s.uses.list->elements,
+        s.context,
+        s.within
+      )
 
-    # Where a type name is written: the resolver of the signatures, the names that `use` gives in the file, and the
+    # Where a type name is written: the resolver of the environment, what the `use` directives of the file give, and the
     # modules around the name
     class Scope
       def resolver → TypeNameResolver
 
-      def uses → Environment::UseMap
+      def uses → UseMap::Uses
 
       def context → Context?
 
+      def within → Dependencies?
+
       def initialize(
         resolver :: TypeNameResolver,
-        uses :: Environment::UseMap,
-        context :: Context?
+        uses :: UseMap::Uses,
+        context :: Context?,
+        within :: Dependencies?
       ) → void
-        ensures self.resolver′ = resolver ∧ self.uses′ = uses ∧ self.context′ = context
+        ensures self.resolver′ = resolver ∧
+          self.uses′ = uses ∧
+          self.context′ = context ∧
+          self.within′ = within
 
-      # The absolute name of a type name that is written there
+      # The absolute name of a type name that is written there. One that depends on what is not recorded stops the
+      # program.
       def absolute(name :: TypeName) → TypeName
-        ensures result = absolute(scope_of(self), name)
+        ensures result = absolute(scope_of(self), name) ∧ recorded(scope_of(self), name)
     end
   end
 end

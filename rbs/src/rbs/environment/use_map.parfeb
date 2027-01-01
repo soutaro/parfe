@@ -2,138 +2,164 @@ module RBS
   class Environment
     class UseMap
       import AST::Directives::Use
-      import Namespace::{rooted, rooted_names}
+
+      class Uses
+        # Where no clause gives a name, none has a namespace
+        lemma none_expanded: ∀ types :: set⟨TypeName⟩, namespace :: Namespace.
+          expanded(types, [], namespace) = nil
+          decreases namespace
+          let outer = namespace.outer
+          if outer ≠ nil
+            assert expanded(types, [], outer) = nil by none_expanded(types, outer)
+            show expanded(types, [], namespace) = nil
+          else
+            show expanded(types, [], namespace) = nil
+          end
+        end
+
+        def resolve?(type_name)
+          return nil if type_name.absolute?
+          let namespace = type_name.namespace
+          if list.empty?
+            assert expanded(types->elements, list->elements, namespace) = nil
+              by none_expanded(types->elements, namespace)
+            return nil
+          end
+          if namespace.empty?
+            first_of(type_name.name, list.size)
+          else
+            let space = expand(namespace)
+            if space
+              new TypeName(namespace: space, name: type_name.name, kind: type_name.kind)
+            else
+              nil
+            end
+          end
+        end
+
+        # The type name that the first clauses give a name
+        private def first_of(x :: Symbol, n :: Integer) → TypeName?
+          requires  0 ≤ n ≤ list.size
+          ensures   result = word(types->elements, list->elements.first(n), x)
+          decreases n
+          return nil if n == 0
+          let found = type_name(list.fetch(n - 1), x)
+          assert list->elements.first(n) = list->elements.first(n - 1) + [list->elements[n - 1]]
+          return found if found
+          first_of(x, n - 1)
+        end
+
+        private def type_name(use :: given, x :: Symbol) → TypeName?
+          ensures result = type_of(types->elements, use, x)
+          case use
+          when Single
+            if use.name == x
+              use.type_name
+            else
+              nil
+            end
+          when Every
+            let space = use.namespace
+            return nil if space.empty?
+            let class_name = new TypeName(namespace: space, name: x, kind: :class)
+            return class_name if types.include?(class_name)
+            let interface_name = new TypeName(namespace: space, name: x, kind: :interface)
+            return interface_name if types.include?(interface_name)
+            let alias_name = new TypeName(namespace: space, name: x, kind: :alias)
+            if types.include?(alias_name)
+              alias_name
+            else
+              nil
+            end
+          end
+        end
+
+        # The namespace that the clauses give a relative namespace
+        private def expand(namespace :: Namespace) → Namespace?
+          requires  ¬namespace.absolute
+          ensures   result = expanded(types->elements, list->elements, namespace)
+          decreases namespace
+          let outer = namespace.outer
+          let last = namespace.last
+          if outer.nil? || last.nil?
+            nil
+          elsif outer.empty?
+            let name = first_of(last, list.size)
+            if name
+              name.to_namespace
+            else
+              nil
+            end
+          else
+            let space = expand(outer)
+            if space
+              space.append(last)
+            else
+              nil
+            end
+          end
+        end
+      end
 
       class Table
         let @known_types :: Set⟨TypeName⟩
-        let @children :: own Hash⟨Namespace, Children⟩
+        var @types :: frozen Set⟨TypeName⟩
 
-        model children = @children
+        model types = @types
 
         attr_reader :known_types
 
         def initialize
           @known_types = new Set⟨TypeName⟩
-          @children = new Hash⟨Namespace, Children⟩
+          @types = new Set⟨TypeName⟩
         end
 
         def compute_children
-          @children.clear
-          let types = @known_types.to_a.freeze
-          var index = 0
-          while index < types.size
-            invariant 0 ≤ index ≤ types.size
-            invariant ∀ i ∈ 0...index.
-              types->elements[i].namespace.empty? ∨
-                types->elements[i] ∈ members(children[types->elements[i].namespace])
-            invariant ∀ namespace ∈ children. ¬namespace.empty?
-            invariant ∀ namespace ∈ children.
-              ∀ name ∈ members(children[namespace]).
-                name ∈ known_types->elements ∧ name.namespace = namespace
-            decreases types.size - index
-            let name = types.fetch(index)
-            let namespace = name.namespace
-            assert name ∈ known_types->elements
-            unless namespace.empty?
-              let others = @children[namespace]
-              let all = new Children(type_name: name, others: others)
-              assert members(all) = members(others) ∪ {name}
-              @children[namespace] = all
-            end
-            index += 1
-          end
+          @types = @known_types.dup
           self
         end
 
-        def children_of(namespace)
-          @children[namespace]
+        def type_names
+          @types
         end
       end
 
       let @use_dirs :: Array⟨Use⟩
-      let @map :: own Hash⟨Symbol, TypeName⟩
+      let @list :: own Array⟨given⟩
       let @table :: Table
 
-      model map = @map
-      model types = @table
+      model list = @list
 
-      attr_reader :use_dirs
+      attr_reader :use_dirs, :table
 
       def initialize(table:)
         @use_dirs = new Array⟨Use⟩
-        @map = new Hash⟨Symbol, TypeName⟩
+        @list = new Array⟨given⟩
         @table = table
       end
 
       def build_map(clause)
         case clause
         when Use::SingleClause
-          let name = clause.type_name.absolute!
-          assert name.absolute? by rooted_names(clause.type_name.namespace)
-          @map[clause.new_name || clause.type_name.name] = name
-        when Use::WildcardClause
-          # The names before the loop, which its invariant reads
-          let before = @map.dup.freeze
-          let namespace = clause.namespace.absolute!
-          let all = @table.children_of(namespace)
-          assert namespace.absolute by rooted_names(clause.namespace)
-          var children = all
-          while children
-            invariant added(map, children) = added(before->entries, all)
-            invariant ∀ name ∈ members(children). name.namespace = namespace
-            invariant ∀ x ∈ map. map[x].absolute?
-            decreases children
-            @map[children.type_name.name] = children.type_name
-            children = children.others
-          end
+          @list << new Single(
+            name: clause.new_name || clause.type_name.name,
+            type_name: clause.type_name.absolute!
+          )
+        when Use::WildcardClause then @list << new Every(namespace: clause.namespace.absolute!)
         end
         self
       end
 
+      def uses
+        new Uses(types: @table.type_names, list: @list.dup)
+      end
+
       def resolve?(type_name)
-        return nil if type_name.absolute?
-        let namespace = type_name.namespace
-        if namespace.empty?
-          @map[type_name.name]
-        else
-          let space = expand(namespace)
-          if space
-            new TypeName(namespace: space, name: type_name.name, kind: type_name.kind)
-          else
-            nil
-          end
-        end
+        uses.resolve?(type_name)
       end
 
       def resolve(type_name)
         resolve?(type_name) || type_name
-      end
-
-      # The namespace that the names give a relative namespace
-      private def expand(namespace :: Namespace) → Namespace?
-        requires  ¬namespace.absolute
-        ensures   result = expanded(map, namespace)
-        ensures   result ≠ nil ⇒ result.absolute
-        decreases namespace
-        let outer = namespace.outer
-        let last = namespace.last
-        if outer.nil? || last.nil?
-          nil
-        elsif outer.empty?
-          let name = @map[last]
-          if name
-            name.to_namespace
-          else
-            nil
-          end
-        else
-          let space = expand(outer)
-          if space
-            space.append(last)
-          else
-            nil
-          end
-        end
       end
     end
   end
