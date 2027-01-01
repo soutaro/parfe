@@ -1,0 +1,175 @@
+# shareable_constant_value: literal
+
+module RBS
+  class TypeAliasRegularity
+    # The alias types in a type
+    module Occurrences
+      def self.in(ty :: Types::t) → frozen Array⟨Types::Alias⟩
+        ensures result->elements = aliases_in(ty)
+        let found = new Array⟨Types::Alias⟩
+        walk(ty, found)
+        found.dup
+      end
+
+      # Adds the alias types in a type
+      def self.walk(ty :: Types::t, found :: Array⟨Types::Alias⟩) → void
+        modifies  found
+        decreases ty, 0
+        ensures   found->elements′ = found->elements + aliases_in(ty)
+        case ty
+        when Types::Alias
+          found << ty
+          walk_types(ty.args, found)
+        when Types::ClassInstance, Types::Interface, Types::ClassSingleton
+          walk_types(ty.args, found)
+        when Types::Tuple, Types::Union, Types::Intersection then walk_types(ty.types, found)
+        when Types::Optional then walk(ty.type, found)
+        when Types::Record
+          walk_fields(ty.field_list, true, found)
+          walk_fields(ty.field_list, false, found)
+        when Types::Proc
+          walk_function(ty.type, found)
+          walk_optional(ty.self_type, found)
+          walk_block(ty.block, found)
+        end
+      end
+
+      def self.walk_optional(ty :: Types::t?, found :: Array⟨Types::Alias⟩) → void
+        modifies  found
+        decreases ty, 1
+        ensures   found->elements′ = found->elements + aliases_in_optional(ty)
+        walk(ty, found) if ty
+      end
+
+      def self.walk_types(types :: frozen Array⟨Types::t⟩, found :: Array⟨Types::Alias⟩) → void
+        modifies  found
+        decreases types, 0
+        ensures   found->elements′ = found->elements + aliases_in_types(types, types.size)
+        let before = found.dup.freeze
+        var i = 0
+        while i < types.size
+          invariant 0 ≤ i ≤ types.size
+          invariant found->elements = before->elements + aliases_in_types(types, i)
+          decreases types.size - i
+          walk(types.fetch(i), found)
+          i += 1
+        end
+      end
+
+      def self.walk_fields(
+        fields :: frozen Array⟨Types::Record::Field⟩,
+        required :: bool,
+        found :: Array⟨Types::Alias⟩
+      ) → void
+        modifies  found
+        decreases fields, 0
+        ensures   found->elements′ = found->elements + aliases_in_fields(
+          fields,
+          required,
+          fields.size
+        )
+        let before = found.dup.freeze
+        var i = 0
+        while i < fields.size
+          invariant 0 ≤ i ≤ fields.size
+          invariant found->elements = before->elements + aliases_in_fields(fields, required, i)
+          decreases fields.size - i
+          let field = fields.fetch(i)
+          walk(field.type, found) if field.required == required
+          i += 1
+        end
+      end
+
+      def self.walk_function(f :: Types::function, found :: Array⟨Types::Alias⟩) → void
+        modifies  found
+        decreases f, 1
+        ensures   found->elements′ = found->elements + aliases_in_function(f)
+        case f
+        when Types::Function then walk_taken(f, found)
+        end
+        walk(f.return_type, found)
+      end
+
+      def self.walk_taken(f :: Types::Function, found :: Array⟨Types::Alias⟩) → void
+        modifies  found
+        decreases f, 0
+        ensures   found->elements′ = found->elements + aliases_in_taken(f)
+        walk_params(f.required_positionals, found)
+        walk_params(f.optional_positionals, found)
+        walk_param(f.rest_positionals, found)
+        walk_params(f.trailing_positionals, found)
+        walk_keywords(f.required_keywords, found)
+        walk_keywords(f.optional_keywords, found)
+        walk_param(f.rest_keywords, found)
+      end
+
+      def self.walk_param(param :: Types::Function::Param?, found :: Array⟨Types::Alias⟩) → void
+        modifies  found
+        decreases param, 0
+        ensures   found->elements′ = found->elements + aliases_in_param(param)
+        walk(param.type, found) if param
+      end
+
+      def self.walk_params(
+        params :: frozen Array⟨Types::Function::Param⟩,
+        found :: Array⟨Types::Alias⟩
+      ) → void
+        modifies  found
+        decreases params, 0
+        ensures   found->elements′ = found->elements + aliases_in_params(params, params.size)
+        let before = found.dup.freeze
+        var i = 0
+        while i < params.size
+          invariant 0 ≤ i ≤ params.size
+          invariant found->elements = before->elements + aliases_in_params(params, i)
+          decreases params.size - i
+          walk(params.fetch(i).type, found)
+          i += 1
+        end
+      end
+
+      def self.walk_keywords(
+        params :: frozen Hash⟨Symbol, Types::Function::Param⟩,
+        found :: Array⟨Types::Alias⟩
+      ) → void
+        modifies  found
+        decreases params, 1
+        ensures   found->elements′ = found->elements + aliases_in_keywords(
+          params,
+          params->keys.size
+        )
+        let before = found.dup.freeze
+        let names = params.keys.freeze
+        var i = 0
+        while i < names.size
+          invariant 0 ≤ i ≤ names.size
+          invariant found->elements = before->elements + aliases_in_keywords(params, i)
+          decreases names.size - i
+          walk_keyword(params, names.fetch(i), found)
+          i += 1
+        end
+      end
+
+      def self.walk_keyword(
+        params :: frozen Hash⟨Symbol, Types::Function::Param⟩,
+        key :: Symbol,
+        found :: Array⟨Types::Alias⟩
+      ) → void
+        modifies  found
+        decreases params, 0
+        ensures   found->elements′ = found->elements + aliases_in_keyword(params, key)
+        let param = params[key]
+        walk(param.type, found) if param
+      end
+
+      def self.walk_block(block :: Types::Block?, found :: Array⟨Types::Alias⟩) → void
+        modifies  found
+        decreases block, 0
+        ensures   found->elements′ = found->elements + aliases_in_block(block)
+        return unless block
+        walk_function(block.type, found)
+        walk_optional(block.self_type, found)
+      end
+    end
+  end
+end

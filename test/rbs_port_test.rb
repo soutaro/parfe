@@ -1047,7 +1047,144 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  # `x` and `y` of the two groups are the same but for the order, and only the second is reported, as by the gem
+  def test_type_alias_regularity
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~'OUTPUT', run_port(<<~'RUBY'))
+      ::nested: ::nested[::Array[T]] at 3:21...3:37
+      ::through: ::through[::Integer] at 6:29...6:45
+      ::proc: ::proc[T?] at 8:17...8:25
+      ::y2: ::y2[S, ::Integer] at 12:13...12:27
+      ::N::a: ::N::a[::N::Integer?] at 18:18...18:34
+      regular nil, M::a ::N::a[::N::Integer?]
+      Type name `::unknown` cannot be normalized because of unknown type name in the path
+      cycle of 2000: 0, 1
+    OUTPUT
+      require "rbs"
+
+      def regularity(signature)
+        buffer = RBS::Buffer.new(name: "a.rbs", content: signature)
+        _, directives, declarations = RBS::Parser.parse_signature(buffer)
+        env = RBS::Environment.new
+        env.add_source(RBS::Source::RBS.new(buffer, directives, declarations))
+        RBS::TypeAliasRegularity.validate(env: env.resolve_type_names)
+      end
+
+      result = regularity(<<~RBS)
+        class Array[T] end
+        type regular[T] = { value: T, next: regular[T]? } | regular[untyped]
+        type nested[T] = [T, nested[Array[T]]]
+        class Integer end
+        type plain = [plain, through[plain]]
+        type through[T] = [other[T], through[Integer]]
+        type other[T] = through[T] | nested[T]
+        type proc[T] = ^(proc[T?]) -> void
+        type x1[T] = y1[T, Integer]
+        type y1[S, U] = x1[S] | U
+        type y2[S, U] = x2[S] | U
+        type x2[T] = y2[T, Integer]
+        module N
+          class Integer
+          end
+          type leaves[T] = nested[leaf[T]]
+          type leaf[T] = Array[T]
+          type a[T] = T | ::M::a[Integer?]
+        end
+        module M = N
+      RBS
+      result.diagnostics.each do |name, diagnostic|
+        location = diagnostic.nonregular_type.location
+        puts "#{name}: #{diagnostic.nonregular_type} at #{location.to_s.delete_prefix("a.rbs:")}"
+      end
+      regular = result.nonregular?(RBS::TypeName.parse("::regular"))
+      puts "regular #{regular.inspect}, M::a #{result.nonregular?(RBS::TypeName.parse("::M::a")).nonregular_type}"
+      begin
+        result.nonregular?(RBS::TypeName.parse("::unknown"))
+      rescue => e
+        puts e.message
+      end
+
+      # A cycle that is deeper than the stack of the search of the gem
+      cycle = ->(last) { (1..2000).map { |i| "type c#{i}[T] = [c#{i % 2000 + 1}[#{i == 2000 ? last : "T"}]]" }.join("\n") }
+      puts "cycle of 2000: #{regularity(cycle["T"]).diagnostics.size}, #{regularity(cycle["Integer"]).diagnostics.size}"
+    RUBY
+  end
+
   # The graph of the gem gives the ancestors and the descendants by the port, in the order of the gem
+  def test_environment_entries
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~'OUTPUT', run_port(<<~'RUBY'))
+      ::A: 1:0-2:3, [out T < ::String], aligned nil {S: "T"} nil
+      ::A: 3:0-4:3, [out S < ::String], aligned {T: "S"} nil {T: "S"}
+      ::A: 3:0-4:3, [out S < ::String], aligned {T: "S"} nil {T: "S"}
+      ::M: [T, U], ::_E[T] at 7:17-7:24, ::_E[U] at 9:26-9:33, ::Kernel at 9:35-9:43
+      ::Ruby: 1:0-2:3, []
+      a.rbs:14:0...15:3: Generic parameters mismatch: ::Wrong
+      a.rbs:14:0...15:3: Generic parameters mismatch: ::Wrong
+      Cannot find primary declaration for ::Empty
+      true, 2 declarations, true
+    OUTPUT
+      require "rbs"
+
+      buffer = RBS::Buffer.new(name: "a.rbs", content: <<~RBS)
+        class A[out T < ::String]
+        end
+        class A[out S < ::String] < ::Object
+        end
+        class A[out T < ::String] < ::Array[T]
+        end
+        module M[T, U] : ::_E[T]
+        end
+        module M[U, T] : ::_E[U], ::_E[T], ::Kernel
+        end
+        class Wrong[T]
+        end
+        # The bound is another one
+        class Wrong[S < ::Integer]
+        end
+      RBS
+      _, _, decls = RBS::Parser.parse_signature(buffer)
+      range = ->(x) { "#{x.location.start_line}:#{x.location.start_column}-#{x.location.end_line}:#{x.location.end_column}" }
+      entry = ->(kind, name) { kind.new(RBS::TypeName.parse(name)) }
+      mapping = ->(subst) { subst ? "{#{subst.mapping.map { |name, type| "#{name}: #{type.to_s.inspect}" }.join(", ")}}" : "nil" }
+
+      a = entry[RBS::Environment::ClassEntry, "::A"]
+      decls[0, 3].each do |decl|
+        a << [nil, decl]
+        params = a.type_params.join(", ")
+        puts "#{a.name}: #{range[a.primary_decl]}, [#{params}], aligned #{decls[0, 3].map { |x| mapping[a.align_params(x)] }.join(" ")}"
+      end
+
+      m = entry[RBS::Environment::ModuleEntry, "::M"]
+      m << [nil, decls[3]] << [[nil, RBS::TypeName.parse("::N")], decls[4]]
+      puts "#{m.name}: [#{m.type_params.join(", ")}], #{m.self_types.map { |x| "#{x} at #{range[x]}" }.join(", ")}"
+
+      ruby = RBS::Buffer.new(name: "a.rb", content: "class Ruby < Object\nend\n")
+      parsed = RBS::InlineParser.parse(ruby, Prism.parse(ruby.content))
+      r = entry[RBS::Environment::ClassEntry, "::Ruby"]
+      r << [nil, parsed.declarations[0]]
+      puts "#{r.name}: #{range[r.primary_decl]}, #{r.type_params}"
+
+      wrong = entry[RBS::Environment::ClassEntry, "::Wrong"]
+      wrong << [nil, decls[5]] << [nil, decls[6]]
+      2.times do
+        wrong.type_params
+      rescue RBS::GenericParameterMismatchError => e
+        puts e.message
+      end
+
+      empty = entry[RBS::Environment::ClassEntry, "::Empty"]
+      begin
+        empty.primary_decl
+      rescue => e
+        puts e.message
+      end
+      puts "#{empty.empty?}, #{m.each_decl.to_a.size} declarations, #{m.context_decls[1] == [[nil, RBS::TypeName.parse("::N")], decls[4]]}"
+    RUBY
+  end
+
   def test_ancestor_graph
     _, status = run_parfe("build")
     assert_predicate(status, :success?)

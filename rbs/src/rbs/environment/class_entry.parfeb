@@ -1,0 +1,86 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Environment
+    class ClassEntry
+      let @name :: TypeName
+      let @decls :: own Array⟨class_declaration⟩
+
+      # The primary declaration, and that the type parameters agree, until a declaration is added
+      untracked var @primary :: class_declaration?
+      untracked var @validated :: bool
+
+      model decls = @decls
+
+      invariant @primary ≠ nil ⇒ @primary = primary(decls, decls.size)
+      invariant @validated ⇒ (∀ decl ∈ decls. alike(params_of(decls[0]), params_of(decl)))
+
+      def initialize(name)
+        @name = name
+        @decls = new Array⟨class_declaration⟩
+        @primary = nil
+        @validated = false
+      end
+
+      attr_reader :name
+
+      def add_decl(decl)
+        @primary = nil
+        @validated = false
+        @decls << decl
+      end
+
+      def empty?
+        @decls.empty?
+      end
+
+      def primary_decl
+        let known = @primary
+        return known if known
+        var found = nil :: class_declaration?
+        var i = 0
+        while i < @decls.size
+          invariant 0 ≤ i ≤ @decls.size
+          invariant found = primary(decls, i)
+          decreases @decls.size - i
+          let decl = @decls.fetch(i)
+          if found.nil?
+            found = decl
+          elsif !says_superclass?(found) && says_superclass?(decl)
+            found = decl
+          end
+          i += 1
+        end
+        raise "Cannot find primary declaration for #{name}" unless found
+        @primary = found
+        found
+      end
+
+      def validate_type_params
+        return if @validated
+        let decl = Parameters.mismatch(@decls)
+        raise new GenericParameterMismatchError(name: name, decl: decl) if decl
+        @validated = true
+      end
+
+      def type_params
+        validate_type_params
+        Parameters.of(primary_decl)
+      end
+
+      def align_params(decl)
+        Parameters.align(Parameters.of(decl), type_params)
+      end
+
+      private def says_superclass?(decl :: class_declaration) → bool
+        ensures result ⇔ inherits(decl)
+
+        case decl
+        when AST::Declarations::Class then !decl.super_class.nil?
+        else
+          !decl.super_class.nil?
+        end
+      end
+    end
+  end
+end

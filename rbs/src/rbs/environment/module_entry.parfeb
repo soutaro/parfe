@@ -1,0 +1,58 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Environment
+    class ModuleEntry
+      let @name :: TypeName
+      let @decls :: own Array⟨module_declaration⟩
+
+      # That the type parameters agree, until a declaration is added
+      untracked var @validated :: bool
+
+      model decls = @decls
+
+      invariant @validated ⇒ (∀ decl ∈ decls. alike(params_of(decls[0]), params_of(decl)))
+
+      def initialize(name)
+        @name = name
+        @decls = new Array⟨module_declaration⟩
+        @validated = false
+      end
+
+      attr_reader :name
+
+      def add_decl(decl)
+        @validated = false
+        @decls << decl
+      end
+
+      def empty?
+        @decls.empty?
+      end
+
+      def primary_decl
+        @decls.first || raise("Cannot find primary declaration for #{name}")
+      end
+
+      def validate_type_params
+        return if @validated
+        let decl = Parameters.mismatch(@decls)
+        raise new GenericParameterMismatchError(name: name, decl: decl) if decl
+        @validated = true
+      end
+
+      def type_params
+        validate_type_params
+        Parameters.of(primary_decl)
+      end
+
+      def align_params(decl)
+        Parameters.align(Parameters.of(decl), type_params)
+      end
+
+      def self_types
+        SelfTypes.of(@decls, type_params)
+      end
+    end
+  end
+end

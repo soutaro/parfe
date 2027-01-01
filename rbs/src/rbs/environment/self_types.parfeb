@@ -1,0 +1,169 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Environment
+    # The self types of the declarations of a module, with the type parameters of its entry
+    module SelfTypes
+      import AST::TypeParam
+      import Substitution::value
+      import ModuleEntry::{self_type, self_types_of, renamed, said, names_in, names_of}
+
+      # A self type that one of the declarations says, by a name: a proof does not read what it is
+      least predicate stated(decls :: seq⟨module_declaration⟩, params :: seq⟨TypeParam⟩, r :: self_type)
+        | ∃ decl ∈ decls. said(decl, params, r) ⟹ stated(decls, params, r)
+
+      # The names of the first ones of a sequence are those of another that begins with them
+      lemma names_first: ∀ types :: seq⟨self_type⟩, r :: self_type, n :: Integer.
+        0 ≤ n ≤ types.size ⇒ names_in(types + [r], n) = names_in(types, n)
+        decreases n
+
+        if n = 0
+          show names_in(types + [r], n) = names_in(types, n)
+        else
+          assert names_in(types + [r], n - 1) = names_in(types, n - 1)
+            by names_first(types, r, n - 1)
+          show names_in(types + [r], n) = names_in(types, n)
+        end
+      end
+
+      lemma names_added: ∀ types :: seq⟨self_type⟩, r :: self_type.
+        names_of(types + [r]) = names_of(types) ∪ {r.name}
+        assert names_in(types + [r], types.size) = names_in(types, types.size)
+          by names_first(types, r, types.size)
+        show names_of(types + [r]) = names_of(types) ∪ {r.name}
+      end
+
+      # Each element has its name in the names
+      lemma name_of: ∀ types :: seq⟨self_type⟩, i, n :: Integer.
+        0 ≤ i < n ≤ types.size ⇒ types[i].name ∈ names_in(types, n)
+        decreases n
+
+        if i = n - 1
+          show types[i].name ∈ names_in(types, n)
+        else
+          assert types[i].name ∈ names_in(types, n - 1) by name_of(types, i, n - 1)
+          show types[i].name ∈ names_in(types, n)
+        end
+      end
+
+      def self.of(
+        decls :: view Array⟨module_declaration⟩,
+        params :: frozen Array⟨TypeParam⟩
+      ) → fresh Array⟨self_type⟩
+        ensures ∀ r ∈ result->elements. stated(decls->elements, params->elements, r)
+        ensures ∀ decl ∈ decls->elements. names_of(self_types_of(decl)) ⊆ names_of(result->elements)
+
+        let found = new Array⟨self_type⟩
+        var i = 0
+        while i < decls.size
+          invariant 0 ≤ i ≤ decls.size
+          invariant ∀ r ∈ found->elements. stated(decls->elements, params->elements, r)
+          invariant ∀ j ∈ 0...i.
+            names_of(self_types_of(decls->elements[j])) ⊆ names_of(found->elements)
+          decreases decls.size - i
+          collect(decls, i, params, found)
+          i += 1
+        end
+        found.dup
+      end
+
+      # Adds the self types of a declaration that are not there
+      def self.collect(
+        decls :: view Array⟨module_declaration⟩,
+        n :: Integer,
+        params :: frozen Array⟨TypeParam⟩,
+        found :: Array⟨self_type⟩
+      ) → void
+        requires 0 ≤ n < decls.size
+        requires ∀ r ∈ found->elements. stated(decls->elements, params->elements, r)
+        modifies found
+        ensures  names_of(found->elements) ⊆ names_of(found->elements′)
+        ensures  ∀ r ∈ found->elements′. stated(decls->elements, params->elements, r)
+        ensures  names_of(self_types_of(decls->elements[n])) ⊆ names_of(found->elements′)
+
+        let decl = decls.fetch(n)
+        let subst = Parameters.align(Parameters.of(decl), params)
+        let types = declared(decl)
+        let before = found.dup.freeze
+        var i = 0
+        while i < types.size
+          invariant 0 ≤ i ≤ types.size
+          invariant names_of(before->elements) ⊆ names_of(found->elements)
+          invariant ∀ r ∈ found->elements. stated(decls->elements, params->elements, r)
+          invariant names_in(types->elements, i) ⊆ names_of(found->elements)
+          decreases types.size - i
+          let r = written(decl, params, subst, types.fetch(i))
+          assert stated(decls->elements, params->elements, r)
+          put(found, r)
+          i += 1
+        end
+      end
+
+      # Adds a self type where there is none that is equal
+      def self.put(found :: Array⟨self_type⟩, r :: self_type) → void
+        modifies found
+        ensures  found->elements′ = found->elements ∨ found->elements′ = found->elements + [r]
+        ensures  names_of(found->elements′) = names_of(found->elements) ∪ {r.name}
+
+        assert names_of(found->elements + [r]) = names_of(found->elements) ∪ {r.name}
+          by names_added(found->elements, r)
+        found << r unless has?(found, r)
+      end
+
+      def self.declared(decl :: module_declaration) → frozen Array⟨self_type⟩
+        ensures result->elements = self_types_of(decl)
+
+        case decl
+        when AST::Declarations::Module then decl.self_types
+        else
+          decl.self_types
+        end
+      end
+
+      # The self type of a declaration with the type parameters of the entry
+      def self.written(
+        decl :: module_declaration,
+        params :: frozen Array⟨TypeParam⟩,
+        subst :: Substitution?,
+        ty :: self_type
+      ) → self_type
+        requires ty ∈ self_types_of(decl)
+        requires subst = nil ⇔ same_names(params_of(decl), params->elements)
+        requires subst ≠ nil ⇒ value(subst) = alignment(params_of(decl), params->elements)
+        ensures  said(decl, params->elements, result)
+        ensures  result.name = ty.name
+
+        return ty unless subst
+        case ty
+        when AST::Declarations::Module::Self
+          let r = new AST::Declarations::Module::Self(
+            name: ty.name,
+            args: Types::Substituting.types(ty.args, subst),
+            location: ty.location
+          )
+          assert renamed(ty, r, alignment(params_of(decl), params->elements))
+          r
+        else
+          assert renamed(ty, ty, alignment(params_of(decl), params->elements))
+          ty
+        end
+      end
+
+      def self.has?(types :: view Array⟨self_type⟩, ty :: self_type) → bool
+        ensures result ⇒ ty.name ∈ names_of(types->elements)
+
+        var i = 0
+        while i < types.size
+          invariant 0 ≤ i ≤ types.size
+          decreases types.size - i
+          if ty == types.fetch(i)
+            assert ty.name ∈ names_of(types->elements) by name_of(types->elements, i, types.size)
+            return true
+          end
+          i += 1
+        end
+        false
+      end
+    end
+  end
+end

@@ -1,0 +1,148 @@
+# shareable_constant_value: literal
+
+module RBS
+  class TypeAliasRegularity
+    # The aliases that each alias names, and those that these name
+    class Links
+      import TypeAliasDependency::{Names, original, next_of}
+      import Graph::leads
+
+      # The alias uses another. The predicate of the specification is in another one, for the proofs that do not read the
+      # types.
+      least predicate used(definitions :: map⟨TypeName, Definition⟩, names :: Names, x :: TypeName, z :: TypeName)
+        | uses(definitions, names, x, z) ⟹ used(definitions, names, x, z)
+
+      least predicate returns(definitions :: map⟨TypeName, Definition⟩, names :: Names, x :: TypeName, z :: TypeName)
+        | used(definitions, names, x, z) ⟹ returns(definitions, names, x, z)
+
+      let @definitions :: frozen Hash⟨TypeName, Definition⟩
+      let @names :: Names
+      let @direct :: frozen Hash⟨TypeName, frozen Set⟨TypeName⟩⟩
+      let @graph :: Graph
+
+      attr_reader :definitions, :names
+
+      invariant named(@definitions->entries, @names, @direct->entries)
+      invariant @graph.direct = @direct
+
+      # `direct` has the aliases that each alias names
+      measure named(definitions :: map⟨TypeName, Definition⟩, names :: Names, direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩) → bool ≜
+        (∀ x ∈ definitions. x ∈ direct ∧ next_of(direct, x) = named_in(definitions, names, x)) ∧
+          (∀ x ∈ direct. x ∈ definitions)
+
+      def initialize(definitions :: frozen Hash⟨TypeName, Definition⟩, names :: Names) → void
+        ensures self.definitions′ = definitions
+        ensures self.names′ = names
+        let direct = Links.direct(definitions, names)
+        @definitions = definitions
+        @names = names
+        @direct = direct
+        @graph = new Graph(direct)
+      end
+
+      def self.direct(
+        definitions :: frozen Hash⟨TypeName, Definition⟩,
+        names :: Names
+      ) → frozen Hash⟨TypeName, frozen Set⟨TypeName⟩⟩
+        ensures named(definitions->entries, names, result->entries)
+        let direct = new Hash⟨TypeName, frozen Set⟨TypeName⟩⟩
+        let keys = definitions.keys.freeze
+        var i = 0
+        while i < keys.size
+          invariant 0 ≤ i ≤ keys.size
+          invariant ∀ j ∈ 0...i.
+            keys->elements[j] ∈ direct->entries ∧
+              direct->entries[keys->elements[j]]->elements = named_in(
+                definitions->entries,
+                names,
+                keys->elements[j]
+              )
+          invariant ∀ x ∈ direct->entries. x ∈ definitions->entries
+          decreases keys.size - i
+          let key = keys.fetch(i)
+          let definition = definitions.fetch(key)
+          direct[key] = Expansion.names_in(names, definition.type)
+          i += 1
+        end
+        direct.dup
+      end
+
+      lemma naming: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names,
+          direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, x :: TypeName.
+        named(definitions, names, direct) ⇒ next_of(direct, x) = named_in(definitions, names, x)
+      end
+
+      lemma leading: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names,
+          direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, x, z :: TypeName.
+        named(definitions, names, direct) ∧ uses(definitions, names, x, z) ⇒ leads(direct, x, z)
+        decreases uses(definitions, names, x, z)
+        if z ∈ named_in(definitions, names, x)
+          assert z ∈ next_of(direct, x) by naming(definitions, names, direct, x)
+          show leads(direct, x, z)
+        else
+          let y :: TypeName where uses(definitions, names, x, y) ∧
+            z ∈ named_in(definitions, names, y)
+          assert z ∈ next_of(direct, y) by naming(definitions, names, direct, y)
+          assert leads(direct, x, y) by leading(definitions, names, direct, x, y)
+          show leads(direct, x, z)
+        end
+      end
+
+      lemma using: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names,
+          direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, x, z :: TypeName.
+        named(definitions, names, direct) ∧ leads(direct, x, z) ⇒ uses(definitions, names, x, z)
+        decreases leads(direct, x, z)
+        if z ∈ next_of(direct, x)
+          assert z ∈ named_in(definitions, names, x) by naming(definitions, names, direct, x)
+          show uses(definitions, names, x, z)
+        else
+          let y :: TypeName where leads(direct, x, y) ∧ z ∈ next_of(direct, y)
+          assert z ∈ named_in(definitions, names, y) by naming(definitions, names, direct, y)
+          assert uses(definitions, names, x, y) by using(definitions, names, direct, x, y)
+          show uses(definitions, names, x, z)
+        end
+      end
+
+      lemma returned: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names, x, z :: TypeName.
+        returns(definitions, names, x, z) ⇔ uses(definitions, names, x, z)
+        assert returns(definitions, names, x, z) ⇔ used(definitions, names, x, z)
+        show returns(definitions, names, x, z) ⇔ uses(definitions, names, x, z)
+      end
+
+      lemma same: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names,
+          direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, x, z :: TypeName.
+        named(definitions, names, direct) ⇒
+          (returns(definitions, names, x, z) ⇔ leads(direct, x, z))
+        assert returns(definitions, names, x, z) ⇔ uses(definitions, names, x, z)
+          by returned(definitions, names, x, z)
+        if uses(definitions, names, x, z)
+          show returns(definitions, names, x, z) ∧ leads(direct, x, z)
+            by leading(definitions, names, direct, x, z)
+        elsif leads(direct, x, z)
+          show false by using(definitions, names, direct, x, z)
+        else
+          show ¬returns(definitions, names, x, z) ∧ ¬leads(direct, x, z)
+        end
+      end
+
+      # Whether the alias is known by the ranks not to use another
+      def below?(name :: TypeName, other :: TypeName) → bool
+        ensures result ⇒ ¬returns(definitions->entries, names, name, other)
+        assert returns(@definitions->entries, @names, name, other) ⇔
+          leads(@direct->entries, name, other)
+          by same(@definitions->entries, @names, @direct->entries, name, other)
+        !@graph.leads?(name, other)
+      end
+
+      # The aliases that the alias uses
+      def used_by(name :: TypeName) → frozen Set⟨TypeName⟩
+        ensures ∀ x :: TypeName.
+          x ∈ result->elements ⇔ returns(definitions->entries, names, name, x)
+        let found = @graph.led_from(name)
+        assert returns(@definitions->entries, @names, name, x) ⇔ leads(@direct->entries, name, x)
+          by same(@definitions->entries, @names, @direct->entries, name, x)
+        found
+      end
+    end
+  end
+end

@@ -1,0 +1,485 @@
+# shareable_constant_value: literal
+
+module RBS
+  class TypeAliasRegularity
+    # What a walk has found: a recursion, with the alias types in each of its expansions. The declarations lead to what it
+    # has. That it has an alias type of each alias that leads back to its start is not proved of the walk: the alias types
+    # are read again here, and the program stops where one is not met.
+    class Trail
+      import TypeAliasDependency::{Names, original}
+      import Links::{returns, returned}
+      import Walk::{entry, made_of, listed, found_in, one_of, alike, no_other, same_args, reached}
+
+      # An alias type that leads back to the start is the one that the recursion has of its alias, or its alias is not
+      # regular
+      least predicate fits(definitions :: map⟨TypeName, Definition⟩, names :: Names, equality :: Equality, recursion :: Recursion, ty :: Types::Alias)
+        | uses(definitions, names, original(names, ty.name), recursion.start) ⇒
+            settled(names, equality, recursion, ty) ⟹
+          fits(definitions, names, equality, recursion, ty)
+
+      least predicate met(definitions :: map⟨TypeName, Definition⟩, names :: Names, equality :: Equality, recursion :: Recursion, ty :: Types::Alias)
+        | fits(definitions, names, equality, recursion, ty) ⟹
+          met(definitions, names, equality, recursion, ty)
+
+      least predicate closed(definitions :: map⟨TypeName, Definition⟩, names :: Names, equality :: Equality, recursion :: Recursion, all :: seq⟨Types::Alias⟩)
+        | ∀ ty ∈ all. met(definitions, names, equality, recursion, ty) ⟹
+          closed(definitions, names, equality, recursion, all)
+
+      # The recursion has what the declaration of an alias says
+      least predicate keeping(definitions :: map⟨TypeName, Definition⟩, names :: Names, equality :: Equality, recursion :: Recursion, x :: TypeName)
+        | kept(definitions, names, equality, recursion, x) ⟹
+          keeping(definitions, names, equality, recursion, x)
+
+      least predicate holds(definitions :: map⟨TypeName, Definition⟩, names :: Names, equality :: Equality, recursion :: Recursion, x :: TypeName)
+        | keeping(definitions, names, equality, recursion, x) ⟹
+          holds(definitions, names, equality, recursion, x)
+
+      least predicate held(definitions :: map⟨TypeName, Definition⟩, names :: Names, equality :: Equality, recursion :: Recursion, x :: TypeName)
+        | holds(definitions, names, equality, recursion, x) ⟹
+          held(definitions, names, equality, recursion, x)
+
+      # An alias is not regular
+      least predicate straying(definitions :: map⟨TypeName, Definition⟩, names :: Names, equality :: Equality, recursion :: Recursion, x :: TypeName)
+        | strays(definitions, names, equality, recursion, x) ⟹
+          straying(definitions, names, equality, recursion, x)
+
+      least predicate differs(definitions :: map⟨TypeName, Definition⟩, names :: Names, equality :: Equality, recursion :: Recursion, x :: TypeName)
+        | straying(definitions, names, equality, recursion, x) ⟹
+          differs(definitions, names, equality, recursion, x)
+
+      least predicate strayed(definitions :: map⟨TypeName, Definition⟩, names :: Names, equality :: Equality, recursion :: Recursion, x :: TypeName)
+        | differs(definitions, names, equality, recursion, x) ⟹
+          strayed(definitions, names, equality, recursion, x)
+
+      # The recursion is one of the declarations
+      least predicate fitting_all(definitions :: map⟨TypeName, Definition⟩, names :: Names, equality :: Equality, recursion :: Recursion)
+        | right(definitions, names, equality, recursion) ⟹
+          fitting_all(definitions, names, equality, recursion)
+
+      least predicate true_to(definitions :: map⟨TypeName, Definition⟩, names :: Names, equality :: Equality, recursion :: Recursion)
+        | fitting_all(definitions, names, equality, recursion) ⟹
+          true_to(definitions, names, equality, recursion)
+
+      least predicate proper(definitions :: map⟨TypeName, Definition⟩, names :: Names, equality :: Equality, recursion :: Recursion)
+        | true_to(definitions, names, equality, recursion) ⟹
+          proper(definitions, names, equality, recursion)
+
+      let @links :: Links
+      let @names :: Names
+      let @definitions :: frozen Hash⟨TypeName, Definition⟩
+      let @equality :: Equality
+      let @recursion :: Recursion
+      let @parts :: frozen Hash⟨TypeName, frozen Array⟨Types::Alias⟩⟩
+
+      attr_reader :links, :names, :definitions, :equality, :recursion, :parts
+
+      invariant links.definitions = definitions ∧ links.names = names
+      invariant ∀ x ∈ recursion.types->entries.
+        (x = recursion.start ∨
+          reached(recursion.types->entries, parts->entries, recursion.types->entries[x])) ∧
+          original(names, recursion.types->entries[x].type.name) = x ∧
+          x ∈ recursion.expansions->entries ∧
+          x ∈ parts->entries ∧
+          entry(
+            definitions->entries,
+            names,
+            recursion.types->entries[x].type,
+            recursion.expansions->entries[x],
+            parts->entries[x]->elements
+          )
+      invariant ∀ x ∈ recursion.nonregular->entries.
+        x ∈ recursion.types->entries ∧
+          reached(recursion.types->entries, parts->entries, recursion.nonregular->entries[x]) ∧
+          original(names, recursion.nonregular->entries[x].type.name) = x ∧
+          returns(definitions->entries, names, x, recursion.start) ∧
+          ¬alike(equality, recursion.types->entries[x].type, recursion.nonregular->entries[x].type)
+
+      def initialize(
+        links :: Links,
+        equality :: Equality,
+        recursion :: Recursion,
+        parts :: frozen Hash⟨TypeName, frozen Array⟨Types::Alias⟩⟩
+      ) → void
+        requires ∀ x ∈ recursion.types->entries.
+          (x = recursion.start ∨
+            reached(recursion.types->entries, parts->entries, recursion.types->entries[x])) ∧
+            original(links.names, recursion.types->entries[x].type.name) = x ∧
+            x ∈ recursion.expansions->entries ∧
+            x ∈ parts->entries ∧
+            entry(
+              links.definitions->entries,
+              links.names,
+              recursion.types->entries[x].type,
+              recursion.expansions->entries[x],
+              parts->entries[x]->elements
+            )
+        requires ∀ x ∈ recursion.nonregular->entries.
+          x ∈ recursion.types->entries ∧
+            reached(recursion.types->entries, parts->entries, recursion.nonregular->entries[x]) ∧
+            original(links.names, recursion.nonregular->entries[x].type.name) = x ∧
+            returns(links.definitions->entries, links.names, x, recursion.start) ∧
+            ¬alike(
+              equality,
+              recursion.types->entries[x].type,
+              recursion.nonregular->entries[x].type
+            )
+        ensures  self.links′ = links ∧
+          self.names′ = links.names ∧
+          self.definitions′ = links.definitions
+        ensures  self.equality′ = equality ∧ self.recursion′ = recursion ∧ self.parts′ = parts
+        @links = links
+        @names = links.names
+        @definitions = links.definitions
+        @equality = equality
+        @recursion = recursion
+        @parts = parts
+      end
+
+      # What the wrapped predicates say of an alias, in the words of the specification
+      lemma entered: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names, ty :: Types::Alias,
+          made :: Types::t, parts :: seq⟨Types::Alias⟩.
+        entry(definitions, names, ty, made, parts) ⇒
+          expanded(definitions, names, ty, made) ∧ parts = aliases_in(made)
+        assert made_of(definitions, names, ty, made, parts)
+        show expanded(definitions, names, ty, made) ∧ parts = aliases_in(made)
+      end
+
+      lemma unlisted: ∀ all :: seq⟨Types::Alias⟩, ty :: Types::Alias. listed(all, ty) ⇒ ty ∈ all
+        assert found_in(all, ty)
+        assert one_of(all, ty)
+        show ty ∈ all
+      end
+
+      lemma alike_regular: ∀ equality :: Equality, one, other :: Types::Alias.
+        alike(equality, one, other) ⇔ regular(equality, one, other)
+        assert alike(equality, one, other) ⇔ no_other(equality, one, other)
+        assert no_other(equality, one, other) ⇔ same_args(equality, one, other)
+        show alike(equality, one, other) ⇔ regular(equality, one, other)
+      end
+
+      # An occurrence that the walk was led to
+      # An occurrence that the walk was led to
+      lemma leading: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names,
+          recursion :: Recursion, parts :: map⟨TypeName, frozen Array⟨Types::Alias⟩⟩,
+          found :: Occurrence.
+        reached(recursion.types->entries, parts, found) ∧
+        found.source ∈ recursion.types->entries ∧
+        found.source ∈ parts ∧
+        found.source ∈ recursion.expansions->entries ∧
+        entry(
+          definitions,
+          names,
+          recursion.types->entries[found.source].type,
+          recursion.expansions->entries[found.source],
+          parts[found.source]->elements
+        ) ⇒
+          led(recursion, found)
+        let source = found.source
+        assert parts[source]->elements = aliases_in(recursion.expansions->entries[source])
+          by entered(
+            definitions,
+            names,
+            recursion.types->entries[source].type,
+            recursion.expansions->entries[source],
+            parts[source]->elements
+          )
+        assert found.type ∈ parts[source]->elements by unlisted(parts[source]->elements, found.type)
+        show led(recursion, found)
+      end
+
+      lemma settling: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names,
+          equality :: Equality, recursion :: Recursion, ty :: Types::Alias.
+        ¬returns(definitions, names, original(names, ty.name), recursion.start) ∨
+          original(names, ty.name) ∈ recursion.types->entries ∧
+            (original(names, ty.name) ∈ recursion.nonregular->entries ∨
+              alike(equality, recursion.types->entries[original(names, ty.name)].type, ty)) ⇒
+          met(definitions, names, equality, recursion, ty)
+        let name = original(names, ty.name)
+        assert returns(definitions, names, name, recursion.start) ⇔
+          uses(definitions, names, name, recursion.start)
+          by returned(definitions, names, name, recursion.start)
+        if name ∈ recursion.types->entries
+          assert alike(equality, recursion.types->entries[name].type, ty) ⇔
+            regular(equality, recursion.types->entries[name].type, ty)
+            by alike_regular(equality, recursion.types->entries[name].type, ty)
+          show fits(definitions, names, equality, recursion, ty)
+        else
+          show fits(definitions, names, equality, recursion, ty)
+        end
+      end
+
+      lemma fitting: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names,
+          equality :: Equality, recursion :: Recursion, all :: seq⟨Types::Alias⟩.
+        closed(definitions, names, equality, recursion, all) ⇒
+          (∀ ty ∈ all. fits(definitions, names, equality, recursion, ty))
+      end
+
+      lemma closing: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names,
+          equality :: Equality, recursion :: Recursion, all :: seq⟨Types::Alias⟩.
+        closed(definitions, names, equality, recursion, all) ⇒
+          (∀ ty ∈ all.
+            uses(definitions, names, original(names, ty.name), recursion.start) ⇒
+              settled(names, equality, recursion, ty))
+        assert ∀ ty ∈ all. fits(definitions, names, equality, recursion, ty)
+          by fitting(definitions, names, equality, recursion, all)
+        show ∀ ty ∈ all.
+          uses(definitions, names, original(names, ty.name), recursion.start) ⇒
+            settled(names, equality, recursion, ty)
+      end
+
+      lemma holding: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names,
+          equality :: Equality, recursion :: Recursion,
+          parts :: map⟨TypeName, frozen Array⟨Types::Alias⟩⟩, x :: TypeName.
+        x ∈ recursion.types->entries ∧
+        x ∈ recursion.expansions->entries ∧
+        x ∈ parts ∧
+        original(names, recursion.types->entries[x].type.name) = x ∧
+        entry(
+          definitions,
+          names,
+          recursion.types->entries[x].type,
+          recursion.expansions->entries[x],
+          parts[x]->elements
+        ) ∧
+        (x = recursion.start ∨ led(recursion, recursion.types->entries[x])) ∧
+        closed(definitions, names, equality, recursion, parts[x]->elements) ⇒
+          held(definitions, names, equality, recursion, x)
+        assert expanded(
+          definitions,
+          names,
+          recursion.types->entries[x].type,
+          recursion.expansions->entries[x]
+        ) ∧
+          parts[x]->elements = aliases_in(recursion.expansions->entries[x])
+          by entered(
+            definitions,
+            names,
+            recursion.types->entries[x].type,
+            recursion.expansions->entries[x],
+            parts[x]->elements
+          )
+        assert ∀ ty ∈ parts[x]->elements.
+          uses(definitions, names, original(names, ty.name), recursion.start) ⇒
+            settled(names, equality, recursion, ty)
+          by closing(definitions, names, equality, recursion, parts[x]->elements)
+        assert keeping(definitions, names, equality, recursion, x)
+        assert holds(definitions, names, equality, recursion, x)
+        show held(definitions, names, equality, recursion, x)
+      end
+
+      lemma differing: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names,
+          equality :: Equality, recursion :: Recursion, x :: TypeName.
+        x ∈ recursion.types->entries ∧
+        x ∈ recursion.nonregular->entries ∧
+        led(recursion, recursion.nonregular->entries[x]) ∧
+        original(names, recursion.nonregular->entries[x].type.name) = x ∧
+        returns(definitions, names, x, recursion.start) ∧
+        ¬alike(equality, recursion.types->entries[x].type, recursion.nonregular->entries[x].type) ⇒
+          strayed(definitions, names, equality, recursion, x)
+        assert uses(definitions, names, x, recursion.start)
+          by returned(definitions, names, x, recursion.start)
+        assert ¬regular(
+          equality,
+          recursion.types->entries[x].type,
+          recursion.nonregular->entries[x].type
+        )
+          by alike_regular(
+            equality,
+            recursion.types->entries[x].type,
+            recursion.nonregular->entries[x].type
+          )
+        assert straying(definitions, names, equality, recursion, x)
+        assert differs(definitions, names, equality, recursion, x)
+        show strayed(definitions, names, equality, recursion, x)
+      end
+
+      lemma each_holds: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names,
+          equality :: Equality, recursion :: Recursion.
+        (∀ x ∈ recursion.types->entries. held(definitions, names, equality, recursion, x)) ⇒
+          (∀ x ∈ recursion.types->entries. holds(definitions, names, equality, recursion, x))
+      end
+
+      lemma each_keeping: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names,
+          equality :: Equality, recursion :: Recursion.
+        (∀ x ∈ recursion.types->entries. holds(definitions, names, equality, recursion, x)) ⇒
+          (∀ x ∈ recursion.types->entries. keeping(definitions, names, equality, recursion, x))
+      end
+
+      lemma each_kept: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names,
+          equality :: Equality, recursion :: Recursion.
+        (∀ x ∈ recursion.types->entries. keeping(definitions, names, equality, recursion, x)) ⇒
+          (∀ x ∈ recursion.types->entries. kept(definitions, names, equality, recursion, x))
+      end
+
+      lemma each_differs: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names,
+          equality :: Equality, recursion :: Recursion.
+        (∀ x ∈ recursion.nonregular->entries. strayed(definitions, names, equality, recursion, x)) ⇒
+          (∀ x ∈ recursion.nonregular->entries. differs(definitions, names, equality, recursion, x))
+      end
+
+      lemma each_straying: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names,
+          equality :: Equality, recursion :: Recursion.
+        (∀ x ∈ recursion.nonregular->entries. differs(definitions, names, equality, recursion, x)) ⇒
+          (∀ x ∈ recursion.nonregular->entries.
+            straying(definitions, names, equality, recursion, x))
+      end
+
+      lemma each_strays: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names,
+          equality :: Equality, recursion :: Recursion.
+        (∀ x ∈ recursion.nonregular->entries.
+          straying(definitions, names, equality, recursion, x)) ⇒
+          (∀ x ∈ recursion.nonregular->entries. strays(definitions, names, equality, recursion, x))
+      end
+
+      lemma whole: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names, equality :: Equality,
+          recursion :: Recursion.
+        (∀ x ∈ recursion.types->entries. held(definitions, names, equality, recursion, x)) ∧
+        (∀ x ∈ recursion.nonregular->entries. strayed(definitions, names, equality, recursion, x)) ⇒
+          proper(definitions, names, equality, recursion)
+        assert ∀ x ∈ recursion.types->entries. holds(definitions, names, equality, recursion, x)
+          by each_holds(definitions, names, equality, recursion)
+        assert ∀ x ∈ recursion.types->entries. keeping(definitions, names, equality, recursion, x)
+          by each_keeping(definitions, names, equality, recursion)
+        assert ∀ x ∈ recursion.types->entries. kept(definitions, names, equality, recursion, x)
+          by each_kept(definitions, names, equality, recursion)
+        assert ∀ x ∈ recursion.nonregular->entries.
+          differs(definitions, names, equality, recursion, x)
+          by each_differs(definitions, names, equality, recursion)
+        assert ∀ x ∈ recursion.nonregular->entries.
+          straying(definitions, names, equality, recursion, x)
+          by each_straying(definitions, names, equality, recursion)
+        assert ∀ x ∈ recursion.nonregular->entries.
+          strays(definitions, names, equality, recursion, x)
+          by each_strays(definitions, names, equality, recursion)
+        assert right(definitions, names, equality, recursion)
+        assert fitting_all(definitions, names, equality, recursion)
+        show true_to(definitions, names, equality, recursion)
+      end
+
+      lemma proving: ∀ definitions :: map⟨TypeName, Definition⟩, names :: Names,
+          equality :: Equality, recursion :: Recursion.
+        proper(definitions, names, equality, recursion) ⇒
+          right(definitions, names, equality, recursion)
+        assert true_to(definitions, names, equality, recursion)
+        assert fitting_all(definitions, names, equality, recursion)
+        show right(definitions, names, equality, recursion)
+      end
+
+      # The recursion, where the walk has met each alias type in the types of its aliases
+      def proved → Recursion
+        ensures result = recursion
+        ensures proper(definitions->entries, names, equality, recursion)
+        keep_all
+        stray_all
+        Trail.join(@definitions, @names, @equality, @recursion)
+        @recursion
+      end
+
+      def self.join(
+        definitions :: frozen Hash⟨TypeName, Definition⟩,
+        names :: Names,
+        equality :: Equality,
+        recursion :: Recursion
+      ) → void
+        requires ∀ x ∈ recursion.types->entries.
+          held(definitions->entries, names, equality, recursion, x)
+        requires ∀ x ∈ recursion.nonregular->entries.
+          strayed(definitions->entries, names, equality, recursion, x)
+        ensures  proper(definitions->entries, names, equality, recursion)
+        assert proper(definitions->entries, names, equality, recursion)
+          by whole(definitions->entries, names, equality, recursion)
+      end
+
+      private def keep_all → void
+        ensures ∀ x ∈ recursion.types->entries.
+          held(definitions->entries, names, equality, recursion, x)
+        let keys = @recursion.types.keys.freeze
+        var i = 0
+        while i < keys.size
+          invariant 0 ≤ i ≤ keys.size
+          invariant ∀ j ∈ 0...i.
+            keys->elements[j] ∈ recursion.types->entries ⇒
+              held(definitions->entries, names, equality, recursion, keys->elements[j])
+          decreases keys.size - i
+          keep(keys.fetch(i))
+          i += 1
+        end
+      end
+
+      private def stray_all → void
+        ensures ∀ x ∈ recursion.nonregular->entries.
+          strayed(definitions->entries, names, equality, recursion, x)
+        let keys = @recursion.nonregular.keys.freeze
+        var i = 0
+        while i < keys.size
+          invariant 0 ≤ i ≤ keys.size
+          invariant ∀ j ∈ 0...i.
+            keys->elements[j] ∈ recursion.nonregular->entries ⇒
+              strayed(definitions->entries, names, equality, recursion, keys->elements[j])
+          decreases keys.size - i
+          stray(keys.fetch(i))
+          i += 1
+        end
+      end
+
+      private def keep(x :: TypeName) → void
+        ensures x ∈ recursion.types->entries ⇒
+          held(definitions->entries, names, equality, recursion, x)
+        let found = @recursion.types[x]
+        return unless found
+        let all = @parts.fetch(x)
+        raise "An alias type of #{x} is not met" unless closed?(all)
+        if x != @recursion.start
+          assert led(recursion, found)
+            by leading(definitions->entries, names, recursion, parts->entries, found)
+        end
+        assert held(definitions->entries, names, equality, recursion, x)
+          by holding(definitions->entries, names, equality, recursion, parts->entries, x)
+      end
+
+      private def stray(x :: TypeName) → void
+        ensures x ∈ recursion.nonregular->entries ⇒
+          strayed(definitions->entries, names, equality, recursion, x)
+        let found = @recursion.nonregular[x]
+        return unless found
+        assert led(recursion, found)
+          by leading(definitions->entries, names, recursion, parts->entries, found)
+        assert strayed(definitions->entries, names, equality, recursion, x)
+          by differing(definitions->entries, names, equality, recursion, x)
+      end
+
+      # Whether each of the alias types is met
+      private def closed?(all :: frozen Array⟨Types::Alias⟩) → bool
+        ensures result ⇒ closed(definitions->entries, names, equality, recursion, all->elements)
+        var i = 0
+        while i < all.size
+          invariant 0 ≤ i ≤ all.size
+          invariant ∀ j ∈ 0...i.
+            met(definitions->entries, names, equality, recursion, all->elements[j])
+          decreases all.size - i
+          return false unless met?(all.fetch(i))
+          i += 1
+        end
+        assert closed(definitions->entries, names, equality, recursion, all->elements)
+        true
+      end
+
+      private def met?(ty :: Types::Alias) → bool
+        ensures result ⇒ met(definitions->entries, names, equality, recursion, ty)
+        let name = @names.original(ty.name) || ty.name
+        let known = @recursion.types[name]
+        if known && (@recursion.nonregular[name] || Walk.alike?(@equality, known.type, ty))
+          assert name ∈ recursion.types->entries ∧
+            (name ∈ recursion.nonregular->entries ∨
+              alike(equality, recursion.types->entries[name].type, ty))
+        else
+          return false if Walk.leads_back?(@links, name, @recursion.start)
+          assert ¬returns(definitions->entries, names, name, recursion.start)
+        end
+        assert met(definitions->entries, names, equality, recursion, ty)
+          by settling(definitions->entries, names, equality, recursion, ty)
+        true
+      end
+    end
+  end
+end

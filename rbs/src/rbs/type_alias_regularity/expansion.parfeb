@@ -1,0 +1,67 @@
+# shareable_constant_value: literal
+
+module RBS
+  class TypeAliasRegularity
+    # The declarations of the aliases, by which an alias type is another type
+    module Expansion
+      import TypeAliasDependency::{Names, original}
+      import Substitution::value
+
+      # The type that an alias type is. The program stops where the alias is not declared, or takes another number of
+      # type arguments.
+      def self.of(
+        definitions :: frozen Hash⟨TypeName, Definition⟩,
+        names :: Names,
+        ty :: Types::Alias
+      ) → Types::t
+        ensures expanded(definitions->entries, names, ty, result)
+        let name = names.original(ty.name) || ty.name
+        let definition = definitions[name]
+        raise "Unknown alias name: #{name}" unless definition
+        unless definition.params.size == ty.args.size
+          let applied = new Types::Alias(name: name, args: ty.args, location: nil)
+          let params = definition.params.size == 0 ? "" : "[#{definition.params.join(", ")}]"
+          raise "Invalid type application: type = #{applied}, decl = #{name}#{params}"
+        end
+        definition.type.sub(substitution(definition.params, ty.args))
+      end
+
+      # The substitution of the type arguments for the type parameters
+      def self.substitution(
+        params :: frozen Array⟨Symbol⟩,
+        args :: frozen Array⟨Types::t⟩
+      ) → fresh Substitution
+        requires params.size = args.size
+        ensures  value(result)′ = given(params->elements, args->elements, args.size)
+        let by = new Substitution
+        var i = 0
+        while i < args.size
+          invariant 0 ≤ i ≤ args.size
+          invariant value(by) = given(params->elements, args->elements, i)
+          decreases args.size - i
+          by.add(from: params.fetch(i), to: args.fetch(i))
+          i += 1
+        end
+        by
+      end
+
+      # The aliases that a type names
+      def self.names_in(names :: Names, ty :: Types::t) → frozen Set⟨TypeName⟩
+        ensures let types = aliases_in(ty) in
+          result->elements = originals_of(names, types, types.size)
+        let types = Occurrences.in(ty)
+        let found = new Set⟨TypeName⟩
+        var i = 0
+        while i < types.size
+          invariant 0 ≤ i ≤ types.size
+          invariant found->elements = originals_of(names, types->elements, i)
+          decreases types.size - i
+          let name = types.fetch(i).name
+          found << (names.original(name) || name)
+          i += 1
+        end
+        found.dup
+      end
+    end
+  end
+end

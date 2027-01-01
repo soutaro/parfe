@@ -71,7 +71,10 @@ module RBS
         class Self
           def ==(other)
             case other
-            when Self then name == other.name && args == other.args
+            when Self
+              return false unless name == other.name
+              let same = args == other.args
+              same
             else
               false
             end

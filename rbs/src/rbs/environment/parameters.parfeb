@@ -1,0 +1,106 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Environment
+    # The type parameters of the declarations of a class or a module
+    module Parameters
+      import AST::TypeParam
+      import Substitution::value
+
+      def self.of(decl :: declaration) → frozen Array⟨TypeParam⟩
+        ensures result->elements = params_of(decl)
+
+        case decl
+        when AST::Declarations::Class then decl.type_params
+        when AST::Declarations::Module then decl.type_params
+        when AST::Ruby::Declarations::ClassDecl then decl.type_params
+        else
+          decl.type_params
+        end
+      end
+
+      def self.same_names?(ps :: view Array⟨TypeParam⟩, qs :: view Array⟨TypeParam⟩) → bool
+        ensures result ⇔ same_names(ps->elements, qs->elements)
+
+        return false unless ps.size == qs.size
+        var i = 0
+        while i < ps.size
+          invariant 0 ≤ i ≤ ps.size
+          invariant ∀ j ∈ 0...i. ps->elements[j].name = qs->elements[j].name
+          decreases ps.size - i
+          return false unless ps.fetch(i).name == qs.fetch(i).name
+          i += 1
+        end
+        true
+      end
+
+      # Whether the declarations of the type parameters agree: those of the second are those of the first with other
+      # names
+      def self.agree?(ps :: view Array⟨TypeParam⟩, qs :: view Array⟨TypeParam⟩) → bool
+        ensures result ⇒ alike(ps->elements, qs->elements)
+
+        return false unless ps.size == qs.size
+        let renamed = TypeParam.rename(qs, new_names: ps.map { |param| param.name })
+        var i = 0
+        while i < ps.size
+          invariant 0 ≤ i ≤ ps.size
+          invariant ∀ j ∈ 0...i.
+            ps->elements[j].variance = qs->elements[j].variance ∧
+              ps->elements[j].unchecked = qs->elements[j].unchecked
+          decreases ps.size - i
+          return false unless ps.fetch(i) == renamed.fetch(i)
+          i += 1
+        end
+        true
+      end
+
+      # The first declaration whose type parameters do not agree with those of the first of all, or nil
+      def self.mismatch(decls :: view Array⟨declaration⟩) → declaration?
+        ensures result = nil ⇒
+          (∀ decl ∈ decls->elements. alike(params_of(decls->elements[0]), params_of(decl)))
+
+        var i = 1
+        while i < decls.size
+          invariant 1 ≤ i
+          invariant ∀ j ∈ 0...i.
+            j < decls.size ⇒ alike(params_of(decls->elements[0]), params_of(decls->elements[j]))
+          decreases decls.size - i
+          let decl = decls.fetch(i)
+          return decl unless agree?(of(decls.fetch(0)), of(decl))
+          i += 1
+        end
+        nil
+      end
+
+      # The substitution of the type variables of the second for the names of the first, or nil where they have the same
+      # names
+      def self.align(ps :: view Array⟨TypeParam⟩, qs :: view Array⟨TypeParam⟩) → Substitution?
+        ensures result = nil ⇔ same_names(ps->elements, qs->elements)
+        ensures result ≠ nil ⇒ value(result)′ = alignment(ps->elements, qs->elements)
+
+        return nil if same_names?(ps, qs)
+        let subst = new Substitution
+        unless ps.size == qs.size
+          let types = qs.map do |param|
+            new Types::Variable(name: param.name, location: param.location)
+          end
+          raise("Broken substitution: variables=#{ps.map { |param| param.name }}, types=#{types}")
+        end
+        var i = 0
+        while i < ps.size
+          invariant 0 ≤ i ≤ ps.size
+          invariant value(subst) = Types::subst(aligned(ps->elements, qs->elements, i), nil, nil)
+          decreases ps.size - i
+          let param = qs.fetch(i)
+          subst.add(
+            from: ps.fetch(i).name,
+            to: new Types::Variable(name: param.name, location: param.location)
+          )
+          i += 1
+        end
+        assert value(subst) = alignment(ps->elements, qs->elements)
+        subst
+      end
+    end
+  end
+end

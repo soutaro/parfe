@@ -1,0 +1,164 @@
+# shareable_constant_value: literal
+
+module RBS
+  class TypeAliasRegularity
+    # The aliases that each alias leads to by the names in the types, which it does not read
+    class Graph
+      import TypeAliasDependency::{Ranking, next_of}
+      import TypeAliasDependency::Ranking::{below, ranked}
+
+      # An alias has the name of another, or of one that leads to it
+      least predicate leads(direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, x :: TypeName, z :: TypeName)
+        | z ∈ next_of(direct, x) ⟹ leads(direct, x, z)
+        | ∃ y :: TypeName. leads(direct, x, y) ∧ z ∈ next_of(direct, y) ⟹ leads(direct, x, z)
+
+      let @direct :: frozen Hash⟨TypeName, frozen Set⟨TypeName⟩⟩
+      let @ranking :: Ranking?
+
+      attr_reader :direct
+
+      invariant @ranking ≠ nil ⇒ @ranking.direct = @direct
+
+      def initialize(direct :: frozen Hash⟨TypeName, frozen Set⟨TypeName⟩⟩) → void
+        ensures self.direct′ = direct
+        @direct = direct
+        @ranking = Ranking.of(direct)
+      end
+
+      # The aliases that an alias uses do not have a higher rank
+      lemma falls: ∀ direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, ranks :: map⟨TypeName, Integer⟩,
+          x, z :: TypeName.
+        ranked(direct, ranks) ∧ leads(direct, x, z) ∧ z ∈ direct ⇒
+          x ∈ ranks ∧ z ∈ ranks ∧ ranks[z] ≤ ranks[x]
+        decreases leads(direct, x, z)
+        if z ∈ next_of(direct, x)
+          assert x ∈ ranks ∧ below(direct, ranks, x, ranks[x])
+          show x ∈ ranks ∧ z ∈ ranks ∧ ranks[z] ≤ ranks[x]
+        else
+          let y :: TypeName where leads(direct, x, y) ∧ z ∈ next_of(direct, y)
+          assert y ∈ direct
+          assert y ∈ ranks ∧ below(direct, ranks, y, ranks[y])
+          assert x ∈ ranks ∧ y ∈ ranks ∧ ranks[y] ≤ ranks[x] by falls(direct, ranks, x, y)
+          show x ∈ ranks ∧ z ∈ ranks ∧ ranks[z] ≤ ranks[x]
+        end
+      end
+
+      # An alias of a lower rank, or one that is not declared, does not use another
+      lemma not_up: ∀ direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩,
+          ranks :: map⟨TypeName, Integer⟩, x, z :: TypeName.
+        ranked(direct, ranks) ∧ z ∈ direct ∧ (x ∈ ranks ∧ z ∈ ranks ⇒ ranks[x] < ranks[z]) ⇒
+          ¬leads(direct, x, z)
+        if leads(direct, x, z)
+          show false by falls(direct, ranks, x, z)
+        else
+          show ¬leads(direct, x, z)
+        end
+      end
+
+      # Whether the ranks do not tell that the alias does not use another
+      def leads?(name :: TypeName, other :: TypeName) → bool
+        ensures ¬result ⇒ ¬leads(direct->entries, name, other)
+        let ranking = @ranking
+        return true unless ranking && @direct[other]
+        let rank = ranking.ranks[name]
+        let limit = ranking.ranks[other]
+        return true if rank && limit && rank >= limit
+        assert ¬leads(@direct->entries, name, other)
+          by not_up(@direct->entries, ranking.ranks->entries, name, other)
+        false
+      end
+
+      # What each alias of `after`, but those of `before`, names is in `after`
+      measure followed(direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, before :: set⟨TypeName⟩, after :: set⟨TypeName⟩) → bool ≜
+        ∀ x ∈ after - before. ∀ y ∈ next_of(direct, x). y ∈ after
+
+      # A set that has what the alias, and each of its own, names has all that the alias uses
+      lemma within: ∀ direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, x, z :: TypeName,
+          all :: set⟨TypeName⟩.
+        leads(direct, x, z) ∧ (∀ y ∈ next_of(direct, x). y ∈ all) ∧ followed(direct, ∅, all) ⇒
+          z ∈ all
+        decreases leads(direct, x, z)
+        if z ∈ next_of(direct, x)
+          show z ∈ all
+        else
+          let y :: TypeName where leads(direct, x, y) ∧ z ∈ next_of(direct, y)
+          assert y ∈ all by within(direct, x, y, all)
+          show z ∈ all
+        end
+      end
+
+      # The same, of an alias that the alias may not use
+      lemma covered: ∀ direct :: map⟨TypeName, frozen Set⟨TypeName⟩⟩, x, z :: TypeName,
+          all :: set⟨TypeName⟩.
+        (∀ y ∈ next_of(direct, x). y ∈ all) ∧ followed(direct, ∅, all) ⇒
+          leads(direct, x, z) ⇒ z ∈ all
+        if leads(direct, x, z)
+          show z ∈ all by within(direct, x, z, all)
+        else
+          show ¬leads(direct, x, z)
+        end
+      end
+
+      # The aliases that the alias leads to
+      def led_from(name :: TypeName) → frozen Set⟨TypeName⟩
+        ensures ∀ x :: TypeName. x ∈ result->elements ⇔ leads(direct->entries, name, x)
+        let found = reached(name)
+        assert leads(@direct->entries, name, x) ⇒ x ∈ found->elements
+          by covered(@direct->entries, name, x, found->elements)
+        found
+      end
+
+      private def reached(name :: TypeName) → frozen Set⟨TypeName⟩
+        ensures ∀ y ∈ next_of(@direct->entries, name). y ∈ result->elements
+        ensures followed(@direct->entries, ∅, result->elements)
+        ensures ∀ x ∈ result->elements. leads(@direct->entries, name, x)
+        let found = new Set⟨TypeName⟩
+        let nexts = @direct[name]
+        visit_all(name, nexts.to_a.freeze, found) if nexts
+        found.dup
+      end
+
+      private def visit_all(
+        root :: TypeName,
+        all :: frozen Array⟨TypeName⟩,
+        found :: Set⟨TypeName⟩
+      ) → void
+        requires  ∀ i ∈ 0...all.size. leads(@direct->entries, root, all->elements[i])
+        requires  ∀ x ∈ found->elements. leads(@direct->entries, root, x)
+        modifies  found
+        decreases @direct->entries.keys - found->elements, 1
+        ensures   found->elements ⊆ found->elements′
+        ensures   ∀ i ∈ 0...all.size. all->elements[i] ∈ found->elements′
+        ensures   followed(@direct->entries, found->elements, found->elements′)
+        ensures   ∀ x ∈ found->elements′. leads(@direct->entries, root, x)
+        let before = found.dup.freeze
+        var i = 0
+        while i < all.size
+          invariant 0 ≤ i ≤ all.size
+          invariant before->elements ⊆ found->elements
+          invariant ∀ j ∈ 0...i. all->elements[j] ∈ found->elements
+          invariant followed(@direct->entries, before->elements, found->elements)
+          invariant ∀ x ∈ found->elements. leads(@direct->entries, root, x)
+          decreases all.size - i
+          visit(root, all.fetch(i), found)
+          i += 1
+        end
+      end
+
+      private def visit(root :: TypeName, name :: TypeName, found :: Set⟨TypeName⟩) → void
+        requires  leads(@direct->entries, root, name)
+        requires  ∀ x ∈ found->elements. leads(@direct->entries, root, x)
+        modifies  found
+        decreases @direct->entries.keys - found->elements, 0
+        ensures   found->elements ⊆ found->elements′
+        ensures   name ∈ found->elements′
+        ensures   followed(@direct->entries, found->elements, found->elements′)
+        ensures   ∀ x ∈ found->elements′. leads(@direct->entries, root, x)
+        return if found.include?(name)
+        found << name
+        let nexts = @direct[name]
+        visit_all(root, nexts.to_a.freeze, found) if nexts
+      end
+    end
+  end
+end

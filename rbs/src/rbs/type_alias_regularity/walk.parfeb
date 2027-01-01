@@ -1,0 +1,300 @@
+# shareable_constant_value: literal
+
+module RBS
+  class TypeAliasRegularity
+    # The walk of a recursion from its start. What it knows of the declarations is in least predicates, each of which is
+    # another one, as a proof reads what a call of one is, and then what the calls in that are, and no more: the walk is
+    # of the names of the aliases, and its proofs do not read the types.
+    class Walk
+      import TypeAliasDependency::{Names, original}
+      import Links::returns
+      import Trail::proper
+
+      # The type `made` is the one that the alias type `ty` is, and `parts` has the alias types in it
+      least predicate made_of(definitions :: map⟨TypeName, Definition⟩, names :: Names, ty :: Types::Alias, made :: Types::t, parts :: seq⟨Types::Alias⟩)
+        | expanded(definitions, names, ty, made) ∧ parts = aliases_in(made) ⟹
+          made_of(definitions, names, ty, made, parts)
+
+      least predicate entry(definitions :: map⟨TypeName, Definition⟩, names :: Names, ty :: Types::Alias, made :: Types::t, parts :: seq⟨Types::Alias⟩)
+        | made_of(definitions, names, ty, made, parts) ⟹ entry(definitions, names, ty, made, parts)
+
+      # Two alias types have the same type arguments, or `untyped`
+      least predicate same_args(equality :: Equality, one :: Types::Alias, other :: Types::Alias)
+        | regular(equality, one, other) ⟹ same_args(equality, one, other)
+
+      least predicate no_other(equality :: Equality, one :: Types::Alias, other :: Types::Alias)
+        | same_args(equality, one, other) ⟹ no_other(equality, one, other)
+
+      least predicate alike(equality :: Equality, one :: Types::Alias, other :: Types::Alias)
+        | no_other(equality, one, other) ⟹ alike(equality, one, other)
+
+      # An alias type is one of a sequence
+      least predicate one_of(types :: seq⟨Types::Alias⟩, ty :: Types::Alias)
+        | ty ∈ types ⟹ one_of(types, ty)
+
+      least predicate found_in(types :: seq⟨Types::Alias⟩, ty :: Types::Alias)
+        | one_of(types, ty) ⟹ found_in(types, ty)
+
+      least predicate listed(types :: seq⟨Types::Alias⟩, ty :: Types::Alias)
+        | found_in(types, ty) ⟹ listed(types, ty)
+
+      let @links :: Links
+      let @names :: Names
+      let @definitions :: frozen Hash⟨TypeName, Definition⟩
+      let @equality :: Equality
+      let @start :: TypeName
+      let @types :: own Hash⟨TypeName, Occurrence⟩
+      let @expansions :: own Hash⟨TypeName, Types::t⟩
+      let @nonregular :: own Hash⟨TypeName, Occurrence⟩
+
+      # The alias types in each of the expansions
+      let @parts :: own Hash⟨TypeName, frozen Array⟨Types::Alias⟩⟩
+
+      # Aliases that do not use the start, which are not of the recursion
+      let @apart :: own Set⟨TypeName⟩
+
+      model types :: map⟨TypeName, Occurrence⟩
+      model expansions :: map⟨TypeName, Types::t⟩
+      model parts :: map⟨TypeName, frozen Array⟨Types::Alias⟩⟩
+      model nonregular :: map⟨TypeName, Occurrence⟩
+      model apart :: set⟨TypeName⟩
+
+      model types = @types
+      model expansions = @expansions
+      model parts = @parts
+      model nonregular = @nonregular
+      model apart = @apart
+
+      attr_reader :links, :names, :definitions, :equality, :start
+
+      # The declarations lead to an occurrence
+      measure reached(types :: map⟨TypeName, Occurrence⟩, parts :: map⟨TypeName, frozen Array⟨Types::Alias⟩⟩, found :: Occurrence) → bool ≜
+        found.source ∈ types ∧
+          types[found.source].steps < found.steps ∧
+          found.source ∈ parts ∧
+          listed(parts[found.source]->elements, found.type)
+
+      # `after` has what `before` has
+      measure grown(before :: map⟨TypeName, Occurrence⟩, after :: map⟨TypeName, Occurrence⟩) → bool ≜
+        ∀ x ∈ before. x ∈ after ∧ after[x] = before[x]
+
+      invariant @links.definitions = @definitions ∧ @links.names = @names
+      invariant ∀ x ∈ types.
+        (x = start ∨ reached(types, parts, types[x])) ∧
+          original(names, types[x].type.name) = x ∧
+          x ∈ expansions ∧
+          x ∈ parts ∧
+          entry(definitions->entries, names, types[x].type, expansions[x], parts[x]->elements)
+      invariant ∀ x ∈ nonregular.
+        x ∈ types ∧
+          reached(types, parts, nonregular[x]) ∧
+          original(names, nonregular[x].type.name) = x ∧
+          returns(definitions->entries, names, x, start) ∧
+          ¬alike(equality, types[x].type, nonregular[x].type)
+      invariant ∀ y ∈ apart. ¬returns(definitions->entries, names, y, start)
+
+      def initialize(links :: Links, equality :: Equality, start :: TypeName) → void
+        ensures self.links′ = links ∧ self.names′ = links.names
+        ensures self.definitions′ = links.definitions
+        ensures self.equality′ = equality ∧ self.start′ = start
+        ensures self->types′ = {} ∧ self->nonregular′ = {}
+        @links = links
+        @names = links.names
+        @definitions = links.definitions
+        @equality = equality
+        @start = start
+        @types = new Hash⟨TypeName, Occurrence⟩
+        @expansions = new Hash⟨TypeName, Types::t⟩
+        @parts = new Hash⟨TypeName, frozen Array⟨Types::Alias⟩⟩
+        @nonregular = new Hash⟨TypeName, Occurrence⟩
+        @apart = new Set⟨TypeName⟩
+      end
+
+      # Whether two alias types have the same type arguments, or `untyped`
+      def self.alike?(equality :: Equality, one :: Types::Alias, other :: Types::Alias) → bool
+        ensures result ⇔ alike(equality, one, other)
+        let result_of = same_args?(equality, one, other)
+        assert result_of ⇔ same_args(equality, one, other)
+        assert result_of ⇔ no_other(equality, one, other)
+        result_of
+      end
+
+      def self.same_args?(equality :: Equality, one :: Types::Alias, other :: Types::Alias) → bool
+        ensures result ⇔ regular(equality, one, other)
+        return false unless one.args.size == other.args.size
+        var i = 0
+        while i < one.args.size
+          invariant 0 ≤ i ≤ one.args.size
+          invariant ∀ j ∈ 0...i.
+            compatible(equality, one.args->elements[j], other.args->elements[j])
+          decreases one.args.size - i
+          return false unless compatible?(equality, one.args.fetch(i), other.args.fetch(i))
+          i += 1
+        end
+        true
+      end
+
+      def self.compatible?(equality :: Equality, one :: Types::t, other :: Types::t) → bool
+        ensures result ⇔ compatible(equality, one, other)
+        case one
+        when Types::Bases::Any then true
+        else
+          case other
+          when Types::Bases::Any then true
+          else
+            equality.same?(one, other)
+          end
+        end
+      end
+
+      # Whether an alias uses the start. The ranks say most of those that do not without a search.
+      # Whether an alias uses the start. The ranks of the aliases tell most that do not.
+      def self.leads_back?(links :: Links, name :: TypeName, start :: TypeName) → bool
+        ensures result ⇔ returns(links.definitions->entries, links.names, name, start)
+        !Walk.below?(links, name, start) && Walk.returns?(links, name, start)
+      end
+
+      def self.below?(links :: Links, name :: TypeName, start :: TypeName) → bool
+        ensures result ⇒ ¬returns(links.definitions->entries, links.names, name, start)
+        links.below?(name, start)
+      end
+
+      def self.returns?(links :: Links, name :: TypeName, start :: TypeName) → bool
+        ensures result ⇔ returns(links.definitions->entries, links.names, name, start)
+        links.used_by(name).include?(start)
+      end
+
+      # Meets an occurrence
+      def meet(found :: Occurrence) → void
+        requires  reached(types, parts, found)
+        modifies  types, expansions, parts, nonregular, apart
+        decreases definitions->entries.keys - types.keys, 0, 0
+        ensures   grown(types, types′)
+        ensures   let after = types′ in types.keys ⊆ after.keys
+        ensures   let after = parts′ in ∀ x ∈ types. after[x] = parts[x]
+        let name = @names.original(found.type.name) || found.type.name
+        let known = @types[name]
+        if known
+          compare(name, known, found)
+        elsif !@apart.include?(name)
+          if Walk.below?(@links, name, @start)
+            @apart << name
+          else
+            let all = enter(name, found)
+            meet_all(all, 0, all.size, name, found.steps + 1)
+          end
+        end
+      end
+
+      # Meets the alias types of an array from an index to another, which are those of the type that `source` is. It
+      # goes by halves, as a type can have more than Ruby has places on its stack.
+      def meet_all(
+        all :: frozen Array⟨Types::Alias⟩,
+        first :: Integer,
+        last :: Integer,
+        source :: TypeName,
+        steps :: Integer
+      ) → void
+        requires  0 ≤ first ≤ last ≤ all.size
+        requires  source ∈ types ∧ types[source].steps < steps
+        requires  source ∈ parts ∧ parts[source] = all
+        modifies  types, expansions, parts, nonregular, apart
+        decreases definitions->entries.keys - types.keys, 1, last - first
+        ensures   grown(types, types′)
+        ensures   let after = types′ in types.keys ⊆ after.keys
+        ensures   let after = parts′ in ∀ x ∈ types. after[x] = parts[x]
+        if last - first == 1
+          let ty = all.fetch(first)
+          assert listed(all->elements, ty) by listing(all->elements, first)
+          meet(new Occurrence(type: ty, source: source, steps: steps))
+        elsif last - first > 1
+          let middle = (first + last) / 2
+          meet_all(all, first, middle, source, steps)
+          meet_all(all, middle, last, source, steps)
+        end
+      end
+
+      lemma listing: ∀ all :: seq⟨Types::Alias⟩, i :: Integer.
+        0 ≤ i < all.size ⇒ listed(all, all[i])
+        assert one_of(all, all[i])
+        assert found_in(all, all[i])
+        show listed(all, all[i])
+      end
+
+      # Takes an occurrence for its alias, and gives the alias types in the type that it is
+      def enter(name :: TypeName, found :: Occurrence) → frozen Array⟨Types::Alias⟩
+        requires name ∉ types ∧ original(names, found.type.name) = name
+        requires name = start ∨ reached(types, parts, found)
+        modifies types, expansions, parts
+        ensures  name ∈ definitions->entries
+        ensures  types′ = types + {name => found}
+        ensures  parts′ = parts + {name => result}
+        let entry = Entry.of(@definitions, @names, found.type)
+        @expansions[name] = entry.made
+        @parts[name] = entry.parts
+        @types[name] = found
+        entry.parts
+      end
+
+      # The type that an alias type is, with the alias types in it
+      data Entry(made :: Types::t, parts :: frozen Array⟨Types::Alias⟩)
+        def self.of(
+          definitions :: frozen Hash⟨TypeName, Definition⟩,
+          names :: Names,
+          ty :: Types::Alias
+        ) → Entry
+          ensures original(names, ty.name) ∈ definitions->entries
+          ensures entry(definitions->entries, names, ty, result.made, result.parts->elements)
+          let made = Expansion.of(definitions, names, ty)
+          new Entry(made: made, parts: Occurrences.in(made))
+        end
+      end
+
+      # Compares an occurrence with the one that the walk has of its alias
+      private def compare(name :: TypeName, known :: Occurrence, found :: Occurrence) → void
+        requires name ∈ types ∧ types[name] = known ∧ original(names, found.type.name) = name
+        requires reached(types, parts, found)
+        modifies nonregular, apart
+        return if Walk.alike?(@equality, known.type, found.type) || @nonregular[name]
+        return if @apart.include?(name)
+        if Walk.returns?(@links, name, @start)
+          @nonregular[name] = found
+        else
+          @apart << name
+        end
+      end
+
+      # The recursion that a generic alias is defined by, from the alias itself
+      def self.recursion(links :: Links, equality :: Equality, start :: TypeName) → Recursion
+        ensures result.start = start ∧ start ∈ result.types->entries
+        ensures begun(links.definitions->entries, result)
+        ensures proper(links.definitions->entries, links.names, equality, result)
+        let definition = links.definitions.fetch(start)
+        let ty = TypeAliasRegularity.declared(start, definition.params)
+        raise KeyError unless (links.names.original(start) || start) == start
+        let walk = new Walk(links, equality, start)
+        let first = new Occurrence(type: ty, source: start, steps: 0)
+        let all = walk.enter(start, first)
+        walk.meet_all(all, 0, all.size, start, 1)
+        assert walk->types[start] = first
+        let trail = walk.trail
+        trail.proved
+      end
+
+      # What the walk has found
+      def trail → Trail
+        requires start ∈ types
+        ensures  result.links = links ∧ result.names = names ∧ result.definitions = definitions
+        ensures  result.equality = equality
+        ensures  result.recursion.start = start ∧ result.recursion.types->entries = types
+        let recursion = new Recursion(
+          start: @start,
+          types: @types.dup.freeze,
+          expansions: @expansions.dup.freeze,
+          nonregular: @nonregular.dup.freeze
+        )
+        new Trail(@links, @equality, recursion, @parts.dup.freeze)
+      end
+    end
+  end
+end

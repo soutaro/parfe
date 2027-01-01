@@ -1,0 +1,38 @@
+# The classes of the gem that the entries of an environment name
+extern
+  module RBS
+    class GenericParameterMismatchError < StandardError
+      def initialize(name: :: TypeName, decl: :: Environment::declaration) → void
+    end
+
+    module AST
+      module Ruby
+        # The declarations of a file of Ruby, which have no type parameters. The proofs take them not to change.
+        module Declarations
+          class ClassDecl
+            class SuperClass
+            end
+
+            model super_class :: SuperClass?
+
+            def super_class → SuperClass?
+              ensures result = super_class
+
+            def type_params → frozen Array⟨TypeParam⟩
+              ensures result->elements = []
+          end
+
+          class ModuleDecl
+            model self_types :: seq⟨AST::Declarations::Module::Self⟩
+
+            def self_types → frozen Array⟨AST::Declarations::Module::Self⟩
+              ensures result->elements = self_types
+
+            def type_params → frozen Array⟨TypeParam⟩
+              ensures result->elements = []
+          end
+        end
+      end
+    end
+  end
+end
