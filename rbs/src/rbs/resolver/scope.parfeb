@@ -1,0 +1,24 @@
+# shareable_constant_value: literal
+
+module RBS
+  module Resolver
+    class Scope
+      let @resolver :: TypeNameResolver
+      let @uses :: Environment::UseMap
+      let @context :: Context?
+
+      attr_reader :resolver, :uses, :context
+
+      def initialize(resolver, uses, context)
+        @resolver = resolver
+        @uses = uses
+        @context = context
+      end
+
+      def absolute(name)
+        let used = @uses.resolve(name)
+        @resolver.resolve(used, context: @context) || used
+      end
+    end
+  end
+end

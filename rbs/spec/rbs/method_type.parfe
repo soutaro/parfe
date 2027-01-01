@@ -2,12 +2,17 @@ module RBS
   import AST::substituted_type_params
   import Types::{substituted_function, substituted_block}
   import Types::removed
-  import Substitution::{set_of, value}
+  import Substitution::value
+
+  # The names of the first `n` type parameters
+  measure names_of(ps :: seq⟨AST::TypeParam⟩, n :: Integer) → set⟨Symbol⟩ ≜
+    if n ≤ 0 ∨ n > ps.size then ∅ else names_of(ps, n - 1) ∪ {ps[n - 1].name}
+    decreases n
 
   # Whether `q` is the method type `p` with the types of a substitution for the type variables that are not the type
   # parameters of `p`, in the bounds and the default types of the type parameters too
   measure substituted_method_type(p :: MethodType, q :: MethodType, by :: Types::subst) → bool ≜
-    let inner = removed(by, set_of([param.name | param ∈ p.type_params->elements])) in
+    let inner = removed(by, names_of(p.type_params->elements, p.type_params.size)) in
       q.location = p.location ∧
       q.type_params.size = p.type_params.size ∧
       substituted_type_params(p.type_params, q.type_params, p.type_params.size, inner) ∧

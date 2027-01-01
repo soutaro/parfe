@@ -1277,6 +1277,80 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  def test_resolve_type_names
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~'OUTPUT', run_port(<<~'RUBY'))
+      # The class
+      class ::A[T < ::A::B] < ::Base[::B]
+        class ::A::B
+        end
+        include ::A::_Each[::A::B]
+        attr_reader b: ::A::B
+        def b: [S] (?::A::B, k: ::A::B) { (::Other::X) [self: ::A::B] -> T } -> Missing
+        interface ::A::_Each[S]
+          def each: () -> ::A::B
+        end
+        module ::A::M : singleton(::A::B)
+          ::A::M::X: [ ::A::t, { b: ::A::B } ]
+        end
+        type ::A::t = ^(::A::B) -> singleton(::Other::X)
+      end
+      class ::C = ::A
+      $b: ::B
+      locations and comments are kept: true
+      only ::A: ::A, C
+      names of a.rbs: ::A ::A::B
+    OUTPUT
+      require "rbs"
+
+      def source(name, text)
+        buffer, directives, declarations = RBS::Parser.parse_signature(RBS::Buffer.new(name: name, content: text))
+        RBS::Source::RBS.new(buffer, directives, declarations)
+      end
+
+      env = RBS::Environment.new
+      env.add_source(source("a.rbs", <<~RBS))
+        use Other::X as Y
+
+        # The class
+        class A[T < B] < Base[B]
+          class B
+          end
+          include _Each[B]
+          attr_reader b: B
+          def b: [S] (?B, k: A::B) { (Y) [self: B] -> T } -> Missing
+          interface _Each[S]
+            def each: () -> B
+          end
+          module M : singleton(B)
+            X: [t, { b: B }]
+          end
+          type t = ^(C::B) -> singleton(Y)
+        end
+        class C = A
+        $b: B
+      RBS
+      env.add_source(source("b.rbs", "class B\nend\nclass Base[T]\nend\nmodule Other\nclass X\nend\nend"))
+
+      resolved = env.resolve_type_names
+      declarations = resolved.each_rbs_source.first.declarations
+      RBS::Writer.new(out: $stdout).write(declarations)
+
+      written = env.each_rbs_source.first.declarations
+      kept = written.zip(declarations).all? { |a, b| a.location.equal?(b.location) && a.comment.equal?(b.comment) }
+      puts "locations and comments are kept: #{kept}"
+
+      some = env.resolve_type_names(only: Set[written[0]]).each_rbs_source.first.declarations
+      puts "only ::A: #{some[0].name}, #{some[1].new_name}"
+
+      dependencies = RBS::Environment::TypeNameDependencies.new
+      env.resolve_type_names(dependencies: dependencies)
+      names = dependencies.type_names.fetch("a.rbs").map(&:to_s).grep(/\A::A(::B)?\z/).sort
+      puts "names of a.rbs: #{names.join(" ")}"
+    RUBY
+  end
+
   def test_ancestor_graph
     _, status = run_parfe("build")
     assert_predicate(status, :success?)

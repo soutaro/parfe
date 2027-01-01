@@ -27,10 +27,16 @@ module RBS
     type function = Function | UntypedFunction
 
     import Substitution::value
+    import Resolver::absolute
 
-    # A substitution, as a value: the types of the type variables, of `instance`, and of `class`, which are nil where
-    # the substitution keeps them
-    model data subst(types :: map⟨Symbol, t⟩, of_instance :: t?, of_class :: t?)
+    # A substitution, as a value: the types of the type variables, of `instance`, and of `class`, and the scope that
+    # gives the type names their absolute names, which are nil where the substitution keeps them
+    model data subst(
+      types :: map⟨Symbol, t⟩,
+      of_instance :: t?,
+      of_class :: t?,
+      names :: Resolver::scope?
+    )
 
     # The type that a substitution gives a type: that of a type variable, of `instance`, or of `class` where it has
     # one, and the type itself where it has none, or is another type
@@ -41,16 +47,21 @@ module RBS
           then if by.of_instance ≠ nil then by.of_instance else ty
           else if ty is Bases::Class then if by.of_class ≠ nil then by.of_class else ty else ty
 
+    # The name that a substitution gives a type name: its absolute name where it has a scope, and the name itself where
+    # it has none
+    measure named(by :: subst, name :: TypeName) → TypeName ≜
+      if by.names = nil then name else absolute(by.names, name)
+
     # The substitution with a type for a type variable
     measure extended(by :: subst, x :: Symbol, ty :: t) → subst ≜
-      subst(by.types + {x => ty}, by.of_instance, by.of_class)
+      subst(by.types + {x => ty}, by.of_instance, by.of_class, by.names)
 
     # The substitution without the types of the type variables of a set
     measure removed(by :: subst, names :: set⟨Symbol⟩) → subst ≜
-      subst(by.types - names, by.of_instance, by.of_class)
+      subst(by.types - names, by.of_instance, by.of_class, by.names)
 
-    # Whether `r` is `t` with the types that a substitution gives the type variables, `instance`, and `class` in it:
-    # what `sub` of a substitution gives
+    # Whether `r` is `t` with the types that a substitution gives the type variables, `instance`, and `class` in it, and
+    # with the names that it gives the type names: what `sub` of a substitution gives
     measure substituted(t :: t, r :: t, by :: subst) → bool ≜
       (t is Bases::Bool ∨
         t is Bases::Void ∨
@@ -62,42 +73,21 @@ module RBS
         t is Literal ⇒
         r = t) ∧
         (t is Variable ∨ t is Bases::Instance ∨ t is Bases::Class ⇒ r = applied(by, t)) ∧
-        (t is ClassSingleton ⇒
-          r is ClassSingleton ∧
-            r.name = t.name ∧
+        (t is ClassSingleton ⇒ r is ClassSingleton) ∧
+        (t is Interface ⇒ r is Interface) ∧
+        (t is ClassInstance ⇒ r is ClassInstance) ∧
+        (t is Alias ⇒ r is Alias) ∧
+        (t is ClassSingleton ∨ t is Interface ∨ t is ClassInstance ∨ t is Alias ⇒
+          (r is ClassSingleton ∨ r is Interface ∨ r is ClassInstance ∨ r is Alias) ∧
+            r.name = named(by, t.name) ∧
             r.location = t.location ∧
             r.args.size = t.args.size ∧
             substituted_first(t.args, r.args, t.args.size, by)) ∧
-        (t is Interface ⇒
-          r is Interface ∧
-            r.name = t.name ∧
-            r.location = t.location ∧
-            r.args.size = t.args.size ∧
-            substituted_first(t.args, r.args, t.args.size, by)) ∧
-        (t is ClassInstance ⇒
-          r is ClassInstance ∧
-            r.name = t.name ∧
-            r.location = t.location ∧
-            r.args.size = t.args.size ∧
-            substituted_first(t.args, r.args, t.args.size, by)) ∧
-        (t is Alias ⇒
-          r is Alias ∧
-            r.name = t.name ∧
-            r.location = t.location ∧
-            r.args.size = t.args.size ∧
-            substituted_first(t.args, r.args, t.args.size, by)) ∧
-        (t is Tuple ⇒
-          r is Tuple ∧
-            r.location = t.location ∧
-            r.types.size = t.types.size ∧
-            substituted_first(t.types, r.types, t.types.size, by)) ∧
-        (t is Union ⇒
-          r is Union ∧
-            r.location = t.location ∧
-            r.types.size = t.types.size ∧
-            substituted_first(t.types, r.types, t.types.size, by)) ∧
-        (t is Intersection ⇒
-          r is Intersection ∧
+        (t is Tuple ⇒ r is Tuple) ∧
+        (t is Union ⇒ r is Union) ∧
+        (t is Intersection ⇒ r is Intersection) ∧
+        (t is Tuple ∨ t is Union ∨ t is Intersection ⇒
+          (r is Tuple ∨ r is Union ∨ r is Intersection) ∧
             r.location = t.location ∧
             r.types.size = t.types.size ∧
             substituted_first(t.types, r.types, t.types.size, by)) ∧
@@ -982,9 +972,10 @@ module RBS
     end
   end
 
-  # The types of the type variables, and of `instance` and `class`
+  # The types of the type variables, and of `instance` and `class`, and the absolute names of the type names
   class Substitution
-    import Types::{applied, extended, removed}
+    import Types::{applied, named, extended, removed}
+    import Resolver::scope_of
 
     model mapping :: map⟨Symbol, Types::t⟩
 
@@ -998,12 +989,22 @@ module RBS
     def class_type=(value :: Types::t?) → Types::t?
       ensures self.class_type′ = value ∧ result = value
 
+    # The scope of the type names, which gives them their absolute names, or nil where the substitution keeps them
+    def scope → Resolver::Scope?
+
+    def scope=(value :: Resolver::Scope?) → Resolver::Scope?
+      ensures self.scope′ = value ∧ result = value
+
     def initialize → void
-      ensures value(self)′ = Types::subst({}, nil, nil)
+      ensures value(self)′ = Types::subst({}, nil, nil, nil)
+
+    # The name that the substitution gives a type name
+    def rename(name :: TypeName) → TypeName
+      ensures result = named(value(self), name)
 
     # Whether the substitution changes no type
     def empty? → bool
-      ensures result ⇒ value(self) = Types::subst({}, nil, nil)
+      ensures result ⇒ value(self) = Types::subst({}, nil, nil, nil)
 
     def add(from: :: Symbol, to: :: Types::t) → void
       modifies mapping
@@ -1032,9 +1033,15 @@ module RBS
     # The names of a sequence, as a set
     measure set_of(names :: seq⟨Symbol⟩) → set⟨Symbol⟩ ≜ first_names(names, names.size)
 
-    # The substitution as a value: the types that it gives the type variables, `instance`, and `class`
+    # The substitution as a value: the types that it gives the type variables, `instance`, and `class`, and the scope of
+    # the type names
     measure value(s :: Substitution) → Types::subst ≜
-      Types::subst(s->mapping, s.instance_type, s.class_type)
+      Types::subst(
+        s->mapping,
+        s.instance_type,
+        s.class_type,
+        if s.scope = nil then nil else scope_of(s.scope)
+      )
 
     # The variables that a substitution gives types
     measure domain(s :: Substitution) → set⟨Symbol⟩ ≜ value(s).types.keys
@@ -1044,7 +1051,9 @@ module RBS
     def without(*vars :: Array⟨Symbol⟩) → fresh Substitution
       ensures domain(result) = domain(self) - set_of(vars->elements)
       ensures ∀ x ∈ domain(result). let ty = Types::Variable(x, nil) in result.apply(ty) = apply(ty)
-      ensures result.instance_type = instance_type ∧ result.class_type = class_type
+      ensures result.instance_type = instance_type ∧
+        result.class_type = class_type ∧
+        value(result).names = value(self).names
 
     # The substitution without the variables of an array, which a caller that has them in one gives: what a rest
     # parameter is given is not known where `without` is called. It says what `without` says, as one value

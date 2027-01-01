@@ -17,6 +17,8 @@ module RBS
           then name
           else TypeName(joined(space, name.namespace), name.name, name.kind)
 
+      def self.full_name(space :: Namespace, name :: TypeName) → TypeName ≜ full(space, name)
+
       # A declaration that is written in a namespace, and then those in it, in their order
       measure placed(decl :: AST::Declarations::t, space :: Namespace, context :: Resolver::Context?) → seq⟨Placed⟩ ≜
         if decl is AST::Declarations::Class ∨ decl is AST::Declarations::Module

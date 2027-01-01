@@ -109,20 +109,21 @@ module RBS
     # The first `n` type arguments, for the type parameters
     measure given(params :: seq⟨Symbol⟩, args :: seq⟨Types::t⟩, n :: Integer) → Types::subst ≜
       if n ≤ 0 ∨ n > params.size ∨ n > args.size
-        then Types::subst({}, nil, nil)
+        then Types::subst({}, nil, nil, nil)
         else extended(given(params, args, n - 1), params[n - 1], args[n - 1])
       decreases n
 
     # Whether an alias type is the type `r`, by the declaration of the alias
-    measure expanded(definitions :: map⟨TypeName, Definition⟩, names :: Names, ty :: Types::Alias, r :: Types::t) → bool ≜
-      let name = original(names, ty.name) in
-        name ∈ definitions ∧
-        definitions[name].params.size = ty.args.size ∧
-        substituted(
-          definitions[name].type,
-          r,
-          given(definitions[name].params->elements, ty.args->elements, ty.args.size)
-        )
+    least predicate expanded(definitions :: map⟨TypeName, Definition⟩, names :: Names, ty :: Types::Alias, r :: Types::t)
+      | let name = original(names, ty.name) in
+          name ∈ definitions ∧
+          definitions[name].params.size = ty.args.size ∧
+          substituted(
+            definitions[name].type,
+            r,
+            given(definitions[name].params->elements, ty.args->elements, ty.args.size)
+          ) ⟹
+        expanded(definitions, names, ty, r)
 
     # The aliases of the first `n` alias types
     measure originals_of(names :: Names, types :: seq⟨Types::Alias⟩, n :: Integer) → set⟨TypeName⟩ ≜
