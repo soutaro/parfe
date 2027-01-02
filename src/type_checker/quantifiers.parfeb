@@ -34,18 +34,20 @@ module Parfe
       let @values :: Values
       let @rounds :: Integer
       let @atoms :: own Hash⟨SMT::Quantifier, frozen String⟩
+      # What a term is without quantifiers, by the term and the side that it is asserted on
+      let @replaced :: own Hash⟨[SMT::Apply, Integer], SMT::term⟩
       let @sides :: own Hash⟨SMT::Quantifier, frozen Array⟨bool⟩⟩
       let @universals :: own Array⟨Universal⟩
-      let @used :: own Hash⟨[Universal, frozen String], bool⟩
+      let @used :: own Hash⟨[Universal, SMT::term], bool⟩
       let @pending :: own Array⟨SMT::term⟩
-      let @indexes :: own Hash⟨frozen String, SMT::term⟩
-      let @members :: own Hash⟨frozen String, SMT::term⟩
-      let @witnesses :: own Hash⟨frozen String, [SMT::term, SMT::term]⟩
-      let @inert :: own Hash⟨frozen String, bool⟩
-      let @origins :: own Array⟨[frozen String, frozen String]⟩
+      let @indexes :: own Hash⟨SMT::term, bool⟩
+      let @members :: own Hash⟨SMT::term, bool⟩
+      let @witnesses :: own Hash⟨SMT::term, [SMT::term, SMT::term]⟩
+      let @inert :: own Hash⟨SMT::term, bool⟩
+      let @origins :: own Array⟨[SMT::term, SMT::term]⟩
       var @count :: Integer
       var @unfolding :: Recursions::Unfolding?
-      let @defined :: own Hash⟨frozen String, bool⟩
+      let @defined :: own Hash⟨SMT::Apply, bool⟩
 
       ROUNDS = 3 :: Integer
 
@@ -62,8 +64,8 @@ module Parfe
       data Universal(atom :: SMT::term, quantifier :: SMT::Quantifier, holds :: bool)
       end
 
-      # A value that the query gives to a function at a place: `key` is the text of its term
-      data Given(function :: frozen String, index :: Integer, key :: frozen String, value :: SMT::term)
+      # A value that the query gives to a function at a place
+      data Given(function :: frozen String, index :: Integer, value :: SMT::term)
       end
 
       # `rounds` are the times that the quantifiers are written for the indexes and the members
@@ -72,6 +74,7 @@ module Parfe
         @rounds = rounds
         # The names that stand for the quantifiers
         @atoms = new Hash()
+        @replaced = new Hash()
         # Whether each quantifier is written where it holds, and where it does not
         @sides = new Hash()
         @universals = new Array()
@@ -79,23 +82,23 @@ module Parfe
         @used = new Hash()
         # The assertions that are not read yet
         @pending = new Array()
-        # The new names of the numbers, by their terms
+        # The new names of the numbers
         @indexes = new Hash()
-        # The new names of the members of the sets, by their terms
+        # The new names of the members of the sets
         @members = new Hash()
-        # The sequence and the element of `x ∈ s` that each new name is for, as `[s, x]`, by the term of the name
+        # The sequence and the element of `x ∈ s` that each new name is for, as `[s, x]`, by the name
         @witnesses = new Hash()
-        # The new names that nothing is written for, by their terms
+        # The new names that nothing is written for
         @inert = new Hash()
         @origins = new Array()
         @count = 0
         @unfolding = nil
-        # The calls whose terms are written, by their texts
+        # The calls whose terms are written
         @defined = new Hash()
       end
 
-      # The elements `(seq.nth s i)` that were written for the ones of the quantifiers, as pairs of the two terms in
-      # SMT-LIB: the new one and the one it is written for
+      # The elements `(seq.nth s i)` that were written for the ones of the quantifiers, as pairs of the two terms:
+      # the new one and the one it is written for
       attr_reader :origins
 
       # Whether the assertions have no quantifier that says something of every index or member, for which more rounds
@@ -107,7 +110,7 @@ module Parfe
       # The assertions without quantifiers. `unfolding`, a `Recursions::Unfolding`, gives the assertions to write with
       # what is written for an index or a member.
       def expand(assertions :: view Array⟨SMT::term⟩, unfolding = nil :: Recursions::Unfolding?) → fresh Array⟨SMT::term⟩
-        modifies @unfolding, @count, @defined, @pending, @used, @atoms, @sides, @origins, @universals, @members, @indexes, @witnesses, @inert
+        modifies @unfolding, @count, @defined, @pending, @used, @atoms, @replaced, @sides, @origins, @universals, @members, @indexes, @witnesses, @inert
         unless assertions.any? { |assertion| SMT.quantified?(assertion) }
           return assertions.dup
         end
@@ -136,9 +139,12 @@ module Parfe
           if round < rounds
             let indexes = @indexes.dup
             let members = @members.dup
+            # The terms that they are read of
+            let indexed = new Hash⟨SMT::term, bool⟩()
+            let looked = new Hash⟨SMT::term, bool⟩()
             written.each do |assertion|
-              collect_indexes(assertion, indexes)
-              collect_members(assertion, members)
+              collect_indexes(assertion, indexes, indexed)
+              collect_members(assertion, members, looked)
             end
             # The quantifiers have indexes too, which are not of their variables, and the first and the last of their
             # ranges are indexes: a range that is not empty has them
@@ -148,16 +154,16 @@ module Parfe
               let high = quantifier.high
               if low && high
                 let last = high.is_a?(SMT::Number) ? SMT.number(high.value - 1) : SMT.apply("-", [high, SMT.number(1)])
-                indexes[low.to_s.freeze] = low
-                indexes[last.to_s.freeze] = last
-                collect_indexes(low, indexes)
-                collect_indexes(high, indexes)
+                indexes[low] = true
+                indexes[last] = true
+                collect_indexes(low, indexes, indexed)
+                collect_indexes(high, indexes, indexed)
               end
-              collect_indexes(quantifier.body, indexes)
-              collect_members(quantifier.body, members)
+              collect_indexes(quantifier.body, indexes, indexed)
+              collect_members(quantifier.body, members, looked)
             end
-            let known = indexes.reject { |key, index| SMT.bound?(index) || @inert.key?(key) }
-            let known_members = members.reject { |key, member| SMT.bound?(member) }
+            let known = indexes.keys.reject { |index| SMT.bound?(index) || @inert.key?(index) }.freeze
+            let known_members = members.keys.reject { |member| SMT.bound?(member) }.freeze
             let places = value_places
             let given = given_values(written, places)
             @universals.dup.freeze.each do |universal|
@@ -177,7 +183,7 @@ module Parfe
       # The term without quantifiers. `side` is 1 where the term is asserted, -1 where what it negates is, and 0 where
       # both are, as under `=`.
       private def replace(subject :: SMT::term, side :: Integer) → SMT::term
-        modifies @count, @atoms, @sides, @universals, @members, @indexes, @witnesses, @inert, @origins, @pending, @defined
+        modifies @count, @atoms, @replaced, @sides, @universals, @members, @indexes, @witnesses, @inert, @origins, @pending, @defined
         decreases subject
         case subject
         when SMT::Quantifier
@@ -186,23 +192,30 @@ module Parfe
           unless SMT.quantified?(subject)
             return subject
           end
-          let arguments = subject.arguments
-          case subject.function
-          when "and", "or"
-            SMT.apply(subject.function, arguments.map { |argument| replace(argument, side) })
-          when "not"
-            SMT.apply("not", arguments.map { |argument| replace(argument, -side) })
-          when "ite"
-            var position = 0
-            let replaced = arguments.map do |argument|
-              let inner = replace(argument, position == 0 ? 0 : side)
-              position += 1
-              inner
-            end
-            SMT.apply("ite", replaced)
-          else
-            SMT.apply(subject.function, arguments.map { |argument| replace(argument, 0) })
+          let known = @replaced[[subject, side]]
+          if known
+            return known
           end
+          let arguments = subject.arguments
+          let written =
+            case subject.function
+            when "and", "or"
+              SMT.apply(subject.function, arguments.map { |argument| replace(argument, side) })
+            when "not"
+              SMT.apply("not", arguments.map { |argument| replace(argument, -side) })
+            when "ite"
+              var position = 0
+              let replaced = arguments.map do |argument|
+                let inner = replace(argument, position == 0 ? 0 : side)
+                position += 1
+                inner
+              end
+              SMT.apply("ite", replaced)
+            else
+              SMT.apply(subject.function, arguments.map { |argument| replace(argument, 0) })
+            end
+          @replaced[[subject, side]] = written
+          written
         else
           subject
         end
@@ -238,7 +251,7 @@ module Parfe
         if quantifier.set || quantifier.every?
           # A member of the set, whose type the query says of the members of its set, or a value, whose type the body says
           let found = SMT.named(@values.fresh("member", new Types::Unknown()).freeze)
-          @members[found.to_s.freeze] = found
+          @members[found] = true
           let within, matter = instance(quantifier, holds, found)
           let guard = holds ? SMT.negation(atom) : atom
           add(SMT.disjunction([guard, SMT.conjunction([within, matter])]), false)
@@ -246,14 +259,13 @@ module Parfe
         end
         let integer = new Types::ClassInstance(name: [:Integer], arguments: [])
         let index = SMT.apply("int.of", [SMT.named(@values.fresh("index", integer).freeze)])
-        let key = index.to_s.freeze
-        @indexes[key] = index
+        @indexes[index] = true
         let member = holds ? membership(quantifier) : nil
         if member
-          @witnesses[key] = member
+          @witnesses[index] = member
           let sequence, element = member
           if found?(sequence, element)
-            @inert[key] = true
+            @inert[index] = true
           end
         end
         let within, matter = instance(quantifier, holds, index)
@@ -295,7 +307,7 @@ module Parfe
         unless element.is_a?(SMT::Apply) && element.function == "seq.nth" && element.arguments.size == 2
           return false
         end
-        let source = @witnesses[element.arguments.fetch(1).to_s]
+        let source = @witnesses[element.arguments.fetch(1)]
         unless source
           return false
         end
@@ -304,14 +316,14 @@ module Parfe
       end
 
       # Writes the quantifier for the indexes that it is not written for yet
-      private def instantiate(universal :: Universal, indexes :: view Hash⟨frozen String, SMT::term⟩) → void
+      private def instantiate(universal :: Universal, indexes :: frozen Array⟨SMT::term⟩) → void
         modifies @count, @used, @origins, @pending, @defined
         let guard = universal.holds ? SMT.negation(universal.atom) : universal.atom
-        indexes.each do |key, index|
-          if @used.key?([universal, key]) || @count >= LIMIT
+        indexes.each do |index|
+          if @used.key?([universal, index]) || @count >= LIMIT
             next
           end
-          @used[[universal, key]] = true
+          @used[[universal, index]] = true
           @count += 1
           let within, matter = instance(universal.quantifier, universal.holds, index)
           add(SMT.disjunction([guard, SMT.negation(within), matter]), universal.quantifier.every?)
@@ -324,73 +336,79 @@ module Parfe
         let found = new Hash⟨[frozen String, Integer], bool⟩()
         @universals.each do |universal|
           if universal.quantifier.every?
-            collect_places(universal.quantifier.body, universal.quantifier.variable, found)
+            collect_places(universal.quantifier.body, universal.quantifier.variable, found, new Hash())
           end
         end
         found.dup
       end
 
-      private def collect_places(subject :: SMT::term, variable :: SMT::Name, found :: Hash⟨[frozen String, Integer], bool⟩) → void
-        modifies found
+      # `read` has the terms that are read, those with a variable
+      private def collect_places(subject :: SMT::term, variable :: SMT::Name, found :: Hash⟨[frozen String, Integer], bool⟩, read :: Hash⟨SMT::term, bool⟩) → void
+        modifies found, read
         decreases subject
         case subject
         when SMT::Apply
+          if !subject.bound || read.key?(subject)
+            return
+          end
+          read[subject] = true
           let named = subject.function != "=" && !subject.function.start_with?("is ")
           subject.arguments.each_with_index do |argument, index|
             if named && argument == variable
               found[[subject.function, index]] = true
             end
           end
-          subject.arguments.each { |argument| collect_places(argument, variable, found) }
+          subject.arguments.each { |argument| collect_places(argument, variable, found, read) }
         when SMT::Quantifier
-          collect_places(subject.body, variable, found)
+          collect_places(subject.body, variable, found, read)
         when SMT::Sum
-          collect_places(subject.body, variable, found)
+          collect_places(subject.body, variable, found, read)
         end
       end
 
       # The values that the assertions, and the bodies of the quantifiers, have in the places
       private def given_values(written :: view Array⟨SMT::term⟩, places :: view Hash⟨[frozen String, Integer], bool⟩) → fresh Array⟨Given⟩
-        let found = new Array⟨Given⟩()
+        let found = new Hash⟨Given, bool⟩()
         if places.empty?
-          return found
+          return found.keys
         end
-        let seen = new Hash⟨[frozen String, Integer, frozen String], bool⟩()
-        written.each { |assertion| collect_given(assertion, places, seen, found) }
-        @universals.each { |universal| collect_given(universal.quantifier.body, places, seen, found) }
-        found.dup
+        let read = new Hash⟨SMT::term, bool⟩()
+        written.each { |assertion| collect_given(assertion, places, found, read) }
+        @universals.each { |universal| collect_given(universal.quantifier.body, places, found, read) }
+        found.keys
       end
 
-      private def collect_given(subject :: SMT::term, places :: view Hash⟨[frozen String, Integer], bool⟩, seen :: Hash⟨[frozen String, Integer, frozen String], bool⟩, found :: Array⟨Given⟩) → void
-        modifies seen, found
+      # `read` has the terms that are read
+      private def collect_given(subject :: SMT::term, places :: view Hash⟨[frozen String, Integer], bool⟩, found :: Hash⟨Given, bool⟩, read :: Hash⟨SMT::term, bool⟩) → void
+        modifies found, read
         decreases subject
         case subject
         when SMT::Apply
+          if read.key?(subject)
+            return
+          end
+          read[subject] = true
           let function = subject.function
           subject.arguments.each_with_index do |argument, index|
             if places.key?([function, index]) && !SMT.bound?(argument)
-              let key = argument.to_s.freeze
-              unless seen.key?([function, index, key])
-                seen[[function, index, key]] = true
-                found << new Given(function: function, index: index, key: key, value: argument)
-              end
+              found[new Given(function: function, index: index, value: argument)] = true
             end
           end
-          subject.arguments.each { |argument| collect_given(argument, places, seen, found) }
+          subject.arguments.each { |argument| collect_given(argument, places, found, read) }
         when SMT::Quantifier
-          collect_given(subject.body, places, seen, found)
+          collect_given(subject.body, places, found, read)
         when SMT::Sum
-          collect_given(subject.body, places, seen, found)
+          collect_given(subject.body, places, found, read)
         end
       end
 
       # The values that a quantifier of every value is written for: those that the query has in the places of its variable,
       # and those that its body compares the variable with. Where the body has the variable in no place, as in the fields
       # of a value only, they are the members of the query.
-      private def values_of(quantifier :: SMT::Quantifier, given :: view Array⟨Given⟩, members :: view Hash⟨frozen String, SMT::term⟩) → fresh Hash⟨frozen String, SMT::term⟩
+      private def values_of(quantifier :: SMT::Quantifier, given :: view Array⟨Given⟩, members :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         let places = new Hash⟨[frozen String, Integer], bool⟩()
-        collect_places(quantifier.body, quantifier.variable, places)
-        let found = new Hash⟨frozen String, SMT::term⟩()
+        collect_places(quantifier.body, quantifier.variable, places, new Hash())
+        let found = new Hash⟨SMT::term, bool⟩()
         var looked = places.empty?
         places.each_key do |place|
           let function, _index = place
@@ -400,34 +418,38 @@ module Parfe
         end
         given.each do |value|
           if places.key?([value.function, value.index])
-            found[value.key] = value.value
+            found[value.value] = true
           end
         end
         if looked
-          members.each { |key, value| found[key] = value }
+          members.each { |value| found[value] = true }
         end
-        collect_equal(quantifier.body, quantifier.variable, found)
-        found.dup
+        collect_equal(quantifier.body, quantifier.variable, found, new Hash())
+        found.keys
       end
 
-      # The terms that the body compares the variable with
-      private def collect_equal(subject :: SMT::term, variable :: SMT::Name, found :: Hash⟨frozen String, SMT::term⟩) → void
-        modifies found
+      # The terms that the body compares the variable with. `read` has the terms that are read, those with a variable.
+      private def collect_equal(subject :: SMT::term, variable :: SMT::Name, found :: Hash⟨SMT::term, bool⟩, read :: Hash⟨SMT::term, bool⟩) → void
+        modifies found, read
         decreases subject
         case subject
         when SMT::Apply
+          if !subject.bound || read.key?(subject)
+            return
+          end
+          read[subject] = true
           if subject.function == "=" && subject.arguments.include?(variable)
             subject.arguments.each do |argument|
               if !SMT.bound?(argument)
-                found[argument.to_s.freeze] = argument
+                found[argument] = true
               end
             end
           end
-          subject.arguments.each { |argument| collect_equal(argument, variable, found) }
+          subject.arguments.each { |argument| collect_equal(argument, variable, found, read) }
         when SMT::Quantifier
-          collect_equal(subject.body, variable, found)
+          collect_equal(subject.body, variable, found, read)
         when SMT::Sum
-          collect_equal(subject.body, variable, found)
+          collect_equal(subject.body, variable, found, read)
         end
       end
 
@@ -446,46 +468,54 @@ module Parfe
           else
             SMT.truth
           end
-        let written = SMT.substituted(quantifier.body, quantifier.variable.name, index)
-        @origins.concat(written.origins)
-        let body = written.term
+        let origins = new Array⟨[SMT::term, SMT::term]⟩()
+        let body = SMT.substitute(quantifier.body, quantifier.variable.name, index, origins)
+        @origins.concat(origins)
         [within, holds ? body : SMT.negation(body)]
       end
 
-      # The values in the term that a set or a map is looked up with, or written with, by their terms
-      private def collect_members(subject :: SMT::term, found :: Hash⟨frozen String, SMT::term⟩) → void
-        modifies found
+      # The values in the term that a set or a map is looked up with, or written with. `read` has the terms that are read.
+      private def collect_members(subject :: SMT::term, found :: Hash⟨SMT::term, bool⟩, read :: Hash⟨SMT::term, bool⟩) → void
+        modifies found, read
         decreases subject
         unless subject.is_a?(SMT::Apply)
           return
         end
+        if read.key?(subject)
+          return
+        end
+        read[subject] = true
         let arguments = subject.arguments
         let key = arguments[1]
         if key && ((subject.function == "select" && arguments.size == 2) || (subject.function == "store" && arguments.size == 3))
-          found[key.to_s.freeze] = key
+          found[key] = true
         end
-        arguments.each { |argument| collect_members(argument, found) }
+        arguments.each { |argument| collect_members(argument, found, read) }
       end
 
-      # The indexes in the term, by their terms: of the elements it reads, and of the elements that its sequences are
-      # written with
-      private def collect_indexes(subject :: SMT::term, found :: Hash⟨frozen String, SMT::term⟩) → void
-        modifies found
+      # The indexes in the term: of the elements it reads, and of the elements that its sequences are written with.
+      # `read` has the terms that are read.
+      private def collect_indexes(subject :: SMT::term, found :: Hash⟨SMT::term, bool⟩, read :: Hash⟨SMT::term, bool⟩) → void
+        modifies found, read
         decreases subject
         case subject
         when SMT::Sum
-          collect_indexes(subject.sequence, found)
-          collect_indexes(subject.body, found)
+          collect_indexes(subject.sequence, found, read)
+          collect_indexes(subject.body, found, read)
         when SMT::Apply
+          if read.key?(subject)
+            return
+          end
+          read[subject] = true
           let arguments = subject.arguments
           case subject.function
           when "seq.nth"
             let index = arguments[1]
             if index
-              found[index.to_s.freeze] = index
+              found[index] = true
             end
           when "seq.unit"
-            found["0"] = SMT.number(0)
+            found[SMT.number(0)] = true
           when "seq.++"
             var count = 0
             let lengths = new Array⟨SMT::term⟩()
@@ -501,14 +531,14 @@ module Parfe
                   else
                     SMT.apply("+", parts)
                   end
-                found[offset.to_s.freeze] = offset
+                found[offset] = true
                 count += 1
               else
                 lengths << SMT.apply("seq.len", [argument])
               end
             end
           end
-          arguments.each { |argument| collect_indexes(argument, found) }
+          arguments.each { |argument| collect_indexes(argument, found, read) }
         end
       end
     end

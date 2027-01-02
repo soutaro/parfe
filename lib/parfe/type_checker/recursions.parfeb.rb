@@ -72,8 +72,8 @@ module Parfe
       end
 
       # The assertions with what the functions are of their calls, and the elements `(seq.nth s i)` that were written
-      # for the ones of the terms, as pairs of the two terms in SMT-LIB: the new one and the one it is written for.
-      # `defined` has the calls whose terms are written, by their texts, `whole` is whether no call is left without its
+      # for the ones of the terms, as pairs of the two terms: the new one and the one it is written for. `defined` has
+      # the calls whose terms are written, `whole` is whether no call is left without its
       # term because of the rounds, and `left` is whether the assertions have calls that the goal does not have, which
       # are left without their terms.
       ::Parfe::TypeChecker::Recursions::Expanded = ::Data.define(:assertions, :origins, :defined, :whole, :left); class ::Parfe::TypeChecker::Recursions::Expanded; def initialize(assertions:, origins:, defined:, whole:, left:) = super(assertions: assertions.freeze, origins: origins.freeze, defined: defined.freeze, whole: whole, left: left)
@@ -85,8 +85,13 @@ module Parfe
 
       end
 
-      # What `unfold` writes of a term: the facts, the calls whose terms they have, by their texts, and the elements
-      # that they write, as `Expanded` has them
+      # A term with the arguments for the parameters, with the elements `(seq.nth s i)` that are written so, as
+      # `SMT.substitute` gives them
+      ::Parfe::TypeChecker::Recursions::Substituted = ::Data.define(:term, :origins); class ::Parfe::TypeChecker::Recursions::Substituted; def initialize(term:, origins:) = super(term: term, origins: origins.freeze)
+      end
+
+      # What `unfold` writes of a term: the facts, the calls whose terms they have, and the elements that they
+      # write, as `Expanded` has them
       ::Parfe::TypeChecker::Recursions::Unfolded = ::Data.define(:facts, :defined, :origins); class ::Parfe::TypeChecker::Recursions::Unfolded; def initialize(facts:, defined:, origins:) = super(facts: facts.freeze, defined: defined.freeze, origins: origins.freeze)
 
 
@@ -113,7 +118,7 @@ module Parfe
 
       # The names of the functions of the measures of a group that is defined, by the names of the measures
       def group(templates)
-        (@groups[::Parfe::TypeChecker::Recursions.key(templates)]).freeze
+        (@groups[templates.dup.freeze]).freeze
       end
 
       # The names that the functions of the measures of the group that is defined next have, by their placeholders
@@ -132,7 +137,7 @@ module Parfe
       # names of the group for the functions of the comprehensions, which the terms of the functions are written with.
       def define(templates, renamed)
 
-        key = ::Parfe::TypeChecker::Recursions.key(templates)
+        key = templates.dup.freeze
         found = @groups[key]
         if found
           return (found).freeze
@@ -150,13 +155,6 @@ module Parfe
         defined = named.freeze
         @groups[key] = defined
         (defined).freeze
-      end
-
-      # The templates of a group as a text, which names the group
-      def self.key(templates)
-        (templates.map do |template|
-          "#{template.measure.join("::".freeze)} #{template.parameters.join(" ".freeze)} #{template.body} #{(template.decreases || ([].freeze)).join(" ".freeze)} #{template.link}"
-        end.join("\n".freeze).freeze).freeze
       end
 
       def function(name)
@@ -183,8 +181,7 @@ module Parfe
           unfolded = ::Array.new()
           pending.each do |entry|
             calls_of(entry.term).each do |call|
-              key = call.to_s.freeze
-              if defined.key?(key) || defined.size >= ::Parfe::TypeChecker::Recursions::LIMIT || ending.include?(call.function)
+              if defined.key?(call) || defined.size >= ::Parfe::TypeChecker::Recursions::LIMIT || ending.include?(call.function)
                 next
               end
               numbers = (numbers(call)).freeze
@@ -194,7 +191,7 @@ module Parfe
                 whole = false
                 next
               end
-              defined[key] = true
+              defined[call] = true
               definition = definition(call)
               origins.concat(definition.origins)
               unfolded << ::Parfe::TypeChecker::Recursions::Pending.new(term: definition.term, numbers: computed)
@@ -209,7 +206,7 @@ module Parfe
           pending = unfolded.dup.freeze
           round += 1
         end
-        left = !goal.nil? && assertions.any? { |assertion| calls_of(assertion).any? { |call| !defined.key?(call.to_s) && !ending.include?(call.function) } }
+        left = !goal.nil? && assertions.any? { |assertion| calls_of(assertion).any? { |call| !defined.key?(call) && !ending.include?(call.function) } }
         ::Parfe::TypeChecker::Recursions::Expanded.new(assertions: written + taller(written), origins: origins.dup, defined: defined.dup, whole: whole && !left, left: left)
       end
 
@@ -224,11 +221,10 @@ module Parfe
         added = ::Hash.new()
         origins = ::Array.new()
         calls_of(term).each do |call|
-          key = call.to_s.freeze
-          if defined.key?(key) || added.key?(key) || defined.size + added.size >= ::Parfe::TypeChecker::Recursions::LIMIT || ending.include?(call.function)
+          if defined.key?(call) || added.key?(call) || defined.size + added.size >= ::Parfe::TypeChecker::Recursions::LIMIT || ending.include?(call.function)
             next
           end
-          added[key] = true
+          added[call] = true
           function = @functions.fetch(call.function)
           unless function.choosing && chosen
             definition = definition(call)
@@ -264,15 +260,7 @@ module Parfe
       private def taller(assertions)
         calls = ::Array.new()
         assertions.each { |assertion| calls.concat(calls_of(assertion)) }
-        seen = ::Hash.new()
-        derivations = ::Array.new()
-        calls.each do |call|
-          key = call.to_s.freeze
-          if !seen.key?(key) && @functions.fetch(call.function).link
-            seen[key] = true
-            derivations << call
-          end
-        end
+        derivations = calls.uniq.select { |call| !@functions.fetch(call.function).link.nil? }
         facts = ::Array.new()
         derivations.each do |lower|
           derivations.each do |higher|
@@ -314,7 +302,7 @@ module Parfe
         values = ::Array.new()
         all = true
         decreasing.each do |term|
-          computed = compute(::Parfe::TypeChecker::Recursions.substituted(term, found.parameters, call.arguments).term)
+          computed = compute(::Parfe::TypeChecker::Recursions.substituted(term, found.parameters, call.arguments).term, ::Hash.new())
           if computed.is_a?(::Parfe::TypeChecker::SMT::Number)
             values << computed.value
           else
@@ -339,26 +327,24 @@ module Parfe
         false
       end
 
-      # The term with the arguments for the parameters, one after another, as `SMT.substituted` writes each
+      # The term with the arguments for the parameters, one after another, as `SMT.substitute` writes each
       def self.substituted(body, parameters, arguments)
         term = body
         origins = ::Array.new()
         index = 0
         while index < parameters.size && index < arguments.size
 
-          written = ::Parfe::TypeChecker::SMT.substituted(term, parameters.fetch(index), arguments.fetch(index))
-          origins.concat(written.origins)
-          term = written.term
+          term = ::Parfe::TypeChecker::SMT.substitute(term, parameters.fetch(index), arguments.fetch(index), origins)
           index += 1
         end
-        ::Parfe::TypeChecker::SMT::Substituted.new(term: term, origins: origins)
+        ::Parfe::TypeChecker::Recursions::Substituted.new(term: term, origins: origins.dup)
       end
 
       # What the function is of the arguments of the call: its term, with what it computes of the literals
       private def definition(call)
         found = @functions.fetch(call.function)
         written = ::Parfe::TypeChecker::Recursions.substituted(found.body, found.parameters, call.arguments)
-        ::Parfe::TypeChecker::SMT::Substituted.new(term: ::Parfe::TypeChecker::SMT.equality(call, compute(written.term)), origins: written.origins)
+        ::Parfe::TypeChecker::Recursions::Substituted.new(term: ::Parfe::TypeChecker::SMT.equality(call, compute(written.term, ::Hash.new())), origins: written.origins)
       end
 
       # The constants that are distinct values, with those of the symbols, whose names begin with `v.:`
@@ -508,13 +494,25 @@ module Parfe
       # The term with what it computes of the literals: the numbers of the integers, `+`, `-`, `*`, and the comparisons
       # of numbers, `=` of literals, `¬`, `∧`, `∨`, the branch of `ite` whose condition is a literal, the size, the
       # elements, the parts, and the joining of sequences that are written with their elements, and the joining, the
-      # size, and the digits of texts
-      private def compute(subject)
+      # size, and the digits of texts. `computed` has the terms that are computed.
+      private def compute(subject, computed)
+
 
         unless subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
           return subject
         end
-        arguments = subject.arguments.map { |argument| compute(argument) }
+        found = computed[subject]
+        if found
+          return found
+        end
+        arguments = subject.arguments.map { |argument| compute(argument, computed) }
+        made = compute_applied(subject, arguments)
+        computed[subject] = made
+        made
+      end
+
+      # The application with the arguments, which are computed
+      private def compute_applied(subject, arguments); arguments.freeze
         numbers = numbers_of(arguments)
         case subject.function
         when "ite".freeze
@@ -625,17 +623,28 @@ module Parfe
         when "or".freeze
           return ::Parfe::TypeChecker::SMT.disjunction(arguments)
         end
-        ::Parfe::TypeChecker::SMT.apply(subject.function, arguments)
+        ::Parfe::TypeChecker::SMT.same_terms?(arguments, subject.arguments) ? subject : ::Parfe::TypeChecker::SMT.apply(subject.function, arguments)
       end
 
-      # The calls of the functions in the term, without those of the variables of a quantifier or a sum, each after
-      # the calls in its arguments
+      # The calls of the functions in the term, each once, without those of the variables of a quantifier or a sum, each
+      # after the calls in its arguments
       private def calls_of(subject)
-
         calls = ::Array.new()
+        collect_calls(subject, calls, ::Hash.new())
+        calls.dup
+      end
+
+      # `read` has the applications that are read
+      private def collect_calls(subject, calls, read)
+
+
         case subject
         when ::Parfe::TypeChecker::SMT::Apply
-          subject.arguments.each { |argument| calls.concat(calls_of(argument)) }
+          if read.key?(subject)
+            return
+          end
+          read[subject] = true
+          subject.arguments.each { |argument| collect_calls(argument, calls, read) }
           if @functions.key?(subject.function) && !bound?(subject)
             calls << subject
           end
@@ -644,20 +653,19 @@ module Parfe
           high = subject.high
           set = subject.set
           if low
-            calls.concat(calls_of(low))
+            collect_calls(low, calls, read)
           end
           if high
-            calls.concat(calls_of(high))
+            collect_calls(high, calls, read)
           end
           if set
-            calls.concat(calls_of(set))
+            collect_calls(set, calls, read)
           end
-          calls.concat(calls_of(subject.body))
+          collect_calls(subject.body, calls, read)
         when ::Parfe::TypeChecker::SMT::Sum
-          calls.concat(calls_of(subject.sequence))
-          calls.concat(calls_of(subject.body))
+          collect_calls(subject.sequence, calls, read)
+          collect_calls(subject.body, calls, read)
         end
-        calls
       end
 
       # Whether the term has a variable of a quantifier, of a sum, or of the terms of the functions, whose names begin
@@ -669,22 +677,34 @@ module Parfe
       # The term with the calls of the functions made calls of the ones that `names` has for them, of the height and the
       # same arguments
       def self.lowered(subject, names, height)
+        lowered_in(subject, names, height, ::Hash.new())
+      end
+
+      # `written` has the terms that are written so, by the terms
+      private_class_method def self.lowered_in(subject, names, height, written)
+
 
         case subject
         when ::Parfe::TypeChecker::SMT::Apply
-          arguments = subject.arguments.map { |argument| lowered(argument, names, height) }
+          found = written[subject]
+          if found
+            return found
+          end
+          arguments = subject.arguments.map { |argument| lowered_in(argument, names, height, written) }
           name = names[subject.function]
-          name ? ::Parfe::TypeChecker::SMT.apply(name, [height].freeze + arguments) : ::Parfe::TypeChecker::SMT.apply(subject.function, arguments)
+          made = name ? ::Parfe::TypeChecker::SMT.apply(name, [height].freeze + arguments) : ::Parfe::TypeChecker::SMT.apply(subject.function, arguments)
+          written[subject] = made
+          made
         when ::Parfe::TypeChecker::SMT::Quantifier
           low = subject.low
           high = subject.high
           set = subject.set
           subject.with(
-            low: low ? lowered(low, names, height) : nil, high: high ? lowered(high, names, height) : nil,
-            set: set ? lowered(set, names, height) : nil, body: lowered(subject.body, names, height)
+            low: low ? lowered_in(low, names, height, written) : nil, high: high ? lowered_in(high, names, height, written) : nil,
+            set: set ? lowered_in(set, names, height, written) : nil, body: lowered_in(subject.body, names, height, written)
           )
         when ::Parfe::TypeChecker::SMT::Sum
-          subject.with(sequence: lowered(subject.sequence, names, height), body: lowered(subject.body, names, height))
+          subject.with(sequence: lowered_in(subject.sequence, names, height, written), body: lowered_in(subject.body, names, height, written))
         else
           subject
         end
@@ -692,20 +712,32 @@ module Parfe
 
       # The term with the names of the functions for the placeholders
       def self.rename(subject, names)
+        rename_in(subject, names, ::Hash.new())
+      end
+
+      # `written` has the terms that are written so, by the terms
+      private_class_method def self.rename_in(subject, names, written)
+
 
         case subject
         when ::Parfe::TypeChecker::SMT::Apply
-          ::Parfe::TypeChecker::SMT.apply(names[subject.function] || subject.function, subject.arguments.map { |argument| rename(argument, names) })
+          found = written[subject]
+          if found
+            return found
+          end
+          made = ::Parfe::TypeChecker::SMT.apply(names[subject.function] || subject.function, subject.arguments.map { |argument| rename_in(argument, names, written) })
+          written[subject] = made
+          made
         when ::Parfe::TypeChecker::SMT::Quantifier
           low = subject.low
           high = subject.high
           set = subject.set
           subject.with(
-            low: low ? rename(low, names) : nil, high: high ? rename(high, names) : nil, set: set ? rename(set, names) : nil,
-            body: rename(subject.body, names)
+            low: low ? rename_in(low, names, written) : nil, high: high ? rename_in(high, names, written) : nil, set: set ? rename_in(set, names, written) : nil,
+            body: rename_in(subject.body, names, written)
           )
         when ::Parfe::TypeChecker::SMT::Sum
-          subject.with(sequence: rename(subject.sequence, names), body: rename(subject.body, names))
+          subject.with(sequence: rename_in(subject.sequence, names, written), body: rename_in(subject.body, names, written))
         else
           subject
         end
