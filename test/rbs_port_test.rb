@@ -1759,6 +1759,289 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  def test_ancestors_of_declarations
+    assert_equal <<~OUTPUT, run_port(<<~'RUBY')
+      ::List [:A, :B]
+      super: ::Base[Array[A]] (super)
+      self_types: nil
+      included_modules: ::Enumerable[B] (include), ::Sorted[A] (include)
+      included_interfaces: ::_Each[A] (include)
+      prepended_modules: ::Loud (prepend)
+      extended_modules: nil
+      extended_interfaces: nil
+      ---
+      ::List nil
+      super: singleton(::Base)
+      self_types: nil
+      included_modules: nil
+      included_interfaces: nil
+      prepended_modules: nil
+      extended_modules: ::Loud (extend)
+      extended_interfaces: ::_Each[Integer] (extend)
+      ---
+      ::Enumerable [:E]
+      super: nil
+      self_types: ::_Each[E] (self), singleton(::Loud) (singletonself), ::Base[E] (self)
+      included_modules: ::Comparable (include)
+      included_interfaces:
+      prepended_modules:
+      extended_modules: nil
+      extended_interfaces: nil
+      ---
+      ::Loud [] ::Object
+      ::Loud ::Module (super)
+      ::BasicObject nil
+      ::BasicObject ::Class (super)
+      ::_Sized [] ::_Each[Integer] (include)
+      true
+      RBS::NoSuperclassFoundError: a.rbs:42:0...43:3: Could not find super class: Nothing
+      RBS::InheritModuleError: a.rbs:44:17...44:21: Cannot inherit a module: ::Loud
+      RBS::SuperclassMismatchError: a.rbs:46:0...47:3: Superclass mismatch: ::Twice
+      RBS::GenericParameterMismatchError: a.rbs:52:0...53:3: Generic parameters mismatch: ::Uneven
+      RBS::MixinClassError: a.rbs:55:2...55:23: Cannot include a class `::Base` in the definition of `::MixesClass`
+      RBS::NoMixinFoundError: a.rbs:58:2...58:17: Could not find mixin: Nothing
+      RBS::NoSelfTypeFoundError: a.rbs:60:15...60:22: Could not find self type: Nothing
+      RBS::InvalidTypeApplicationError: a.rbs:62:14...62:18: ::Base expects parameters [T], but given args []
+      RuntimeError: Unknown name for one_instance_ancestors: ::Nothing
+    OUTPUT
+      require "rbs"
+
+      env = RBS::Environment.new
+      buffer = RBS::Buffer.new(name: "a.rbs", content: <<~RBS)
+        class BasicObject
+        end
+        module Kernel : BasicObject
+        end
+        class Object < BasicObject
+          include Kernel
+        end
+        class Module
+        end
+        class Class < Module
+        end
+        interface _Each[T]
+        end
+        interface _Sized
+          include _Each[Integer]
+        end
+        module Comparable
+        end
+        module Loud
+        end
+        module Noisy = Loud
+        class Base[T]
+        end
+        class Parent = Base
+        module Enumerable[E] : _Each[E], singleton(Noisy)
+          include Comparable
+        end
+        module Enumerable[E] : Parent[E]
+        end
+        module Sorted[E]
+        end
+        class List[A, B] < Parent[Array[A]]
+          include Enumerable[B]
+          include _Each[A]
+          prepend Noisy
+          extend Loud
+          extend _Each[Integer]
+        end
+        class List[X, Y]
+          include Sorted[X]
+        end
+        class NoSuper < Nothing
+        end
+        class OfModule < Loud
+        end
+        class Twice < Base[Integer]
+        end
+        class Twice < Base[String]
+        end
+        class Uneven[T]
+        end
+        class Uneven
+        end
+        class MixesClass
+          include Base[Integer]
+        end
+        class MixesNothing
+          include Nothing
+        end
+        module Needs : Nothing
+        end
+        class Wrong < Base
+        end
+      RBS
+      _, directives, declarations = RBS::Parser.parse_signature(buffer)
+      env.add_source(RBS::Source::RBS.new(buffer, directives, declarations))
+      builder = RBS::DefinitionBuilder::AncestorBuilder.new(env: env.resolve_type_names)
+      name = ->(text) { RBS::TypeName.parse(text) }
+      one = ->(a) do
+        source =
+          case a.source
+          when nil then ""
+          when :super then " (super)"
+          else " (#{a.source.class.name[/\w+\z/].downcase})"
+          end
+        (a.is_a?(RBS::Definition::Ancestor::Instance) ? "#{a.name}#{"[#{a.args.join(", ")}]" unless a.args.empty?}" : "singleton(#{a.name})") + source
+      end
+      list = ->(ancestors) { ancestors ? ancestors.map(&one).join(", ") : "nil" }
+      show = ->(said) do
+        puts "#{said.type_name} #{said.params.inspect}"
+        puts "super: #{said.super_class ? one.(said.super_class) : "nil"}"
+        %i[self_types included_modules included_interfaces prepended_modules extended_modules extended_interfaces].each do |field|
+          puts "#{field}: #{list.(said.public_send(field))}".rstrip
+        end
+      end
+
+      show.(builder.one_instance_ancestors(name.("::List")))
+      puts "---"
+      show.(builder.one_singleton_ancestors(name.("::List")))
+      puts "---"
+      show.(builder.one_instance_ancestors(name.("::Enumerable")))
+      puts "---"
+      loud = builder.one_instance_ancestors(name.("::Noisy"))
+      puts "#{loud.type_name} #{loud.params} #{list.(loud.self_types)}"
+      puts "#{loud.type_name} #{one.(builder.one_singleton_ancestors(name.("::Loud")).super_class)}"
+      puts "::BasicObject #{builder.one_instance_ancestors(name.("::BasicObject")).super_class.inspect}"
+      puts "::BasicObject #{one.(builder.one_singleton_ancestors(name.("::BasicObject")).super_class)}"
+      sized = builder.one_interface_ancestors(name.("::_Sized"))
+      puts "#{sized.type_name} #{sized.params} #{list.(sized.included_interfaces)}"
+      puts builder.one_instance_ancestors(name.("::Noisy")).equal?(loud)
+      %w[::NoSuper ::OfModule ::Twice ::Uneven ::MixesClass ::MixesNothing ::Needs ::Wrong ::Nothing].each do |text|
+        builder.one_instance_ancestors(name.(text))
+      rescue => error
+        puts "#{error.class}: #{error.message}"
+      end
+    RUBY
+  end
+
+  def test_sorter
+    assert_equal <<~OUTPUT, run_port(<<~'RUBY')
+      class Shop
+        type id = Integer
+        VERSION: String
+        class Item
+          def price: () -> Integer
+
+          private
+
+          def cost: () -> Integer
+          def name: () -> String
+        end
+        interface _Named
+          def id: () -> Integer
+
+          alias label name
+
+          def name: () -> String
+        end
+        include Comparable
+        include _Named
+        prepend Logged
+        extend Finders
+        @@count: Integer
+        self.@default: Shop?
+        @stock: Integer
+        def self?.parse: (String) -> Shop
+        attr_accessor self.default: Shop?
+        def self.new: (String) -> instance
+
+        def self.open: () -> Shop
+        private def self.build: () -> Shop
+
+        attr_reader name: String
+        def initialize: (String name) -> void
+        def close: () -> void
+
+        def open: () -> void
+
+        alias shut close
+
+        private
+
+        attr_writer name: String
+        attr_reader stock: Integer
+        def count: () -> Integer
+
+        class Clerk = Object
+      end
+
+      type global = String
+      true
+      Opening Writing Opening Writing
+      parse:nil new:nil open:nil build::private initialize:nil close:nil open:nil count:nil
+      true
+      true
+    OUTPUT
+      require "rbs"
+      require "rbs/sorter"
+      require "stringio"
+      require "tmpdir"
+
+      source = <<~RBS
+        class Shop
+          def close: () -> void
+          private
+          def count: () -> Integer
+          attr_reader stock: Integer
+          public def open: () -> void
+          def initialize: (String name) -> void
+          public
+          alias shut close
+          def self.new: (String) -> instance
+          private def self.build: () -> Shop
+          def self.open: () -> Shop
+          attr_accessor self.default: Shop?
+          private attr_writer name: String
+          attr_reader name: String
+          def self?.parse: (String) -> Shop
+          @stock: Integer
+          self.@default: Shop?
+          @@count: Integer
+          extend Finders
+          include Comparable
+          include _Named
+          prepend Logged
+          class Item
+            def price: () -> Integer
+            private
+            def cost: () -> Integer
+            def name: () -> String
+          end
+          interface _Named
+            def name: () -> String
+            alias label name
+            def id: () -> Integer
+          end
+          VERSION: String
+          type id = Integer
+          class Clerk = Object
+        end
+
+        type global = String
+      RBS
+      out = StringIO.new
+      Dir.mktmpdir do |dir|
+        path = Pathname(dir) + "shop.rbs"
+        path.write(source)
+        RBS::Sorter.new(path, stdout: out).run
+        puts path.read
+        first = path.read
+        RBS::Sorter.new(path, stdout: out).run
+        puts path.read == first
+      end
+      puts out.string.lines.map { |line| line[/\A\w+/] }.join(" ")
+
+      _, _, declarations = RBS::Parser.parse_signature(RBS::Buffer.new(name: "shop.rbs", content: source))
+      sorter = RBS::Sorter.new(Pathname("shop.rbs"))
+      shop = sorter.sort_decl(declarations[0])
+      puts shop.members.grep(RBS::AST::Members::MethodDefinition).map { |m| "#{m.name}:#{m.visibility.inspect}" }.join(" ")
+      puts sorter.sort_decl(declarations[1]).equal?(declarations[1])
+      puts RBS::Sorter.include?(RBS::AST)
+    RUBY
+  end
+
   private
 
   def run_parfe(command)

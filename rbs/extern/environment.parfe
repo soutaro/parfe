@@ -103,13 +103,30 @@ extern
         # The declarations of a file of Ruby, which have no type parameters. The proofs take them not to change.
         module Declarations
           class ClassDecl
+            # The class that a class inherits, with its type arguments
             class SuperClass
+              model name :: TypeName
+              model args :: seq⟨Types::t⟩
+
+              def name → TypeName
+                ensures result = name
+
+              def args → view Array⟨Types::t⟩
+                ensures result->elements = args
+
+              def location → Location
             end
 
             model super_class :: SuperClass?
+            model members :: seq⟨Members::Base⟩
 
             def super_class → SuperClass?
               ensures result = super_class
+
+            def location → Location
+
+            def members → view Array⟨Members::Base⟩
+              ensures result->elements = members
 
             def type_params → frozen Array⟨TypeParam⟩
               ensures result->elements = []
@@ -117,9 +134,13 @@ extern
 
           class ModuleDecl
             model self_types :: seq⟨AST::Declarations::Module::Self⟩
+            model members :: seq⟨Members::Base⟩
 
             def self_types → frozen Array⟨AST::Declarations::Module::Self⟩
               ensures result->elements = self_types
+
+            def members → view Array⟨Members::Base⟩
+              ensures result->elements = members
 
             def type_params → frozen Array⟨TypeParam⟩
               ensures result->elements = []
@@ -136,6 +157,35 @@ extern
               ensures result = old_name
 
             def annotation → Annotations::ClassAliasAnnotation | Annotations::ModuleAliasAnnotation
+          end
+        end
+
+        # The members of a class or a module of a file of Ruby. Those that mix a module in have its name, and the type
+        # arguments that an annotation writes.
+        module Members
+          class Base
+          end
+
+          class MixinMember < Base
+            model module_name :: TypeName
+            model type_args :: seq⟨Types::t⟩
+
+            def module_name → TypeName
+              ensures result = module_name
+
+            def type_args → view Array⟨Types::t⟩
+              ensures result->elements = type_args
+
+            def location → Location
+          end
+
+          class IncludeMember < MixinMember
+          end
+
+          class ExtendMember < MixinMember
+          end
+
+          class PrependMember < MixinMember
           end
         end
 

@@ -26,16 +26,60 @@ module Parfe
       # a query has in many places, each of which is the same term wherever it is: `digest`, the hash of the function
       # and of the arguments, is computed where it is made, and is compared first, so that a hash finds it without
       # reading the terms in it.
-      ::Parfe::TypeChecker::SMT::Apply = ::Data.define(:digest, :function, :arguments); class ::Parfe::TypeChecker::SMT::Apply; def initialize(digest:, function:, arguments:) = super(digest: digest, function: function.freeze, arguments: arguments.freeze)
+      #
+      # A term is a graph: the argument of a measure is one object in all the places where its term has it, so a term of
+      # a few hundred applications can have more places for them than can be walked, and be written with more characters
+      # than can be kept. So what reads a term reads an application once, and not where it is again: a walk takes a
+      # table of those that it has read, and a table of terms is by the terms, and not by what they are written with.
+      # `bound` is whether it has a variable, `quantified` whether it has a quantifier, and `summed` whether it has a
+      # sum, which are computed where it is made too.
+      ::Parfe::TypeChecker::SMT::Apply = ::Data.define(:digest, :function, :arguments, :bound, :quantified, :summed); class ::Parfe::TypeChecker::SMT::Apply; def initialize(digest:, function:, arguments:, bound:, quantified:, summed:) = super(digest: digest, function: function.freeze, arguments: arguments.freeze, bound: bound, quantified: quantified, summed: summed)
+
+
+
+
+
+
+
 
 
         def self.of(function, arguments); function.freeze; arguments.freeze
           digest = [function.hash, arguments.map { |argument| argument.hash }.hash].freeze.hash
-          ::Parfe::TypeChecker::SMT::Apply.new(digest: digest, function: function, arguments: arguments)
+          bound = false
+          quantified = false
+          summed = false
+          arguments.each do |argument|
+            if argument.is_a?(::Parfe::TypeChecker::SMT::Apply)
+              bound ||= argument.bound
+              quantified ||= argument.quantified
+              summed ||= argument.summed
+            elsif argument.is_a?(::Parfe::TypeChecker::SMT::Name)
+              bound ||= argument.name.start_with?("?".freeze)
+            elsif argument.is_a?(::Parfe::TypeChecker::SMT::Quantifier) || argument.is_a?(::Parfe::TypeChecker::SMT::Sum)
+              bound ||= ::Parfe::TypeChecker::SMT.bound?(argument)
+              quantified ||= ::Parfe::TypeChecker::SMT.quantified?(argument)
+              summed ||= ::Parfe::TypeChecker::SMT.summed?(argument)
+            end
+          end
+          ::Parfe::TypeChecker::SMT::Apply.new(digest: digest, function: function, arguments: arguments, bound: bound, quantified: quantified, summed: summed)
         end
 
         def hash
           digest
+        end
+
+        def ==(other)
+          case other
+          when ::Parfe::TypeChecker::SMT::Apply
+            equal?(other) || (digest == other.digest && function == other.function &&
+              (::Parfe::TypeChecker::SMT.same_terms?(arguments, other.arguments) || ::Parfe::TypeChecker::SMT.same?(self, other, ::Hash.new())))
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
         end
 
         def to_s
@@ -91,6 +135,72 @@ module Parfe
         def to_s
           ::Parfe::TypeChecker::SMT.text_of_term(self)
         end
+      end
+
+      # Whether the two are written the same. `read` has the applications that are found to be, by their digests, each
+      # with the one of the other term: two terms that are made apart have the same applications in many places. It walks
+      # the terms to their ends, which is not proved, as a hash is taken to call `eql?` of every class, which calls it.
+      def self.same?(left, right, read)
+
+
+        case left
+        when nil
+          right.nil?
+        when ::Parfe::TypeChecker::SMT::Name
+          right.is_a?(::Parfe::TypeChecker::SMT::Name) && left.name == right.name
+        when ::Parfe::TypeChecker::SMT::Number
+          right.is_a?(::Parfe::TypeChecker::SMT::Number) && left.value == right.value
+        when ::Parfe::TypeChecker::SMT::Characters
+          right.is_a?(::Parfe::TypeChecker::SMT::Characters) && left.value == right.value
+        when ::Parfe::TypeChecker::SMT::Quantifier
+          right.is_a?(::Parfe::TypeChecker::SMT::Quantifier) && left.kind == right.kind && left.variable.name == right.variable.name &&
+            same?(left.low, right.low, read) && same?(left.high, right.high, read) && same?(left.set, right.set, read) &&
+            same?(left.body, right.body, read)
+        when ::Parfe::TypeChecker::SMT::Sum
+          right.is_a?(::Parfe::TypeChecker::SMT::Sum) && left.variable.name == right.variable.name && same?(left.sequence, right.sequence, read) &&
+            same?(left.body, right.body, read)
+        when ::Parfe::TypeChecker::SMT::Apply
+          if left.equal?(right)
+            return true
+          end
+          unless right.is_a?(::Parfe::TypeChecker::SMT::Apply) && left.digest == right.digest && left.function == right.function && left.arguments.size == right.arguments.size
+            return false
+          end
+          known = read[left.digest]
+          if known
+            first, second = known
+            if first.equal?(left) && second.equal?(right)
+              return true
+            end
+          end
+          index = 0
+          nested = false
+          left.arguments.each do |argument|
+            unless same?(argument, right.arguments[index], read)
+              return false
+            end
+            nested ||= argument.is_a?(::Parfe::TypeChecker::SMT::Apply)
+            index += 1
+          end
+          read[left.digest] = [left, right].freeze if nested
+          true
+        end
+      end
+
+      # Whether the terms are the objects of the others
+      def self.same_terms?(terms, others)
+        unless terms.size == others.size
+          return false
+        end
+        index = 0
+        while index < terms.size
+
+          unless terms.fetch(index).equal?(others.fetch(index))
+            return false
+          end
+          index += 1
+        end
+        true
       end
 
       # The text of the term in SMT-LIB: the text of an application has the texts of its arguments. A quantifier and a
@@ -440,58 +550,17 @@ module Parfe
       # The names in the term
       def self.names(subject, found)
 
-
-        case subject
-        when ::Parfe::TypeChecker::SMT::Name
-          found[subject.name] = true
-        when ::Parfe::TypeChecker::SMT::Apply
-          subject.arguments.each { |argument| names(argument, found) }
-        when ::Parfe::TypeChecker::SMT::Quantifier
-          low = subject.low
-          high = subject.high
-          set = subject.set
-          if low
-            names(low, found)
-          end
-          if high
-            names(high, found)
-          end
-          if set
-            names(set, found)
-          end
-          names(subject.body, found)
-        when ::Parfe::TypeChecker::SMT::Sum
-          names(subject.sequence, found)
-          names(subject.body, found)
-        end
+        survey = ::Parfe::TypeChecker::SMT::Survey.new()
+        survey.add(subject)
+        survey.names.each_key { |name| found[name] = true }
       end
 
       # The functions in the term
       def self.functions(subject, found)
 
-
-        case subject
-        when ::Parfe::TypeChecker::SMT::Apply
-          found[subject.function] = true
-          subject.arguments.each { |argument| functions(argument, found) }
-        when ::Parfe::TypeChecker::SMT::Quantifier
-          low = subject.low
-          high = subject.high
-          set = subject.set
-          if low
-            functions(low, found)
-          end
-          if high
-            functions(high, found)
-          end
-          if set
-            functions(set, found)
-          end
-          functions(subject.body, found)
-        when ::Parfe::TypeChecker::SMT::Sum
-          functions(subject.sequence, found)
-          functions(subject.body, found)
-        end
+        survey = ::Parfe::TypeChecker::SMT::Survey.new()
+        survey.add(subject)
+        survey.functions.each_key { |function| found[function] = true }
       end
 
       # Whether the term has a variable of a quantifier, of a sum, or of the term of a function, whose names begin with
@@ -502,7 +571,7 @@ module Parfe
         when ::Parfe::TypeChecker::SMT::Name
           subject.name.start_with?("?".freeze)
         when ::Parfe::TypeChecker::SMT::Apply
-          subject.arguments.any? { |argument| bound?(argument) }
+          subject.bound
         when ::Parfe::TypeChecker::SMT::Quantifier
           low = subject.low
           high = subject.high
@@ -515,35 +584,6 @@ module Parfe
         end
       end
 
-      # The functions in the term, as `functions` finds them, once or more
-      def self.function_list(subject)
-
-        found = ::Array.new()
-        case subject
-        when ::Parfe::TypeChecker::SMT::Apply
-          found << subject.function
-          subject.arguments.each { |argument| found.concat(function_list(argument)) }
-        when ::Parfe::TypeChecker::SMT::Quantifier
-          low = subject.low
-          high = subject.high
-          set = subject.set
-          if low
-            found.concat(function_list(low))
-          end
-          if high
-            found.concat(function_list(high))
-          end
-          if set
-            found.concat(function_list(set))
-          end
-          found.concat(function_list(subject.body))
-        when ::Parfe::TypeChecker::SMT::Sum
-          found.concat(function_list(subject.sequence))
-          found.concat(function_list(subject.body))
-        end
-        found
-      end
-
       # Whether the term has a quantifier
       def self.quantified?(subject)
 
@@ -551,7 +591,7 @@ module Parfe
         when ::Parfe::TypeChecker::SMT::Quantifier
           true
         when ::Parfe::TypeChecker::SMT::Apply
-          subject.arguments.any? { |argument| quantified?(argument) }
+          subject.quantified
         when ::Parfe::TypeChecker::SMT::Sum
           quantified?(subject.sequence) || quantified?(subject.body)
         else
@@ -566,7 +606,7 @@ module Parfe
         when ::Parfe::TypeChecker::SMT::Quantifier
           subject.every? || chosen?(subject.body)
         when ::Parfe::TypeChecker::SMT::Apply
-          subject.arguments.any? { |argument| chosen?(argument) }
+          subject.quantified && subject.arguments.any? { |argument| chosen?(argument) }
         else
           false
         end
@@ -579,7 +619,7 @@ module Parfe
         when ::Parfe::TypeChecker::SMT::Sum
           true
         when ::Parfe::TypeChecker::SMT::Apply
-          subject.arguments.any? { |argument| summed?(argument) }
+          subject.summed
         when ::Parfe::TypeChecker::SMT::Quantifier
           low = subject.low
           high = subject.high
@@ -677,91 +717,65 @@ module Parfe
         end
       end
 
-      # The term with `value` for the variable of a quantifier or of a sum, which is a name. `origins` takes the
-      # elements `(seq.nth s i)` that are written so, as pairs of the two terms in SMT-LIB: the new one and the one it
-      # is written for.
+      # The term with `value` for the variable of a quantifier or of a sum, which is a name that begins with `?`.
+      # `origins` takes the elements `(seq.nth s i)` that are written so, as pairs of the two terms: the new one and the
+      # one it is written for.
       def self.substitute(subject, variable, value, origins)
 
-        written = substituted(subject, variable, value)
-        origins.concat(written.origins)
-        written.term
+        replaced(subject, variable, value, origins, ::Hash.new())
       end
 
-      # A term with a value for a variable, with the elements `(seq.nth s i)` that are written so, as pairs of the two
-      # terms in SMT-LIB: the new one and the one it is written for
-      ::Parfe::TypeChecker::SMT::Substituted = ::Data.define(:term, :origins); class ::Parfe::TypeChecker::SMT::Substituted; def initialize(term:, origins:) = super(term: term, origins: origins.freeze)
-      end
+      # `written` has the terms that are written so, by the terms. A term without variables is itself.
+      private_class_method def self.replaced(subject, variable, value, origins, written)
 
-      # The term with `value` for the variable, and the elements that are written so, which `substitute` adds to the
-      # pairs that it is given
-      def self.substituted(subject, variable, value)
 
         case subject
         when ::Parfe::TypeChecker::SMT::Name
-          ::Parfe::TypeChecker::SMT::Substituted.new(term: subject.name == variable ? value : subject, origins: [].freeze)
+          subject.name == variable ? value : subject
         when ::Parfe::TypeChecker::SMT::Apply
-          origins = ::Array.new()
-          arguments = subject.arguments.map do |argument|
-            inner = substituted(argument, variable, value)
-            origins.concat(inner.origins)
-            inner.term
+          unless subject.bound
+            return subject
           end
-          replaced = apply(subject.function, arguments)
-          if subject.function == "seq.nth".freeze && replaced != subject
-            origins << ([replaced.to_s.freeze, subject.to_s.freeze].freeze)
+          found = written[subject]
+          if found
+            return found
           end
-          ::Parfe::TypeChecker::SMT::Substituted.new(term: replaced, origins: origins)
+          arguments = subject.arguments.map { |argument| replaced(argument, variable, value, origins, written) }
+          if same_terms?(arguments, subject.arguments)
+            written[subject] = subject
+            return subject
+          end
+          made = apply(subject.function, arguments)
+          if subject.function == "seq.nth".freeze && made != subject
+            origins << ([made, subject].freeze)
+          end
+          written[subject] = made
+          made
         when ::Parfe::TypeChecker::SMT::Quantifier
           # The variable of a quantifier is its own in its body, and not in its ends
-          origins = ::Array.new()
           low = subject.low
           high = subject.high
           set = subject.set
-          low_term = nil
-          if low
-            inner = substituted(low, variable, value)
-            origins.concat(inner.origins)
-            low_term = inner.term
-          end
-          high_term = nil
-          if high
-            inner = substituted(high, variable, value)
-            origins.concat(inner.origins)
-            high_term = inner.term
-          end
-          set_term = nil
-          if set
-            inner = substituted(set, variable, value)
-            origins.concat(inner.origins)
-            set_term = inner.term
-          end
-          body = subject.body
-          if subject.variable.name != variable
-            inner = substituted(subject.body, variable, value)
-            origins.concat(inner.origins)
-            body = inner.term
-          end
-          ::Parfe::TypeChecker::SMT::Substituted.new(term: subject.with(low: low_term, high: high_term, set: set_term, body: body), origins: origins)
+          low_term = low ? replaced(low, variable, value, origins, written) : nil
+          high_term = high ? replaced(high, variable, value, origins, written) : nil
+          set_term = set ? replaced(set, variable, value, origins, written) : nil
+          body = subject.variable.name == variable ? subject.body : replaced(subject.body, variable, value, origins, written)
+          subject.with(low: low_term, high: high_term, set: set_term, body: body)
         when ::Parfe::TypeChecker::SMT::Sum
-          origins = ::Array.new()
-          sequence = substituted(subject.sequence, variable, value)
-          origins.concat(sequence.origins)
-          body = subject.body
-          if subject.variable.name != variable
-            inner = substituted(subject.body, variable, value)
-            origins.concat(inner.origins)
-            body = inner.term
-          end
-          ::Parfe::TypeChecker::SMT::Substituted.new(term: subject.with(sequence: sequence.term, body: body), origins: origins)
+          sequence = replaced(subject.sequence, variable, value, origins, written)
+          body = subject.variable.name == variable ? subject.body : replaced(subject.body, variable, value, origins, written)
+          subject.with(sequence: sequence, body: body)
         else
-          ::Parfe::TypeChecker::SMT::Substituted.new(term: subject, origins: [].freeze)
+          subject
         end
       end
 
       # What Z3 answers to `(check-sat)`, and the values of the terms asked when it is `:sat`. It is `:rejected` when
       # Z3 answers another thing to the query, as an error of a command, and `:failed` when Z3 does not run: `message`
-      # has what it answers, or why it does not run.
-      ::Parfe::TypeChecker::SMT::Answer = ::Data.define(:status, :values, :message); class ::Parfe::TypeChecker::SMT::Answer; def initialize(status:, values:, message: nil) = super(status: status, values: values.freeze, message: message.freeze)
+      # has what it answers, or why it does not run. `values` are by the texts that are asked, and `term_values` those of
+      # the terms of the query, by the terms, where the verifier asks it.
+      ::Parfe::TypeChecker::SMT::Answer = ::Data.define(:status, :values, :term_values, :message); class ::Parfe::TypeChecker::SMT::Answer; def initialize(status:, values:, term_values: {}.freeze, message: nil) = super(status: status, values: values.freeze, term_values: term_values.freeze, message: message.freeze)
+
 
 
 

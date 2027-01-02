@@ -1,0 +1,401 @@
+# shareable_constant_value: literal
+
+module RBS
+  class DefinitionBuilder
+    class AncestorBuilder
+      # Reads what a class, a module, or an interface says itself that it inherits and mixes in, from the declarations
+      # of an environment
+      class Reader
+        import Definition::Ancestor
+        import AST::{TypeParam, Declarations, Members, required_count}
+        import Environment::{Names, ClassEntry, ModuleEntry, params_of, same_names, alignment}
+        import Environment::Names::{meant, resolved}
+        import Environment::ClassEntry::{entry_params, primary}
+        import Environment::ModuleEntry::{said, self_types_of, names_of}
+        import Types::{subst, substituted}
+
+        # A declaration with members, and a member of one, of RBS or of a file of Ruby
+        type declaration = Environment::declaration | Declarations::Interface
+        type member = Members::t | Declarations::t | AST::Ruby::Members::Base
+
+        # A member that mixes a module or an interface in
+        type mixin =
+          Members::Include
+          | Members::Extend
+          | Members::Prepend
+          | AST::Ruby::Members::MixinMember
+
+        # The arrays of `OneAncestors` that the members that mix in fill
+        type list =
+          :included_modules
+          | :included_interfaces
+          | :prepended_modules
+          | :extended_modules
+          | :extended_interfaces
+
+        # The members of a declaration, and its type parameters, which one of Ruby does not have
+        measure members_of(decl :: declaration) → seq⟨member⟩ ≜
+          if decl is Declarations::Class
+            then decl.members->elements
+            else if decl is Declarations::Module
+              then decl.members->elements
+              else if decl is Declarations::Interface
+                then decl.members->elements
+                else if decl is AST::Ruby::Declarations::ClassDecl
+                  then decl->members
+                  else decl->members
+
+        measure type_params_of(decl :: declaration) → seq⟨TypeParam⟩ ≜
+          if decl is Declarations::Interface then decl.type_params->elements else params_of(decl)
+
+        # A member, with the type parameters of the declaration that has it
+        model data written(member :: member, params :: seq⟨TypeParam⟩)
+
+        # The first `k` members of a declaration
+        measure first_members(decl :: declaration, k :: Integer) → seq⟨written⟩ ≜
+          if k ≤ 0 ∨ k > members_of(decl).size
+            then []
+            else first_members(decl, k - 1) + [written(
+              members_of(decl)[k - 1],
+              type_params_of(decl)
+            )]
+          decreases k
+
+        # The members of the first `n` declarations, in their order
+        measure all_members(decls :: seq⟨declaration⟩, n :: Integer) → seq⟨written⟩ ≜
+          if n ≤ 0 ∨ n > decls.size
+            then []
+            else all_members(decls, n - 1) + first_members(
+              decls[n - 1],
+              members_of(decls[n - 1]).size
+            )
+          decreases n
+
+        # Whether a member fills a list: `include` and `extend` of an interface are apart from those of a module
+        measure fills(m :: member, to :: list) → bool ≜
+          if to = :included_modules
+            then m is Members::Include ∧ m.name.class? ∨ m is AST::Ruby::Members::IncludeMember
+            else if to = :included_interfaces
+              then m is Members::Include ∧ m.name.interface?
+              else if to = :prepended_modules
+                then m is Members::Prepend ∨ m is AST::Ruby::Members::PrependMember
+                else if to = :extended_modules
+                  then m is Members::Extend ∧ m.name.class? ∨ m is AST::Ruby::Members::ExtendMember
+                  else m is Members::Extend ∧ m.name.interface?
+
+        # The name that a member mixes in, and the type arguments that it writes
+        measure mixed_name(m :: mixin) → TypeName ≜
+          if m is AST::Ruby::Members::MixinMember then m->module_name else m.name
+
+        measure arguments(m :: mixin) → seq⟨Types::t⟩ ≜
+          if m is AST::Ruby::Members::MixinMember then m->type_args else m.args->elements
+
+        # Whether a module is declared with the name
+        measure module_of(names :: Names, name :: TypeName) → bool ≜
+          name ∈ names->classes ∧ (let entry = names->classes[name] in entry is ModuleEntry)
+
+        # The declaration of the interface of a name
+        measure interface_of(names :: Names, name :: TypeName) → Declarations::Interface? ≜
+          if name ∈ names->interfaces
+            then let decl = names->interfaces[name]->decl in
+              if decl is Declarations::Interface then decl else nil
+            else nil
+
+        # The type parameters of a class or a module, by its declarations
+        measure params_in(entry :: view ClassEntry | view ModuleEntry) → seq⟨TypeParam⟩ ≜
+          if entry is ClassEntry then entry_params(entry->decls) else params_of(entry->decls[0])
+
+        # The type parameters of the class or the module of a name, and of the interface of one
+        measure class_params(names :: Names, name :: TypeName) → seq⟨TypeParam⟩ ≜
+          if name ∈ names->classes then params_in(names->classes[name]) else []
+
+        measure interface_params(names :: Names, name :: TypeName) → seq⟨TypeParam⟩ ≜
+          let decl = interface_of(names, name) in
+            if decl = nil then [] else decl.type_params->elements
+
+        # The type parameters of what a member that fills a list names: an interface, or a class or a module
+        measure target_params(names :: Names, to :: list, name :: TypeName) → seq⟨TypeParam⟩ ≜
+          if to = :included_interfaces ∨ to = :extended_interfaces
+            then interface_params(names, name)
+            else class_params(names, name)
+
+        # Whether `count` type arguments are as many as the type parameters take
+        measure fits(ps :: seq⟨TypeParam⟩, count :: Integer) → bool ≜
+          ps.size > 0 ∧ required_count(ps, ps.size) ≤ count ≤ ps.size
+
+        # Whether `rs` are the type arguments `args` for the type parameters `ps`: the arguments, each with the types of
+        # the substitution where there is one, and, where they are as many as the type parameters take, a type for each
+        # type parameter without an argument, which is `untyped` of one without a default type. Type arguments that are
+        # too few or too many are left as they are.
+        measure passed(ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩, by :: subst?, rs :: seq⟨Types::t⟩) → bool ≜
+          rs.size = (if fits(ps, args.size) then ps.size else args.size) ∧
+            (∀ i ∈ 0...args.size.
+              if by = nil then rs[i] = args[i] else substituted(args[i], rs[i], by)) ∧
+            (∀ i ∈ args.size...rs.size.
+              ps[i].default_type = nil ⇒ rs[i] = Types::Bases::Any(nil, false))
+
+        # The substitution that writes the type arguments of a member with the type parameters of its class or module,
+        # `params`: none where its declaration has the names of those, none of a member of a file of Ruby, whose
+        # declarations have no type parameters, and none of `extend`, whose type arguments are left as they are written
+        measure renaming(to :: list, w :: written, params :: seq⟨TypeParam⟩) → subst? ≜
+          if to = :extended_modules ∨
+            to = :extended_interfaces ∨
+            w.member is AST::Ruby::Members::MixinMember ∨
+            same_names(w.params, params)
+            then nil
+            else alignment(w.params, params)
+
+        # A member as one that mixes in, or nil of another
+        measure mixin_of(m :: member) → mixin? ≜
+          if m is Members::Include ∨
+            m is Members::Extend ∨
+            m is Members::Prepend ∨
+            m is AST::Ruby::Members::MixinMember
+            then m
+            else nil
+
+        # Whether `r` is what a member that fills a list brings to it, of a class, a module, or an interface with the
+        # type parameters `params`: the interface of its name, or the module that its name means, where the aliases of
+        # the environment are resolved, which is declared, with its type arguments
+        least predicate brought(names :: Names, params :: seq⟨TypeParam⟩, to :: list, w :: written, r :: Ancestor::Instance)
+          | let m = mixin_of(w.member) in
+              m ≠ nil ∧
+              (to = :included_interfaces ∨ to = :extended_interfaces) ∧
+              r.source = m ∧
+              r.name = mixed_name(m) ∧
+              interface_of(names, r.name) ≠ nil ∧
+              passed(
+                target_params(names, to, r.name),
+                arguments(m),
+                renaming(to, w, params),
+                r.args->elements
+              ) ⟹
+            brought(names, params, to, w, r)
+          | let m = mixin_of(w.member) in
+              m ≠ nil ∧
+              to ≠ :included_interfaces ∧
+              to ≠ :extended_interfaces ∧
+              r.source = m ∧
+              module_of(names, r.name) ∧
+              (resolved(names) ⇒ r.name = meant(names, mixed_name(m).absolute!)) ∧
+              passed(
+                target_params(names, to, r.name),
+                arguments(m),
+                renaming(to, w, params),
+                r.args->elements
+              ) ⟹
+            brought(names, params, to, w, r)
+
+        # Whether `rs` are what the members `ms` bring to a list, in their order
+        least predicate listed(names :: Names, params :: seq⟨TypeParam⟩, to :: list, ms :: seq⟨written⟩, rs :: seq⟨Ancestor::Instance⟩)
+          | listed(names, params, to, [], [])
+          | listed(names, params, to, ms, rs) ∧ ¬fills(m.member, to) ⟹
+            listed(names, params, to, ms + [m], rs)
+          | listed(names, params, to, ms, rs) ∧
+              fills(m.member, to) ∧
+              brought(names, params, to, m, r) ⟹
+            listed(names, params, to, ms + [m], rs + [r])
+
+        # The members of the declarations of a class or a module, in their order
+        measure written_in(entry :: view ClassEntry | view ModuleEntry) → seq⟨written⟩ ≜
+          if entry is ClassEntry
+            then all_members(entry->decls, entry->decls.size)
+            else all_members(entry->decls, entry->decls.size)
+
+        # Whether `rs` are what the members of the class or the module of a name bring to a list
+        measure mixed(names :: Names, name :: TypeName, to :: list, rs :: seq⟨Ancestor::Instance⟩) → bool ≜
+          name ∈ names->classes ∧
+            listed(names, class_params(names, name), to, written_in(names->classes[name]), rs)
+
+        # A class of the core, by its name
+        measure core(name :: Symbol) → TypeName ≜ TypeName(Namespace(nil, nil, true), name, :class)
+
+        # The primary declaration of a class, which says what the class inherits, or nil of a module
+        measure primary_of(entry :: view ClassEntry | view ModuleEntry) → Environment::class_declaration? ≜
+          if entry is ClassEntry then primary(entry->decls, entry->decls.size) else nil
+
+        # The class that a declaration says that its class inherits, and the type arguments: `Object`, with none, where
+        # it says none
+        measure super_name(decl :: Environment::class_declaration) → TypeName ≜
+          if decl is Declarations::Class
+            then let above = decl.super_class in if above = nil then core(:Object) else above.name
+            else let above = decl->super_class in if above = nil then core(:Object) else above->name
+
+        measure super_args(decl :: Environment::class_declaration) → seq⟨Types::t⟩ ≜
+          if decl is Declarations::Class
+            then let above = decl.super_class in if above = nil then [] else above.args->elements
+            else let above = decl->super_class in if above = nil then [] else above->args
+
+        # Whether a class is declared with the name
+        measure class_of(names :: Names, name :: TypeName) → bool ≜
+          name ∈ names->classes ∧ (let entry = names->classes[name] in entry is ClassEntry)
+
+        # Whether `r` is what the objects of the class or the module of a name inherit: nothing of a module and of
+        # `BasicObject`, and of another class the class that the superclass of its primary declaration means, where
+        # the aliases of the environment are resolved, which is declared, with its type arguments
+        measure inherited(names :: Names, name :: TypeName, r :: Ancestor::t?) → bool ≜
+          name ∈ names->classes ∧
+            (let decl = primary_of(names->classes[name]) in
+              if decl = nil ∨ name = core(:BasicObject)
+                then r = nil
+                else r is Ancestor::Instance ∧
+                  r.source = :super ∧
+                  class_of(names, r.name) ∧
+                  (resolved(names) ⇒ r.name = meant(names, super_name(decl).absolute!)) ∧
+                  passed(class_params(names, r.name), super_args(decl), nil, r.args->elements))
+
+        # Whether `r` is what the class or the module of a name itself inherits: `Module` of a module, `Class` of
+        # `BasicObject`, and of another class the class itself that its superclass means, or the superclass as it is
+        # written where it means none, as another name of a class that is not declared
+        measure inherited_itself(names :: Names, name :: TypeName, r :: Ancestor::t?) → bool ≜
+          name ∈ names->classes ∧
+            (let decl = primary_of(names->classes[name]) in
+              if decl = nil
+                then r = Ancestor::Instance(core(:Module), [], :super)
+                else if name = core(:BasicObject)
+                  then r = Ancestor::Instance(core(:Class), [], :super)
+                  else r is Ancestor::Singleton ∧
+                    r.source = nil ∧
+                    names.module_name?(r.name) ∧
+                    (resolved(names) ⇒
+                      r.name = (let full = meant(names, super_name(decl).absolute!) in
+                        if full = nil then super_name(decl) else full)))
+
+        # The self type of a module that an ancestor is from, or nil of one from elsewhere
+        measure self_of(a :: Ancestor::t) → Declarations::Module::self_type? ≜
+          if a is Ancestor::Singleton
+            then a.source
+            else let s = a.source in if s is Declarations::Module::Self then s else nil
+
+        # Whether `a` is what a self type of a module brings: the class or the module itself that the name of
+        # `singleton(M)` means, the class or the module that a name means, with the type arguments, or the interface
+        # of a name, with the type arguments
+        least predicate required(names :: Names, s :: Declarations::Module::self_type, a :: Ancestor::t)
+          | s is Declarations::Module::SingletonSelf ∧
+              a is Ancestor::Singleton ∧
+              a.source = s ∧
+              a.name ∈ names->classes ∧
+              (resolved(names) ⇒ a.name = meant(names, s.name.absolute!)) ⟹
+            required(names, s, a)
+          | s is Declarations::Module::Self ∧
+              s.name.class? ∧
+              a is Ancestor::Instance ∧
+              a.source = s ∧
+              a.name ∈ names->classes ∧
+              (resolved(names) ⇒ a.name = meant(names, s.name.absolute!)) ∧
+              passed(class_params(names, a.name), s.args->elements, nil, a.args->elements) ⟹
+            required(names, s, a)
+          | s is Declarations::Module::Self ∧
+              s.name.interface? ∧
+              a is Ancestor::Instance ∧
+              a.source = s ∧
+              a.name = s.name ∧
+              interface_of(names, a.name) ≠ nil ∧
+              passed(interface_params(names, a.name), s.args->elements, nil, a.args->elements) ⟹
+            required(names, s, a)
+
+        # The declarations of a module, or none of a class
+        measure module_declarations(entry :: view ClassEntry | view ModuleEntry) → seq⟨Environment::module_declaration⟩ ≜
+          if entry is ModuleEntry then entry->decls else []
+
+        # Whether an ancestor is what a self type that one of the declarations of a module says, with the type
+        # parameters of the module, brings
+        least predicate from_self(names :: Names, decls :: seq⟨Environment::module_declaration⟩, a :: Ancestor::t)
+          | let s = self_of(a) in
+              s ≠ nil ∧
+              (∃ decl ∈ decls. said(decl, params_of(decls[0]), s)) ∧
+              required(names, s, a) ⟹
+            from_self(names, decls, a)
+
+        # The names of the self types that the first `n` ancestors are from
+        measure self_names_in(types :: seq⟨Ancestor::t⟩, n :: Integer) → set⟨TypeName⟩ ≜
+          if n ≤ 0 ∨ n > types.size
+            then ∅
+            else self_names_in(types, n - 1) ∪ (let s = self_of(types[n - 1]) in
+              if s = nil then ∅ else {s.name})
+          decreases n
+
+        measure self_names(types :: seq⟨Ancestor::t⟩) → set⟨TypeName⟩ ≜
+          self_names_in(types, types.size)
+
+        # Whether `types` are the self types of the module of a name: `Object` where its declarations say none, and
+        # else each of them is from a self type that a declaration says, and each self type that a declaration says
+        # has one of its name
+        measure self_typed(names :: Names, name :: TypeName, types :: seq⟨Ancestor::t⟩) → bool ≜
+          name ∈ names->classes ∧
+            (let decls = module_declarations(names->classes[name]) in
+              if ∀ decl ∈ decls. self_types_of(decl) = []
+                then types = [Ancestor::Instance(core(:Object), [], nil)]
+                else (∀ a ∈ types. from_self(names, decls, a)) ∧
+                  (∀ decl ∈ decls. names_of(self_types_of(decl)) ⊆ self_names(types)))
+
+        # The environment whose declarations are read
+        def names → Names
+
+        def initialize(names :: Names) → void
+          ensures self.names = names
+
+        # What an interface says: its type parameters, and the interfaces that it includes. An interface that is not
+        # declared stops the program.
+        def interface(type_name :: TypeName) → OneAncestors
+          raises  DefinitionError, GenericParameterMismatchError
+          ensures let decl = interface_of(names, type_name) in
+            decl ≠ nil ∧
+            result.type_name = type_name ∧
+            result.params ≠ nil ∧
+            result.params->elements = [p.name | p ∈ decl.type_params->elements] ∧
+            result.super_class = nil ∧
+            result.self_types = nil ∧
+            result.included_modules = nil ∧
+            result.prepended_modules = nil ∧
+            result.extended_modules = nil ∧
+            result.extended_interfaces = nil ∧
+            result.included_interfaces ≠ nil ∧
+            listed(
+              names,
+              decl.type_params->elements,
+              :included_interfaces,
+              first_members(decl, decl.members.size),
+              result.included_interfaces->elements
+            )
+
+        # What a class or a module itself says: what it inherits, and the modules and the interfaces that it is
+        # extended with. A name that is not of a class or a module stops the program.
+        def singleton(type_name :: TypeName) → OneAncestors
+          raises  DefinitionError, GenericParameterMismatchError
+          ensures result.type_name = type_name ∧
+            result.params = nil ∧
+            result.self_types = nil ∧
+            result.included_modules = nil ∧
+            result.included_interfaces = nil ∧
+            result.prepended_modules = nil
+          ensures inherited_itself(names, type_name, result.super_class)
+          ensures result.extended_modules ≠ nil ∧
+            mixed(names, type_name, :extended_modules, result.extended_modules->elements)
+          ensures result.extended_interfaces ≠ nil ∧
+            mixed(names, type_name, :extended_interfaces, result.extended_interfaces->elements)
+
+        # What the objects of a class or a module say: the type parameters, what a class inherits, the self types of a
+        # module, and the modules and the interfaces that are included and prepended. A name that is not of a class or
+        # a module stops the program.
+        def instance(type_name :: TypeName) → OneAncestors
+          raises  DefinitionError, GenericParameterMismatchError
+          ensures result.type_name = type_name ∧
+            result.extended_modules = nil ∧
+            result.extended_interfaces = nil
+          ensures result.params ≠ nil ∧
+            result.params->elements = [p.name | p ∈ class_params(names, type_name)]
+          ensures inherited(names, type_name, result.super_class)
+          ensures if class_of(names, type_name)
+            then result.self_types = nil
+            else result.self_types ≠ nil ∧ self_typed(names, type_name, result.self_types->elements)
+          ensures result.included_modules ≠ nil ∧
+            mixed(names, type_name, :included_modules, result.included_modules->elements)
+          ensures result.included_interfaces ≠ nil ∧
+            mixed(names, type_name, :included_interfaces, result.included_interfaces->elements)
+          ensures result.prepended_modules ≠ nil ∧
+            mixed(names, type_name, :prepended_modules, result.prepended_modules->elements)
+      end
+    end
+  end
+end

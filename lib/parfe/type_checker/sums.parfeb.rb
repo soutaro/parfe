@@ -16,6 +16,8 @@ module Parfe
 
 
 
+      # What a term is without sums
+
 
 
 
@@ -36,15 +38,16 @@ module Parfe
       def initialize
         # The functions, by their terms
         @summands = ::Hash.new()
-        # The sequences that the functions are written for, by their terms
+        # The sequences that the functions are written for
         @sequences = ::Hash.new()
         # The functions and the sequences that are written
         @defined = ::Hash.new()
+        @replaced = ::Hash.new()
         @origins = ::Array.new()
         @count = 0
       end
 
-      # The elements `(seq.nth s i)` that were written for the ones of the sums, as pairs of the two terms in SMT-LIB:
+      # The elements `(seq.nth s i)` that were written for the ones of the sums, as pairs of the two terms:
       # the new one and the one it is written for
       attr_reader :origins
 
@@ -67,18 +70,17 @@ module Parfe
         while !pending.empty? && round < rounds
 
           terms = pending
-          terms.each { |assertion| collect_sequences(assertion) }
+          read = ::Hash.new()
+          terms.each { |assertion| collect_sequences(assertion, read) }
           found = ::Array.new()
           summands = @summands.values
           summands.each do |summand|
-            sequences = @sequences.to_a
-            sequences.each do |entry|
-              key, sequence = entry
-              defined = "#{summand.function} #{key}".freeze
-              if @defined.key?(defined) || @count >= ::Parfe::TypeChecker::Sums::LIMIT
+            sequences = @sequences.keys
+            sequences.each do |sequence|
+              if @defined.key?([summand.function, sequence].freeze) || @count >= ::Parfe::TypeChecker::Sums::LIMIT
                 next
               end
-              @defined[defined] = true
+              @defined[[summand.function, sequence].freeze] = true
               @count += 1
               found << replace(definition(summand, sequence))
             end
@@ -99,7 +101,16 @@ module Parfe
         when ::Parfe::TypeChecker::SMT::Sum
           ::Parfe::TypeChecker::SMT.apply(function_of(subject), [replace(subject.sequence)].freeze)
         when ::Parfe::TypeChecker::SMT::Apply
-          ::Parfe::TypeChecker::SMT.summed?(subject) ? ::Parfe::TypeChecker::SMT.apply(subject.function, subject.arguments.map { |argument| replace(argument) }) : subject
+          unless subject.summed
+            return subject
+          end
+          known = @replaced[subject]
+          if known
+            return known
+          end
+          written = ::Parfe::TypeChecker::SMT.apply(subject.function, subject.arguments.map { |argument| replace(argument) })
+          @replaced[subject] = written
+          written
         else
           subject
         end
@@ -113,12 +124,11 @@ module Parfe
           raise "a sum is normalized to a sum".freeze
         end
         body = normalized.body
-        key = body.to_s.freeze
-        summand = @summands[key]
+        summand = @summands[body]
         unless summand
           summand = ::Parfe::TypeChecker::Sums::Summand.new(function: "sum.#{@summands.size}", body: body)
-          @summands[key] = summand
-          @sequences[::Parfe::TypeChecker::SMT.empty_sequence.to_s.freeze] = ::Parfe::TypeChecker::SMT.empty_sequence
+          @summands[body] = summand
+          @sequences[::Parfe::TypeChecker::SMT.empty_sequence] = true
         end
         (summand.function).freeze
       end
@@ -130,7 +140,7 @@ module Parfe
         case subject
         when ::Parfe::TypeChecker::SMT::Sum
           variable = ::Parfe::TypeChecker::SMT.named("?.#{depth}")
-          body = ::Parfe::TypeChecker::SMT.substituted(normalize(subject.body, depth + 1), subject.variable.name, variable).term
+          body = ::Parfe::TypeChecker::SMT.substitute(normalize(subject.body, depth + 1), subject.variable.name, variable, ::Array.new())
           ::Parfe::TypeChecker::SMT::Sum.new(variable: variable, sequence: normalize(subject.sequence, depth), body: body)
         when ::Parfe::TypeChecker::SMT::Apply
           ::Parfe::TypeChecker::SMT.summed?(subject) ? ::Parfe::TypeChecker::SMT.apply(subject.function, subject.arguments.map { |argument| normalize(argument, depth) }) : subject
@@ -147,24 +157,30 @@ module Parfe
           return ::Parfe::TypeChecker::SMT.equality(applied, ::Parfe::TypeChecker::SMT.number(0))
         end
         if sequence.function == "seq.unit".freeze
-          written = ::Parfe::TypeChecker::SMT.substituted(summand.body, ::Parfe::TypeChecker::Sums::VARIABLE, sequence.arguments.fetch(0))
-          @origins.concat(written.origins)
-          return ::Parfe::TypeChecker::SMT.equality(applied, written.term)
+          origins = ::Array.new()
+          body = ::Parfe::TypeChecker::SMT.substitute(summand.body, ::Parfe::TypeChecker::Sums::VARIABLE, sequence.arguments.fetch(0), origins)
+          @origins.concat(origins)
+          return ::Parfe::TypeChecker::SMT.equality(applied, body)
         end
         ::Parfe::TypeChecker::SMT.equality(applied, ::Parfe::TypeChecker::SMT.apply("+".freeze, sequence.arguments.map { |part| ::Parfe::TypeChecker::SMT.apply(summand.function, [part].freeze) }))
       end
 
-      # The sequences in the term that are written with their elements or their parts
-      private def collect_sequences(subject)
+      # The sequences in the term that are written with their elements or their parts. `read` has the terms that are
+      # read.
+      private def collect_sequences(subject, read)
 
 
         unless subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
           return
         end
-        if subject.function == "seq.unit".freeze || (subject.function == "seq.++".freeze && subject.arguments.size > 1)
-          @sequences[subject.to_s.freeze] = subject
+        if read.key?(subject)
+          return
         end
-        subject.arguments.each { |argument| collect_sequences(argument) }
+        read[subject] = true
+        if subject.function == "seq.unit".freeze || (subject.function == "seq.++".freeze && subject.arguments.size > 1)
+          @sequences[subject] = true
+        end
+        subject.arguments.each { |argument| collect_sequences(argument, read) }
       end
     end
   end
