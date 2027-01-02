@@ -14852,7 +14852,7 @@ class TypeCheckerTest < Minitest::Test
         "4:64: `decreases n` of `down` does not decrease at the call `down(n - 1)`, when n = -1",
         "8:2: `same` does not call itself, and has no `decreases`",
         "11:12: `decreases` of a measure takes integers, sets, values of `data`, and frozen arrays and hashes of them, and `:a` is `:a`",
-        "13:64: `inside` calls `inside` in a quantifier, a sum, or a comprehension, which is not supported yet",
+        "13:64: `inside` calls `inside` in a quantifier or a sum, which is not supported yet",
         "17:2: the measures that call each other have as many terms in `decreases`",
         "20:2: the measures that call each other have as many terms in `decreases`",
         "23:12: `decreases` of `deep` calls `deep`, and its terms do not call the measures that call each other",
@@ -23768,6 +23768,350 @@ class TypeCheckerTest < Minitest::Test
             # The program does not have it
             check! [x + 1 | x ∈ s].size = s.size
             check! [x | x ∈ s] = [x | x ∈ s]
+          end
+        end
+      PARFE
+    )
+  end
+
+  # A measure that calls itself in a comprehension calls itself of the elements of the sequence, which `decreases`
+  # is proved of
+  def test_comprehensions_in_measures_that_call_themselves
+    assert_errors(
+      [
+        "11:4: the postcondition `result = doubled(self)` of `wrong` does not hold",
+        "44:4: the postcondition `result = doubled(self)` of `wrong` does not hold",
+        "65:69: `decreases t` of `again` does not decrease at the call `again(t)`",
+        "68:89: `decreases t` of `other` does not decrease at the call `other(c, s)`",
+        "72:101: `every` calls `every` in a quantifier or a sum, which is not supported yet",
+        "75:98: `sum` calls `sum` in a quantifier or a sum, which is not supported yet",
+        "82:6: the proof of `doubled_wrong` does not show `doubled(Node([Leaf(n)])) = Node([Leaf(n)])`, when n = 7583",
+        "93:6: the proof of `odds_unproved` does not show `odds(Node([Leaf(n), Node([])])) = [1, 0]`, when n = 1"
+      ],
+      <<~'PARFE'
+        type tree = Leaf | Node
+
+        data Leaf(n :: Integer)
+          def twice → tree
+            ensures result = doubled(self)
+            new Leaf(n: n * 2)
+          end
+
+          def wrong → tree
+            ensures result = doubled(self)
+            self
+          end
+        end
+
+        data Node(children :: frozen Array⟨tree⟩)
+          # The loop makes the elements of the comprehension one by one
+          def twice → tree
+            ensures result = doubled(self)
+            decreases self
+            let out = new Array⟨tree⟩()
+            var index = 0
+            while index < children.size
+              invariant 0 ≤ index ≤ children.size
+              invariant out->elements = [doubled(c) | c ∈ children->elements.first(index)]
+              decreases children.size - index
+              assert children->elements.first(index + 1) = children->elements.first(index) + [children->elements[index]]
+              out << children.fetch(index).twice
+              index += 1
+            end
+            new Node(children: out)
+          end
+
+          def wrong → tree
+            ensures result = doubled(self)
+            let out = new Array⟨tree⟩()
+            var index = 0
+            while index < children.size
+              invariant 0 ≤ index ≤ children.size
+              invariant out->elements = children->elements.first(index)
+              decreases children.size - index
+              out << children.fetch(index)
+              index += 1
+            end
+            new Node(children: out)
+          end
+        end
+
+        # The tree with each number twice: a call in a comprehension is of an element of its sequence, which is smaller
+        # where the sequence is the elements of a field of the tree
+        measure doubled(t :: tree) → tree ≜ if t is Leaf then Leaf(t.n * 2) else Node([doubled(c) | c ∈ t.children->elements])
+          decreases t
+
+        # The numbers of the leaves, added up
+        measure total(t :: tree) → Integer ≜ if t is Leaf then t.n else (Σ x ∈ [total(c) | c ∈ t.children->elements]. x)
+          decreases t
+
+        # The measures that call each other
+        measure evens(t :: tree) → seq⟨Integer⟩ ≜ if t is Leaf then [t.n] else [odds(c).size | c ∈ t.children->elements]
+          decreases t
+
+        measure odds(t :: tree) → seq⟨Integer⟩ ≜ if t is Leaf then [] else [evens(c).size | c ∈ t.children->elements]
+          decreases t
+
+        # A call that is not of the element, and one of an element of another sequence, are not smaller
+        measure again(t :: tree) → tree ≜ if t is Leaf then t else Node([again(t) | c ∈ t.children->elements])
+          decreases t
+
+        measure other(t :: tree, s :: seq⟨tree⟩) → tree ≜ if t is Leaf then t else Node([other(c, s) | c ∈ s])
+          decreases t
+
+        # A call in a quantifier or a sum is not supported
+        measure every(t :: tree) → bool ≜ if t is Leaf then t.n > 0 else ∀ c ∈ t.children->elements. every(c)
+          decreases t
+
+        measure sum(t :: tree) → Integer ≜ if t is Leaf then t.n else (Σ c ∈ t.children->elements. sum(c))
+          decreases t
+
+        # A proof has the term of the measure of the calls that it is written with
+        lemma doubled_leaves: ∀ n :: Integer. doubled(Node([Leaf(n), Leaf(n + 1)])) = Node([Leaf(n * 2), Leaf(n * 2 + 2)])
+        end
+
+        lemma doubled_wrong: ∀ n :: Integer. doubled(Node([Leaf(n)])) = Node([Leaf(n)])
+        end
+
+        lemma total_of_leaves: ∀ n :: Integer. total(Node([Leaf(n), Leaf(3)])) = n + 3
+        end
+
+        lemma odds_of_leaves: ∀ n :: Integer. odds(Node([Leaf(n), Node([])])) = [1, 0]
+          assert evens(Node([])) = []
+          show odds(Node([Leaf(n), Node([])])) = [1, 0]
+        end
+
+        lemma odds_unproved: ∀ n :: Integer. odds(Node([Leaf(n), Node([])])) = [1, 0]
+        end
+      PARFE
+    )
+  end
+
+  # A comprehension in a rule reads the variables of the rule, and a measure with a comprehension is a function, whose
+  # term a proof has of the calls that it is written with
+  def test_comprehensions_in_rules
+    assert_errors(
+      [
+        "67:4: the postcondition `result ≠ nil ⇒ result->elements = labelled(shop, name)` of `unmarked` does not hold",
+        "76:4: the postcondition `result ≠ nil ⇒ listed(shop, name, result->elements)` of `tags` does not hold, when listed(shop, name, result->elements) = false",
+        "89:6: the loop invariant `out->elements = [marked(item, name) | item ∈ items->elements.first(index)]` does not hold at the end of the loop, when index = 1",
+        "104:33: `flat` reads `flat` in a quantifier, a sum, or a comprehension, which is not supported yet",
+        "107:19: a comprehension that reads the variable of `∀`, `∃`, `Σ`, or another comprehension is not supported yet"
+      ],
+      <<~'PARFE'
+        data Item(name :: Symbol, tags :: frozen Array⟨Symbol⟩)
+        end
+
+        extern "shop"
+          class Shop
+            model shelves :: map⟨Symbol, seq⟨Item⟩⟩
+
+            def shelf(name :: Symbol) → frozen Array⟨Item⟩?
+              ensures result = nil ⇔ name ∉ shelves
+              ensures result ≠ nil ⇒ result->elements = shelves[name]
+          end
+        end
+
+        # The item with `:here` for the tags that are the name. A measure with a comprehension is a function in the proofs, as
+        # one that calls itself is
+        measure marked(item :: Item, here :: Symbol) → Item ≜
+          Item(item.name, [if tag = here then :here else tag | tag ∈ item.tags->elements])
+
+        # The items of a shelf, marked with its name: the comprehension reads the variables of the rule, and its term calls a
+        # measure with a comprehension
+        least function labelled(shop :: Shop, name :: Symbol) → seq⟨Item⟩?
+          | name ∈ shop->shelves ∧ shop->shelves[name] = items ⟹ labelled(shop, name) = [marked(item, name) | item ∈ items]
+
+        # The names of the items of the shelves, which a rule of a least predicate reads by a comprehension
+        least predicate listed(shop :: Shop, name :: Symbol, names :: seq⟨Symbol⟩)
+          | name ∈ shop->shelves ∧ names = [item.name | item ∈ shop->shelves[name]] ⟹ listed(shop, name, names)
+
+        class Labels
+          def self.of(shop :: Shop, name :: Symbol) → fresh Array⟨Item⟩ | nil
+            ensures result ≠ nil ⇒ result->elements = labelled(shop, name)
+            let items = shop.shelf(name)
+            if items.nil?
+              return nil
+            end
+            let out = new Array⟨Item⟩()
+            var index = 0
+            while index < items.size
+              invariant 0 ≤ index ≤ items.size
+              invariant out->elements = [marked(item, name) | item ∈ items->elements.first(index)]
+              decreases items.size - index
+              let item = items.fetch(index)
+              assert items->elements.first(index + 1) = items->elements.first(index) + [item]
+              let made = new Item(name: item.name, tags: item.tags.map { |tag| tag == name ? :here : tag })
+              # The proof writes the call whose term it needs
+              assert made = marked(item, name)
+              out << made
+              index += 1
+            end
+            out
+          end
+
+          def self.names(shop :: Shop, name :: Symbol) → fresh Array⟨Symbol⟩ | nil
+            ensures result ≠ nil ⇒ listed(shop, name, result->elements)
+            let items = shop.shelf(name)
+            if items.nil?
+              return nil
+            end
+            items.map { |item| item.name }
+          end
+
+          def self.unmarked(shop :: Shop, name :: Symbol) → fresh Array⟨Item⟩ | nil
+            ensures result ≠ nil ⇒ result->elements = labelled(shop, name)
+            let items = shop.shelf(name)
+            if items.nil?
+              return nil
+            end
+            items.dup
+          end
+
+          def self.tags(shop :: Shop, name :: Symbol) → fresh Array⟨Symbol⟩ | nil
+            ensures result ≠ nil ⇒ listed(shop, name, result->elements)
+            let items = shop.shelf(name)
+            if items.nil?
+              return nil
+            end
+            items.map { |item| name }
+          end
+
+          def self.unproved(shop :: Shop, name :: Symbol) → fresh Array⟨Item⟩ | nil
+            ensures result ≠ nil ⇒ result->elements = labelled(shop, name)
+            let items = shop.shelf(name)
+            if items.nil?
+              return nil
+            end
+            let out = new Array⟨Item⟩()
+            var index = 0
+            while index < items.size
+              invariant 0 ≤ index ≤ items.size
+              invariant out->elements = [marked(item, name) | item ∈ items->elements.first(index)]
+              decreases items.size - index
+              let item = items.fetch(index)
+              assert items->elements.first(index + 1) = items->elements.first(index) + [item]
+              out << new Item(name: item.name, tags: item.tags.map { |tag| tag == name ? :here : tag })
+              index += 1
+            end
+            out
+          end
+        end
+
+        # A call of the least function of the rule in a comprehension is not supported, and neither is a comprehension in the
+        # term of another that reads its variable, which a measure is written for
+        least function flat(shop :: Shop, names :: seq⟨Symbol⟩) → seq⟨Integer⟩?
+          | flat(shop, []) = []
+          | flat(shop, [name] + rest) = [flat(shop, rest).size | x ∈ rest]
+
+        measure tagged(items :: seq⟨Item⟩, here :: Symbol) → seq⟨Item⟩ ≜
+          [Item(item.name, [if tag = here then :here else tag | tag ∈ item.tags->elements]) | item ∈ items]
+      PARFE
+    )
+  end
+
+  # The function of a comprehension is of every sequence of a query, also of one whose elements are of another type:
+  # the terms of the measures that its term calls are not read of those elements, of which they say nothing
+  def test_comprehensions_of_other_sequences
+    assert_errors(
+      [
+        "20:4: cannot prove `false`",
+        "26:4: cannot prove `false`",
+        "32:4: cannot prove `false`"
+      ],
+      <<~'PARFE'
+        type t = A | B
+
+        data A(n :: Integer)
+        end
+
+        data B(n :: Integer)
+        end
+
+        data C(n :: Integer)
+        end
+
+        # The value itself, after some steps
+        measure same(x :: t) → t ≜ if x is A ∧ x.n > 0 then same(A(x.n - 1)) else x
+          decreases if x is A then x.n else 0
+
+        class Probe
+          def probe(s :: seq⟨t⟩, cs :: seq⟨C⟩, c :: C) → void
+            assert [same(x) | x ∈ s].size = s.size
+            assert (cs + [c]).size = cs.size + 1
+            assert false
+          end
+
+          def probe2(s :: seq⟨t⟩, cs :: seq⟨C⟩, c :: C) → void
+            requires [same(x) | x ∈ s].size = s.size
+            requires cs = [c]
+            assert false
+          end
+
+          def probe3(s :: seq⟨t⟩, cs :: seq⟨C⟩, c :: C, i :: Integer) → void
+            requires [same(x) | x ∈ s].size = s.size
+            requires 0 ≤ i < cs.size ∧ cs[i] = c
+            assert false
+          end
+        end
+      PARFE
+    )
+  end
+
+  # A measure with a comprehension is its term where a call is written, and a function where a call is of the variable
+  # of a quantifier
+  def test_measures_with_comprehensions
+    assert_errors(
+      [
+        "37:4: the postcondition `result->elements = variables(params->elements)` of `wrong` does not hold",
+        "45:4: cannot prove `∀ t ∈ [params, params + [param]]. variables(t).size = params.size`"
+      ],
+      <<~'PARFE'
+        data Param(name :: Symbol, bound :: Integer)
+        end
+
+        data Variable(name :: Symbol)
+        end
+
+        # The parameters as types
+        measure variables(params :: seq⟨Param⟩) → seq⟨Variable⟩ ≜ [Variable(p.name) | p ∈ params]
+
+        class Reader
+          # A call that is written is the term of the measure, whose elements the invariant of a loop says
+          def self.variables_of(params :: frozen Array⟨Param⟩) → Array⟨Variable⟩
+            ensures result->elements = variables(params->elements)
+            let out = new Array⟨Variable⟩()
+            var index = 0
+            while index < params.size
+              invariant 0 ≤ index ≤ params.size ∧ out.size = index
+              invariant ∀ i ∈ 0...index. out->elements[i] = Variable(params->elements[i].name)
+              decreases params.size - index
+              out << new Variable(name: params.fetch(index).name)
+              index += 1
+            end
+            out
+          end
+
+          def self.wrong(params :: frozen Array⟨Param⟩) → Array⟨Variable⟩
+            ensures result->elements = variables(params->elements)
+            let out = new Array⟨Variable⟩()
+            var index = 0
+            while index < params.size
+              invariant 0 ≤ index ≤ params.size ∧ out.size = index
+              invariant ∀ i ∈ 0...index. out->elements[i] = Variable(params->elements[0].name)
+              decreases params.size - index
+              out << new Variable(name: params.fetch(0).name)
+              index += 1
+            end
+            out
+          end
+
+          # A call of the variable of a quantifier is of the function of the measure
+          def self.sizes(params :: seq⟨Param⟩, param :: Param) → void
+            assert variables(params).size = params.size
+            assert variables(params + [param]).size = params.size + 1
+            assert ∀ t ∈ [params, params + [param]]. variables(t).size = t.size
+            assert ∀ t ∈ [params, params + [param]]. variables(t).size = params.size
           end
         end
       PARFE

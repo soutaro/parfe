@@ -111,33 +111,52 @@ module Parfe
         ("rec?#{measure_name.join("::".freeze)}".freeze).freeze
       end
 
+      # The names of the functions of the measures of a group that is defined, by the names of the measures
+      def group(templates)
+        (@groups[::Parfe::TypeChecker::Recursions.key(templates)]).freeze
+      end
+
+      # The names that the functions of the measures of the group that is defined next have, by their placeholders
+      def names(templates)
+        number = @groups.size
+        found = ::Hash.new()
+        templates.each { |template| found[::Parfe::TypeChecker::Recursions.placeholder(template.measure)] = "rec.#{number}.#{template.measure.join("::".freeze)}".freeze }
+        found
+      end
+
       # The names of the functions of the measures of a group, by the names of the measures, with the templates of its
       # terms
-      def define(templates)
+      #
+      # The term of a comprehension of a template is a function, which calls the measures of the group by their
+      # placeholders too: `renamed` is the names of `names`, with those of the functions of the same terms with the
+      # names of the group for the functions of the comprehensions, which the terms of the functions are written with.
+      def define(templates, renamed)
 
-        key = templates.map do |template|
-          "#{template.measure.join("::".freeze)} #{template.parameters.join(" ".freeze)} #{template.body} #{(template.decreases || ([].freeze)).join(" ".freeze)} #{template.link}"
-        end.join("\n".freeze).freeze
+        key = ::Parfe::TypeChecker::Recursions.key(templates)
         found = @groups[key]
         if found
           return (found).freeze
         end
-        number = @groups.size
-        names = ::Hash.new()
-        templates.each { |template| names[::Parfe::TypeChecker::Recursions.placeholder(template.measure)] = "rec.#{number}.#{template.measure.join("::".freeze)}".freeze }
+        named = ::Hash.new()
         templates.each do |template|
-          name = names.fetch(::Parfe::TypeChecker::Recursions.placeholder(template.measure))
-          body = rename(template.body, names)
+          name = renamed.fetch(::Parfe::TypeChecker::Recursions.placeholder(template.measure))
+          body = ::Parfe::TypeChecker::Recursions.rename(template.body, renamed)
           @functions[name] = ::Parfe::TypeChecker::Recursions::Function.new(
             name: name, parameters: template.parameters, body: body, sort: template.sort, type: template.type, decreases: template.decreases,
             link: template.link, choosing: ::Parfe::TypeChecker::SMT.chosen?(body)
           )
+          named[template.measure] = name
         end
-        named = ::Hash.new()
-        templates.each { |template| named[template.measure] = names.fetch(::Parfe::TypeChecker::Recursions.placeholder(template.measure)) }
         defined = named.freeze
         @groups[key] = defined
         (defined).freeze
+      end
+
+      # The templates of a group as a text, which names the group
+      def self.key(templates)
+        (templates.map do |template|
+          "#{template.measure.join("::".freeze)} #{template.parameters.join(" ".freeze)} #{template.body} #{(template.decreases || ([].freeze)).join(" ".freeze)} #{template.link}"
+        end.join("\n".freeze).freeze).freeze
       end
 
       def function(name)
@@ -672,7 +691,7 @@ module Parfe
       end
 
       # The term with the names of the functions for the placeholders
-      private def rename(subject, names)
+      def self.rename(subject, names)
 
         case subject
         when ::Parfe::TypeChecker::SMT::Apply

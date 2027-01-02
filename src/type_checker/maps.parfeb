@@ -10,6 +10,12 @@ module Parfe
     # size, whose element at every index is the term of the element of the sequence there. That is a quantifier, which
     # `Quantifiers` writes for the indexes of the query.
     #
+    # The term reads other values than the element, as `by` of `[replaced(x, by) | x ∈ s]`: the function is of the
+    # sequence and of them, `(map.0 s by)`, and its term has its parameters for them. So the comprehensions of a term
+    # are of one function whatever those values are, as the one of a contract and the one of the term of a measure
+    # that calls itself or of a rule, whose values are the parameters of the definition, which a query writes the
+    # arguments of a call for: they are equal for equal sequences and equal values.
+    #
     # It says what the function is of the sequences that it is written with too, as `Sums` does: the sequence without
     # elements of that one, the term of `x` of `(seq.unit x)`, and what it is of the parts, joined, of `(seq.++ s t)`.
     # So what a comprehension is of `s + [x]` is known without the elements, which Z3 is slow to read of a sequence
@@ -28,6 +34,9 @@ module Parfe
       # The name of the element in the term of a function
       VARIABLE = "?.x" :: frozen String
 
+      # The names of the parameters of a function in its term begin with this: `?.p0`, `?.p1`, and so on
+      PARAMETER = "?.p" :: frozen String
+
       # The name of the index in what is said of a function
       INDEX = "?.i" :: frozen String
 
@@ -37,15 +46,17 @@ module Parfe
       # The times that what the functions are of the sequences is written for the sequences that it has
       ROUNDS = 3 :: Integer
 
-      # The function of the comprehensions of a term: `body` is the term, with `VARIABLE` for the element, `elements`
-      # is the type of the elements of its sequences, `type` the type of the term, and `origins` the elements
-      # `(seq.nth s i)` of the term, as `SMT.substitute` gives them
+      # The function of the comprehensions of a term: `body` is the term, with `VARIABLE` for the element and the names
+      # of `PARAMETER` for the other values that it reads, as many as `parameters`, `elements` is the type of the
+      # elements of its sequences, `type` the type of the term, and `origins` the elements `(seq.nth s i)` of the term,
+      # as `SMT.substitute` gives them
       data Function(
         name :: frozen String,
         body :: SMT::term,
         elements :: Types::ty,
         type :: Types::ty,
-        origins :: frozen Array⟨[frozen String, frozen String]⟩
+        origins :: frozen Array⟨[frozen String, frozen String]⟩,
+        parameters :: Integer
       )
       end
 
@@ -66,25 +77,111 @@ module Parfe
         @named = new Hash()
       end
 
-      # The name of the function of the term `body` of the element `variable`, which is a name. The comprehensions of a
-      # term are of one function where their sequences are of different types too, as `[r[0] | r ∈ s]`, whose elements
-      # are of one of them.
-      def function(variable :: SMT::Name, body :: SMT::term, elements :: Types::ty, ty :: Types::ty) → frozen String
+      # The comprehension of the term `body` of the element `variable`, which is a name, of the sequence: the function
+      # of the term, of the sequence and of `captured`, the terms of the other values that the term reads, each of which
+      # is a parameter of the function wherever the term has it. The comprehensions of a term are of one function where
+      # their sequences are of different types too, as `[r[0] | r ∈ s]`, whose elements are of one of them.
+      def comprehension(variable :: SMT::Name, body :: SMT::term, sequence :: SMT::term, captured :: frozen Array⟨SMT::term⟩, elements :: Types::ty, ty :: Types::ty) → SMT::Apply
         modifies @functions, @named
-        let written = SMT.substituted(body, variable.name, SMT.named(VARIABLE))
-        let term = written.term
+        let parameters = new Hash⟨SMT::term, SMT::term⟩()
+        let values = new Array⟨SMT::term⟩()
+        captured.each do |value|
+          unless parameters.key?(value)
+            parameters[value] = SMT.named("#{PARAMETER}#{values.size}")
+            values << value
+          end
+        end
+        let origins = new Array⟨[frozen String, frozen String]⟩()
+        let term = Maps.replaced(body, parameters, origins)
+        let written = SMT.substituted(term, variable.name, SMT.named(VARIABLE))
+        let name = function(written.term, (origins + written.origins).freeze, elements, ty, values.size)
+        SMT.apply(name, [sequence] + values)
+      end
+
+      # The term with the terms of the table for those that it has, which are not in a quantifier or a sum. `origins`
+      # takes the elements `(seq.nth s i)` that are written so, as `SMT.substitute` gives them.
+      def self.replaced(subject :: SMT::term, table :: view Hash⟨SMT::term, SMT::term⟩, origins :: Array⟨[frozen String, frozen String]⟩) → SMT::term
+        modifies origins
+        decreases subject
+        let found = table[subject]
+        if found
+          return found
+        end
+        unless subject.is_a?(SMT::Apply)
+          return subject
+        end
+        let written = SMT.apply(subject.function, subject.arguments.map { |argument| replaced(argument, table, origins) })
+        if subject.function == "seq.nth" && written != subject
+          origins << ([written.to_s.freeze, subject.to_s.freeze] :: [frozen String, frozen String])
+        end
+        written
+      end
+
+      # The name of the function of the term, which has `VARIABLE` for the element and as many parameters
+      private def function(term :: SMT::term, origins :: frozen Array⟨[frozen String, frozen String]⟩, elements :: Types::ty, ty :: Types::ty, parameters :: Integer) → frozen String
+        modifies @functions, @named
         let key = term.to_s.freeze
         let known = @functions[key]
         if known
-          let widened = known.with(elements: Types.union([known.elements, elements]), type: Types.union([known.type, ty]))
+          # The term of another comprehension is written with other names, whose elements are of the same types
+          let widened = known.with(
+            elements: Types.union([known.elements, elements]), type: Types.union([known.type, ty]), origins: (known.origins + origins).uniq.freeze
+          )
           @functions[key] = widened
           @named[known.name] = widened
           return known.name
         end
-        let found = new Function(name: "map.#{@functions.size}", body: term, elements: elements, type: ty, origins: written.origins)
+        let found = new Function(name: "map.#{@functions.size}".freeze, body: term, elements: elements, type: ty, origins: origins, parameters: parameters)
         @functions[key] = found
         @named[found.name] = found
         found.name
+      end
+
+      # The names with those of the functions whose terms call a function of the names, which are the placeholders of the
+      # measures of a group with the functions of the group: each is the name of the function of the same term with the
+      # functions of the group. So the comprehensions of the term of a measure that calls itself, whose term calls the
+      # measure by its placeholder where it is read, are of the function of the measure in its state.
+      def renamed(names :: view Hash⟨frozen String, frozen String⟩) → fresh Hash⟨frozen String, frozen String⟩
+        modifies @functions, @named
+        let all = names.dup
+        # A function whose term has another is after it
+        @named.values.freeze.each do |function|
+          unless SMT.function_list(function.body).any? { |name| all.key?(name) }
+            next
+          end
+          let body = Recursions.rename(function.body, all)
+          let key = body.to_s.freeze
+          let known = @functions[key]
+          if known
+            all[function.name] = known.name
+            next
+          end
+          # The elements of the term are those of the one with the placeholders, in their order
+          let before = new Array⟨frozen String⟩()
+          let after = new Array⟨frozen String⟩()
+          Maps.elements(function.body, before)
+          Maps.elements(body, after)
+          let written = new Hash⟨frozen String, frozen String⟩()
+          before.each_with_index { |text, index| written[text] = after.fetch(index) }
+          let origins = function.origins.map { |element, original| [written[element] || element, original] :: [frozen String, frozen String] }
+          let found = function.with(name: "map.#{@functions.size}".freeze, body: body, origins: origins)
+          @functions[key] = found
+          @named[found.name] = found
+          all[function.name] = found.name
+        end
+        all.dup
+      end
+
+      # The elements `(seq.nth s i)` of the term, which has no quantifier or sum, in the order they are written
+      def self.elements(subject :: SMT::term, found :: Array⟨frozen String⟩) → void
+        modifies found
+        decreases subject
+        if subject.is_a?(SMT::Apply)
+          if subject.function == "seq.nth"
+            found << subject.to_s.freeze
+          end
+          subject.arguments.each { |argument| elements(argument, found) }
+        end
       end
 
       # Whether the name is of a function of the comprehensions, which is of the sort `(Seq Value)` to itself
@@ -111,6 +208,8 @@ module Parfe
         let pending = applications.values
         let described = new Hash⟨frozen String, bool⟩()
         let used = new Hash⟨frozen String, Function⟩()
+        # The values of the parameters that each function is applied to, by their texts
+        let given = new Hash⟨[frozen String, frozen String], frozen Array⟨SMT::term⟩⟩()
         let facts = new Array⟨SMT::term⟩()
         let elements = new Array⟨[frozen String, Types::ty]⟩()
         let origins = new Array⟨[frozen String, frozen String]⟩()
@@ -134,11 +233,13 @@ module Parfe
             used[function.name] = function
             origins.concat(function.origins)
           end
+          let values = application.arguments.drop(1).freeze
+          given[[function.name, values.join(" ").freeze]] = values
           let index = SMT.named(INDEX)
           let size = SMT.apply("seq.len", [sequence])
           let element = SMT.apply("seq.nth", [sequence, index])
           let mapped = SMT.apply("seq.nth", [application, index])
-          let body = SMT.substitute(function.body, VARIABLE, element, origins)
+          let body = applied(function, element, values, origins)
           facts << SMT.equality(SMT.apply("seq.len", [application]), size)
           facts << new SMT::Quantifier(kind: :forall, variable: index, low: SMT.number(0), high: size, body: SMT.equality(mapped, body))
           elements << [element.to_s.freeze, function.elements]
@@ -153,6 +254,7 @@ module Parfe
         let consumed = new Hash⟨[frozen String, frozen String], bool⟩()
         described.each_key { |key| consume(applications[key], consumed) }
         let defined = new Hash⟨frozen String, bool⟩()
+        let places = given.dup.freeze
         let rounds = ROUNDS
         var round = 0
         let first = new Array⟨[SMT::term, frozen String | nil]⟩()
@@ -163,25 +265,28 @@ module Parfe
           let added = new Array⟨[SMT::term, frozen String | nil]⟩()
           written.each do |sequence, producer|
             used.each_value do |function|
-              let key = "#{function.name} #{sequence}".freeze
               unless producer.nil? || consumed.key?([function.name, producer])
                 next
               end
-              if defined.key?(key) || defined.size >= limit
-                next
-              end
-              defined[key] = true
-              let mapped = definition(function, sequence, origins)
-              facts << SMT.equality(SMT.apply(function.name, [sequence]), mapped)
-              let found = new Hash⟨frozen String, SMT::Apply⟩()
-              collect(mapped, found)
-              found.each_value { |application| consume(application, consumed) }
-              let parts = new Hash⟨frozen String, SMT::term⟩()
-              collect_sequences(mapped, parts)
-              parts.each do |part_key, part|
-                unless sequences.key?(part_key)
-                  sequences[part_key] = part
-                  added << [part, function.name]
+              places.each do |place, values|
+                let name, values_key = place
+                let key = "#{function.name} #{sequence} #{values_key}".freeze
+                if name != function.name || defined.key?(key) || defined.size >= limit
+                  next
+                end
+                defined[key] = true
+                let mapped = definition(function, sequence, values, origins)
+                facts << SMT.equality(SMT.apply(function.name, [sequence] + values), mapped)
+                let found = new Hash⟨frozen String, SMT::Apply⟩()
+                collect(mapped, found)
+                found.each_value { |application| consume(application, consumed) }
+                let parts = new Hash⟨frozen String, SMT::term⟩()
+                collect_sequences(mapped, parts)
+                parts.each do |part_key, part|
+                  unless sequences.key?(part_key)
+                    sequences[part_key] = part
+                    added << [part, function.name]
+                  end
                 end
               end
             end
@@ -211,7 +316,12 @@ module Parfe
           end
         end
         pair_parts(assertions, found)
-        found.values
+        # A comparison with nil is not one of two sequences
+        found.values.reject { |left, right| nil_value?(left) || nil_value?(right) }
+      end
+
+      private def nil_value?(subject :: SMT::term) → bool
+        subject.is_a?(SMT::Name) && subject.name == "v.nil"
       end
 
       # The parts of the sequences that are written as others joined, in the same place of as many: two such sequences
@@ -292,15 +402,23 @@ module Parfe
       end
 
       # What the function is of the sequence, which is written with its elements or its parts
-      private def definition(function :: Function, sequence :: SMT::term, origins :: Array⟨[frozen String, frozen String]⟩) → SMT::term
+      private def definition(function :: Function, sequence :: SMT::term, values :: frozen Array⟨SMT::term⟩, origins :: Array⟨[frozen String, frozen String]⟩) → SMT::term
         modifies origins
         unless sequence.is_a?(SMT::Apply)
           return SMT.empty_sequence
         end
         if sequence.function == "seq.unit"
-          return SMT.apply("seq.unit", [SMT.substitute(function.body, VARIABLE, sequence.arguments.fetch(0), origins)])
+          return SMT.apply("seq.unit", [applied(function, sequence.arguments.fetch(0), values, origins)])
         end
-        SMT.apply("seq.++", sequence.arguments.map { |part| SMT.apply(function.name, [part]) })
+        SMT.apply("seq.++", sequence.arguments.map { |part| SMT.apply(function.name, [part] + values) })
+      end
+
+      # The term of the function of the element, with the values of its parameters
+      private def applied(function :: Function, element :: SMT::term, values :: frozen Array⟨SMT::term⟩, origins :: Array⟨[frozen String, frozen String]⟩) → SMT::term
+        modifies origins
+        var body = SMT.substitute(function.body, VARIABLE, element, origins)
+        values.each_with_index { |value, index| body = SMT.substitute(body, "#{PARAMETER}#{index}", value, origins) }
+        body
       end
 
       # Takes the function of the application as one that is applied to what another function is of, when it is: the
