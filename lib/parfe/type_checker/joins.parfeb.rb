@@ -13,7 +13,7 @@ module Parfe
     class Joins
       # The sequences joined that a value is equal to in the assertions, `(= v (v.seq (seq.++ s t)))`, by the value
 
-      # The elements of the assertions, and those that are written, by their texts
+      # The elements of the assertions, and those that are written
 
 
 
@@ -30,8 +30,8 @@ module Parfe
         @origins = ::Array.new()
       end
 
-      # The elements `(seq.nth s i)` that were written for others, as pairs of the two terms in SMT-LIB: the new one and
-      # the one it is written for
+      # The elements `(seq.nth s i)` that were written for others, as pairs of the two terms: the new one and the one it is
+      # written for
       attr_reader :origins
 
       # What the elements of the assertions are, of the sequences that are written as others joined
@@ -39,7 +39,7 @@ module Parfe
 
         assertions.dup.freeze.each { |assertion| collect(assertion) }
         facts = ::Array.new()
-        pending = (@elements.values.freeze).freeze
+        pending = (@elements.keys.freeze).freeze
         round = 0
         rounds = ::Parfe::TypeChecker::Joins::ROUNDS
         while !pending.empty? && round < rounds
@@ -50,12 +50,11 @@ module Parfe
           found.each do |part|
             written = part.element
             if written && @elements.size < ::Parfe::TypeChecker::Joins::LIMIT
-              key = written.to_s.freeze
-              unless @elements.key?(key)
-                @elements[key] = written
+              unless @elements.key?(written)
+                @elements[written] = true
                 added << written
               end
-              @origins << [key, part.origin].freeze
+              @origins << [written, part.origin].freeze
             end
           end
           pending = added.dup.freeze
@@ -65,8 +64,8 @@ module Parfe
       end
 
       # What an element is of one of the sequences joined, with the element of it, which is nil of a sequence that is
-      # written with the value of its element, and the text of the element that the fact is of
-      ::Parfe::TypeChecker::Joins::Part = ::Data.define(:fact, :element, :origin); class ::Parfe::TypeChecker::Joins::Part; def initialize(fact:, element: nil, origin:) = super(fact: fact, element: element, origin: origin.freeze)
+      # written with the value of its element, and the element that the fact is of
+      ::Parfe::TypeChecker::Joins::Part = ::Data.define(:fact, :element, :origin); class ::Parfe::TypeChecker::Joins::Part; def initialize(fact:, element: nil, origin:) = super(fact: fact, element: element, origin: origin)
       end
 
       private def parts(element)
@@ -89,18 +88,17 @@ module Parfe
       private def parts_of(element, index, written, condition)
         parts = ::Array.new()
         sizes = ::Array.new()
-        origin = element.to_s.freeze
         written.arguments.each do |sequence|
           place = sizes.empty? ? index : ::Parfe::TypeChecker::SMT.apply("-".freeze, [index].freeze + sizes)
           if sequence.is_a?(::Parfe::TypeChecker::SMT::Apply) && sequence.function == "seq.unit".freeze
             fact = ::Parfe::TypeChecker::SMT.implication(::Parfe::TypeChecker::SMT.conjunction([condition, ::Parfe::TypeChecker::SMT.equality(place, ::Parfe::TypeChecker::SMT.number(0))].freeze), ::Parfe::TypeChecker::SMT.equality(element, sequence.arguments.fetch(0)))
-            parts << ::Parfe::TypeChecker::Joins::Part.new(fact: fact, element: nil, origin: origin)
+            parts << ::Parfe::TypeChecker::Joins::Part.new(fact: fact, element: nil, origin: element)
             sizes << ::Parfe::TypeChecker::SMT.number(1)
           else
             size = ::Parfe::TypeChecker::SMT.apply("seq.len".freeze, [sequence].freeze)
             part = ::Parfe::TypeChecker::SMT.apply("seq.nth".freeze, [sequence, place].freeze)
             within = ::Parfe::TypeChecker::SMT.conjunction([condition, ::Parfe::TypeChecker::SMT.apply("<=".freeze, [::Parfe::TypeChecker::SMT.number(0), place].freeze), ::Parfe::TypeChecker::SMT.apply("<".freeze, [place, size].freeze)].freeze)
-            parts << ::Parfe::TypeChecker::Joins::Part.new(fact: ::Parfe::TypeChecker::SMT.implication(within, ::Parfe::TypeChecker::SMT.equality(element, part)), element: part, origin: origin)
+            parts << ::Parfe::TypeChecker::Joins::Part.new(fact: ::Parfe::TypeChecker::SMT.implication(within, ::Parfe::TypeChecker::SMT.equality(element, part)), element: part, origin: element)
             sizes << size
           end
         end
@@ -118,7 +116,7 @@ module Parfe
         end
         @visited[subject] = true
         if subject.function == "seq.nth".freeze && @elements.size < ::Parfe::TypeChecker::Joins::LIMIT
-          @elements[subject.to_s.freeze] = subject
+          @elements[subject] = true
         elsif subject.function == "=".freeze
           keep_joined(subject.arguments[0], subject.arguments[1])
           keep_joined(subject.arguments[1], subject.arguments[0])

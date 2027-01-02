@@ -33,7 +33,7 @@ module Parfe
     #
     # So `:unsat` for what is written is `:unsat` for the assertions, and `:sat` can be for what is not written.
     class Maps
-      let @functions :: own Hash⟨frozen String, Function⟩
+      let @functions :: own Hash⟨[domain?, SMT::term], Function⟩
       let @named :: own Hash⟨frozen String, Function⟩
 
       # The name of the element in the term of a function
@@ -64,7 +64,7 @@ module Parfe
         body :: SMT::term,
         elements :: Types::ty,
         type :: Types::ty,
-        origins :: frozen Array⟨[frozen String, frozen String]⟩,
+        origins :: frozen Array⟨[SMT::term, SMT::term]⟩,
         parameters :: Integer,
         domain :: domain?
       )
@@ -75,15 +75,15 @@ module Parfe
       type domain = :map | :sequence | :set
 
       # What is said of the functions: the assertions, the types of the elements `(seq.nth s i)` in them, as pairs of
-      # the term in SMT-LIB and the type, and the elements that were written for the ones of the terms, as pairs of
-      # the two terms in SMT-LIB, the new one and the one it is written for
+      # the term and the type, and the elements that were written for the ones of the terms, as pairs of the two terms,
+      # the new one and the one it is written for
       #
       # `values` are the types of the values `(select m k)` in them, as `elements`.
       data Described(
         facts :: frozen Array⟨SMT::term⟩,
-        elements :: frozen Array⟨[frozen String, Types::ty]⟩,
-        origins :: frozen Array⟨[frozen String, frozen String]⟩,
-        values :: frozen Array⟨[frozen String, Types::ty]⟩
+        elements :: frozen Array⟨[SMT::term, Types::ty]⟩,
+        origins :: frozen Array⟨[SMT::term, SMT::term]⟩,
+        values :: frozen Array⟨[SMT::term, Types::ty]⟩
       )
       end
 
@@ -109,17 +109,18 @@ module Parfe
             values << value
           end
         end
-        let origins = new Array⟨[frozen String, frozen String]⟩()
-        let term = Maps.replaced(body, parameters, origins)
-        let written = SMT.substituted(term, variable.name, SMT.named(VARIABLE))
-        let name = function(written.term, (origins + written.origins).freeze, elements, ty, values.size, domain)
+        let origins = new Array⟨[SMT::term, SMT::term]⟩()
+        let term = Maps.replaced(body, parameters, origins, new Hash())
+        let written = SMT.substitute(term, variable.name, SMT.named(VARIABLE), origins)
+        let name = function(written, origins.dup.freeze, elements, ty, values.size, domain)
         SMT.apply(name, [sequence] + values)
       end
 
       # The term with the terms of the table for those that it has, which are not in a quantifier or a sum. `origins`
-      # takes the elements `(seq.nth s i)` that are written so, as `SMT.substitute` gives them.
-      def self.replaced(subject :: SMT::term, table :: view Hash⟨SMT::term, SMT::term⟩, origins :: Array⟨[frozen String, frozen String]⟩) → SMT::term
-        modifies origins
+      # takes the elements `(seq.nth s i)` that are written so, as `SMT.substitute` gives them, and `written` the terms
+      # that are written so, by the terms.
+      def self.replaced(subject :: SMT::term, table :: view Hash⟨SMT::term, SMT::term⟩, origins :: Array⟨[SMT::term, SMT::term]⟩, written :: Hash⟨SMT::Apply, SMT::term⟩) → SMT::term
+        modifies origins, written
         decreases subject
         let found = table[subject]
         if found
@@ -128,17 +129,23 @@ module Parfe
         unless subject.is_a?(SMT::Apply)
           return subject
         end
-        let written = SMT.apply(subject.function, subject.arguments.map { |argument| replaced(argument, table, origins) })
-        if (subject.function == "seq.nth" || subject.function == "select") && written != subject
-          origins << ([written.to_s.freeze, subject.to_s.freeze] :: [frozen String, frozen String])
+        let known = written[subject]
+        if known
+          return known
         end
-        written
+        let arguments = subject.arguments.map { |argument| replaced(argument, table, origins, written) }
+        let made = SMT.same_terms?(arguments, subject.arguments) ? subject : SMT.apply(subject.function, arguments)
+        if (subject.function == "seq.nth" || subject.function == "select") && made != subject
+          origins << ([made, subject] :: [SMT::term, SMT::term])
+        end
+        written[subject] = made
+        made
       end
 
       # The name of the function of the term, which has `VARIABLE` for the element and as many parameters
-      private def function(term :: SMT::term, origins :: frozen Array⟨[frozen String, frozen String]⟩, elements :: Types::ty, ty :: Types::ty, parameters :: Integer, domain :: domain?) → frozen String
+      private def function(term :: SMT::term, origins :: frozen Array⟨[SMT::term, SMT::term]⟩, elements :: Types::ty, ty :: Types::ty, parameters :: Integer, domain :: domain?) → frozen String
         modifies @functions, @named
-        let key = Maps.function_key(term, domain)
+        let key = [domain, term] :: [domain?, SMT::term]
         let known = @functions[key]
         if known
           # The term of another comprehension is written with other names, whose elements are of the same types
@@ -158,11 +165,6 @@ module Parfe
         found.name
       end
 
-      # What the function of the term is kept by: a sequence and the maps of each domain are of different functions
-      def self.function_key(term :: SMT::term, domain :: domain?) → frozen String
-        domain ? "#{domain} #{term}".freeze : term.to_s.freeze
-      end
-
       # The names with those of the functions whose terms call a function of the names, which are the placeholders of the
       # measures of a group with the functions of the group: each is the name of the function of the same term with the
       # functions of the group. So the comprehensions of the term of a measure that calls itself, whose term calls the
@@ -172,42 +174,49 @@ module Parfe
         let all = names.dup
         # A function whose term has another is after it
         @named.values.freeze.each do |function|
-          unless SMT.function_list(function.body).any? { |name| all.key?(name) }
+          let used = new Hash⟨frozen String, bool⟩()
+          SMT.functions(function.body, used)
+          unless used.keys.any? { |name| all.key?(name) }
             next
           end
           let body = Recursions.rename(function.body, all)
-          let key = Maps.function_key(body, function.domain)
-          let known = @functions[key]
+          let known = @functions[[function.domain, body]]
           if known
             all[function.name] = known.name
             next
           end
           # The elements of the term are those of the one with the placeholders, in their order
-          let before = new Array⟨frozen String⟩()
-          let after = new Array⟨frozen String⟩()
-          Maps.elements(function.body, before)
-          Maps.elements(body, after)
-          let written = new Hash⟨frozen String, frozen String⟩()
-          before.each_with_index { |text, index| written[text] = after.fetch(index) }
-          let origins = function.origins.map { |element, original| [written[element] || element, original] :: [frozen String, frozen String] }
+          let written = new Hash⟨SMT::term, SMT::term⟩()
+          Maps.pair_elements(function.body, body, written, new Hash())
+          let origins = function.origins.map { |element, original| [written[element] || element, original] :: [SMT::term, SMT::term] }
           let found = function.with(name: "#{function.domain ? "entries" : "map"}.#{@functions.size}".freeze, body: body, origins: origins)
-          @functions[key] = found
+          @functions[[function.domain, body]] = found
           @named[found.name] = found
           all[function.name] = found.name
         end
         all.dup
       end
 
-      # The elements `(seq.nth s i)` and the values `(select m k)` of the term, which has no quantifier or sum, in the
-      # order they are written
-      def self.elements(subject :: SMT::term, found :: Array⟨frozen String⟩) → void
-        modifies found
+      # The elements `(seq.nth s i)` and the values `(select m k)` of the term, which has no quantifier or sum, each with
+      # the one in its place in `other`, the term with the functions of other names. `read` has the terms that are read.
+      def self.pair_elements(subject :: SMT::term, other :: SMT::term, found :: Hash⟨SMT::term, SMT::term⟩, read :: Hash⟨SMT::term, bool⟩) → void
+        modifies found, read
         decreases subject
-        if subject.is_a?(SMT::Apply)
-          if subject.function == "seq.nth" || subject.function == "select"
-            found << subject.to_s.freeze
+        unless subject.is_a?(SMT::Apply) && other.is_a?(SMT::Apply)
+          return
+        end
+        if read.key?(subject)
+          return
+        end
+        read[subject] = true
+        if subject.function == "seq.nth" || subject.function == "select"
+          found[subject] = other
+        end
+        subject.arguments.each_with_index do |argument, index|
+          let opposite = other.arguments[index]
+          if opposite
+            pair_elements(argument, opposite, found, read)
           end
-          subject.arguments.each { |argument| elements(argument, found) }
         end
       end
 
@@ -225,22 +234,25 @@ module Parfe
       # to, as the term of one comprehension can have another, and what the functions of the assertions are of the
       # sequences that the assertions are written with
       def describe(assertions :: view Array⟨SMT::term⟩) → Described
-        let applications = new Hash⟨frozen String, SMT::Apply⟩()
-        let sequences = new Hash⟨frozen String, SMT::term⟩()
-        sequences[SMT.empty_sequence.to_s.freeze] = SMT.empty_sequence
+        let applications = new Hash⟨SMT::Apply, bool⟩()
+        let sequences = new Hash⟨SMT::term, bool⟩()
+        sequences[SMT.empty_sequence] = true
+        # The terms that they are read of
+        let collected = new Hash⟨SMT::Apply, bool⟩()
+        let sequenced = new Hash⟨SMT::Apply, bool⟩()
         assertions.each do |assertion|
-          collect(assertion, applications)
-          collect_sequences(assertion, sequences)
+          collect(assertion, applications, collected)
+          collect_sequences(assertion, sequences, sequenced)
         end
-        let pending = applications.values
-        let described = new Hash⟨frozen String, bool⟩()
+        let pending = applications.keys
+        let described = new Hash⟨SMT::Apply, bool⟩()
         let used = new Hash⟨frozen String, Function⟩()
-        # The values of the parameters that each function is applied to, by their texts
-        let given = new Hash⟨[frozen String, frozen String], frozen Array⟨SMT::term⟩⟩()
+        # The values of the parameters that each function is applied to
+        let given = new Hash⟨[frozen String, frozen Array⟨SMT::term⟩], bool⟩()
         let facts = new Array⟨SMT::term⟩()
-        let elements = new Array⟨[frozen String, Types::ty]⟩()
-        let origins = new Array⟨[frozen String, frozen String]⟩()
-        let values = new Array⟨[frozen String, Types::ty]⟩()
+        let elements = new Array⟨[SMT::term, Types::ty]⟩()
+        let origins = new Array⟨[SMT::term, SMT::term]⟩()
+        let values = new Array⟨[SMT::term, Types::ty]⟩()
         let limit = LIMIT
         var count = 0
         until pending.empty? || count >= limit
@@ -251,21 +263,19 @@ module Parfe
           end
           let function = @named[application.function]
           let sequence = application.arguments[0]
-          let key = application.to_s.freeze
-          if described.key?(key) || function.nil? || sequence.nil?
+          if described.key?(application) || function.nil? || sequence.nil?
             next
           end
-          described[key] = true
+          described[application] = true
           count += 1
           let domain = function.domain
           if domain
             origins.concat(function.origins)
             let stated = entries_of(application, function, domain, sequence, origins, values)
             facts << stated
-            let held = new Hash⟨frozen String, SMT::Apply⟩()
-            collect(stated, held)
-            applications.merge!(held)
-            pending.concat(held.values)
+            let held = new Hash⟨SMT::Apply, bool⟩()
+            collect(stated, held, new Hash())
+            pending.concat(held.keys)
             next
           end
           unless used.key?(function.name)
@@ -273,7 +283,7 @@ module Parfe
             origins.concat(function.origins)
           end
           let parameters = application.arguments.drop(1).freeze
-          given[[function.name, parameters.join(" ").freeze]] = parameters
+          given[[function.name, parameters]] = true
           let index = SMT.named(INDEX)
           let size = SMT.apply("seq.len", [sequence])
           let element = SMT.apply("seq.nth", [sequence, index])
@@ -281,23 +291,22 @@ module Parfe
           let body = applied(function, element, parameters, origins)
           facts << SMT.equality(SMT.apply("seq.len", [application]), size)
           facts << new SMT::Quantifier(kind: :forall, variable: index, low: SMT.number(0), high: size, body: SMT.equality(mapped, body))
-          elements << [element.to_s.freeze, function.elements]
-          elements << [mapped.to_s.freeze, function.type]
-          let inner = new Hash⟨frozen String, SMT::Apply⟩()
-          collect(body, inner)
-          applications.merge!(inner)
-          pending.concat(inner.values)
+          elements << [element, function.elements]
+          elements << [mapped, function.type]
+          let inner = new Hash⟨SMT::Apply, bool⟩()
+          collect(body, inner, new Hash())
+          pending.concat(inner.keys)
         end
         # What the functions are of the sequences that the assertions are written with, and then of the ones that this
         # writes so for a function, for the functions that are applied to what that one is of, as `g` of `(g (f s))`
         let consumed = new Hash⟨[frozen String, frozen String], bool⟩()
-        described.each_key { |key| consume(applications[key], consumed) }
-        let defined = new Hash⟨frozen String, bool⟩()
-        let places = given.dup.freeze
+        described.each_key { |application| consume(application, consumed) }
+        let defined = new Hash⟨[frozen String, SMT::term, frozen Array⟨SMT::term⟩], bool⟩()
+        let places = given.keys.freeze
         let rounds = ROUNDS
         var round = 0
         let first = new Array⟨[SMT::term, frozen String | nil]⟩()
-        sequences.each_value { |sequence| first << [sequence, nil] }
+        sequences.each_key { |sequence| first << [sequence, nil] }
         var written = first.freeze :: frozen Array⟨[SMT::term, frozen String | nil]⟩
         until written.empty? || round >= rounds
           decreases rounds - round
@@ -307,23 +316,23 @@ module Parfe
               unless producer.nil? || consumed.key?([function.name, producer])
                 next
               end
-              places.each do |place, parameters|
-                let name, values_key = place
-                let key = "#{function.name} #{sequence} #{values_key}".freeze
+              places.each do |place|
+                let name, parameters = place
+                let key = [function.name, sequence, parameters] :: [frozen String, SMT::term, frozen Array⟨SMT::term⟩]
                 if name != function.name || defined.key?(key) || defined.size >= limit
                   next
                 end
                 defined[key] = true
                 let mapped = definition(function, sequence, parameters, origins)
                 facts << SMT.equality(SMT.apply(function.name, [sequence] + parameters), mapped)
-                let found = new Hash⟨frozen String, SMT::Apply⟩()
-                collect(mapped, found)
-                found.each_value { |application| consume(application, consumed) }
-                let parts = new Hash⟨frozen String, SMT::term⟩()
-                collect_sequences(mapped, parts)
-                parts.each do |part_key, part|
-                  unless sequences.key?(part_key)
-                    sequences[part_key] = part
+                let found = new Hash⟨SMT::Apply, bool⟩()
+                collect(mapped, found, new Hash())
+                found.each_key { |application| consume(application, consumed) }
+                let parts = new Hash⟨SMT::term, bool⟩()
+                collect_sequences(mapped, parts, new Hash())
+                parts.each_key do |part|
+                  unless sequences.key?(part)
+                    sequences[part] = true
                     added << [part, function.name]
                   end
                 end
@@ -337,7 +346,7 @@ module Parfe
       end
 
       # What the map of the application is: its value of every key that the query looks up
-      private def entries_of(application :: SMT::Apply, function :: Function, domain :: domain, keys :: SMT::term, origins :: Array⟨[frozen String, frozen String]⟩, values :: Array⟨[frozen String, Types::ty]⟩) → SMT::Quantifier
+      private def entries_of(application :: SMT::Apply, function :: Function, domain :: domain, keys :: SMT::term, origins :: Array⟨[SMT::term, SMT::term]⟩, values :: Array⟨[SMT::term, Types::ty]⟩) → SMT::Quantifier
         modifies origins, values
         let key = SMT.named(KEY)
         new SMT::Quantifier(
@@ -347,10 +356,10 @@ module Parfe
       end
 
       # What the value of the key is in the map of the application
-      private def entry_of(application :: SMT::Apply, function :: Function, domain :: domain, keys :: SMT::term, key :: SMT::Name, origins :: Array⟨[frozen String, frozen String]⟩, values :: Array⟨[frozen String, Types::ty]⟩) → SMT::term
+      private def entry_of(application :: SMT::Apply, function :: Function, domain :: domain, keys :: SMT::term, key :: SMT::Name, origins :: Array⟨[SMT::term, SMT::term]⟩, values :: Array⟨[SMT::term, Types::ty]⟩) → SMT::term
         modifies origins, values
         let value = SMT.apply("select", [application, key])
-        values << [value.to_s.freeze, function.type]
+        values << [value, function.type]
         let body = applied(function, key, application.arguments.drop(1).freeze, origins)
         SMT.equality(value, SMT.condition(Maps.key_of(domain, keys, key), body, SMT.named("v.nil")))
       end
@@ -360,18 +369,19 @@ module Parfe
       # for those of the two maps, and those of `stated`, the maps that the query says that others are, and not for every
       # one of the query.
       def difference(left :: SMT::term, right :: SMT::term, stated :: view Array⟨SMT::term⟩, key :: SMT::Name) → Described
-        let origins = new Array⟨[frozen String, frozen String]⟩()
-        let values = new Array⟨[frozen String, Types::ty]⟩()
+        let origins = new Array⟨[SMT::term, SMT::term]⟩()
+        let values = new Array⟨[SMT::term, Types::ty]⟩()
         let first = SMT.apply("select", [SMT.map_of(left), key])
         let second = SMT.apply("select", [SMT.map_of(right), key])
         let facts = new Array⟨SMT::term⟩()
         facts << SMT.disjunction([SMT.equality(left, right), SMT.negation(SMT.equality(first, second))])
         if SMT.difference?(key.name)
-          let applications = new Hash⟨frozen String, SMT::Apply⟩()
-          collect(left, applications)
-          collect(right, applications)
-          stated.each { |map| collect(map, applications) }
-          applications.values.freeze.each do |application|
+          let applications = new Hash⟨SMT::Apply, bool⟩()
+          let read = new Hash⟨SMT::Apply, bool⟩()
+          collect(left, applications, read)
+          collect(right, applications, read)
+          stated.each { |map| collect(map, applications, read) }
+          applications.keys.freeze.each do |application|
             let function = @named[application.function]
             let domain = function ? function.domain : nil
             let keys = application.arguments[0]
@@ -396,43 +406,49 @@ module Parfe
       # maps where they are equal, and the entries of each two frozen hashes, one of which is such a map, as `equalities`.
       # The third of each is whether it is of two frozen hashes.
       def map_equalities(assertions :: view Array⟨SMT::term⟩, shallow :: bool) → fresh Array⟨[SMT::term, SMT::term, bool]⟩
-        let found = new Hash⟨frozen String, [SMT::term, SMT::term, bool]⟩()
+        let found = new Hash⟨[SMT::term, SMT::term, bool], bool⟩()
         unless @named.values.any? { |function| !function.domain.nil? }
           return new Array⟨[SMT::term, SMT::term, bool]⟩()
         end
-        let contents = new Hash⟨frozen String, SMT::term⟩()
-        assertions.each { |assertion| collect_maps(assertion, found, contents) }
-        let values = contents.values.freeze
+        let contents = new Hash⟨SMT::term, bool⟩()
+        let read = new Hash⟨SMT::Apply, bool⟩()
+        assertions.each { |assertion| collect_maps(assertion, found, contents, read) }
+        let values = contents.keys.freeze
         values.each_with_index do |left, index|
           values.drop(index + 1).each do |right|
             if (written_map?(left) || written_map?(right)) && !(shallow && (field_entries?(left) || field_entries?(right)))
-              found["#{left} #{right}".freeze] = [left, right, true]
+              found[[left, right, true]] = true
             end
           end
         end
-        found.values.reject { |left, right, _| nil_value?(left) || nil_value?(right) }
+        found.keys.reject { |left, right, _| nil_value?(left) || nil_value?(right) }
       end
 
       # The equalities with a map that a comprehension writes in the term, and the entries of its frozen hashes
-      private def collect_maps(subject :: SMT::term, found :: Hash⟨frozen String, [SMT::term, SMT::term, bool]⟩, contents :: Hash⟨frozen String, SMT::term⟩) → void
-        modifies found, contents
+      # `read` has the terms that are read.
+      private def collect_maps(subject :: SMT::term, found :: Hash⟨[SMT::term, SMT::term, bool], bool⟩, contents :: Hash⟨SMT::term, bool⟩, read :: Hash⟨SMT::Apply, bool⟩) → void
+        modifies found, contents, read
         decreases subject
         case subject
         when SMT::Apply
+          if read.key?(subject)
+            return
+          end
+          read[subject] = true
           let arguments = subject.arguments
           let left = arguments[0]
           let right = arguments[1]
           if left && right && !variable?(subject)
             if subject.function == "=" && (written_map?(left) || written_map?(right)) && !own_entries?(left, right)
-              found[subject.to_s.freeze] = [left, right, false]
+              found[[left, right, false]] = true
             end
           end
           if left && subject.function == "frozen.Hash" && !variable?(subject)
-            contents[left.to_s.freeze] = left
+            contents[left] = true
           end
-          arguments.each { |argument| collect_maps(argument, found, contents) }
+          arguments.each { |argument| collect_maps(argument, found, contents, read) }
         when SMT::Quantifier
-          collect_maps(subject.body, found, contents)
+          collect_maps(subject.body, found, contents, read)
         end
       end
 
@@ -441,7 +457,9 @@ module Parfe
         unless subject.is_a?(SMT::Apply) && subject.function == "v.map"
           return false
         end
-        SMT.function_list(subject).any? { |name| entries_function?(name) }
+        let used = new Hash⟨frozen String, bool⟩()
+        SMT.functions(subject, used)
+        used.keys.any? { |name| entries_function?(name) }
       end
 
       private def entries_function?(name :: frozen String) → bool
@@ -466,23 +484,26 @@ module Parfe
       # they are equal. Two frozen arrays are compared by their elements, one of which is a comprehension, but an array
       # that a field has, which the assertions say the elements of only, is not where it is `shallow`.
       def equalities(assertions :: view Array⟨SMT::term⟩, shallow :: bool) → fresh Array⟨[SMT::term, SMT::term]⟩
-        let found = new Hash⟨frozen String, [SMT::term, SMT::term]⟩()
-        let contents = new Hash⟨frozen String, SMT::Apply⟩()
+        let found = new Hash⟨[SMT::term, SMT::term], bool⟩()
+        let contents = new Hash⟨SMT::Apply, bool⟩()
+        # The terms that they are read of
+        let compared = new Hash⟨SMT::Apply, bool⟩()
+        let read = new Hash⟨SMT::Apply, bool⟩()
         assertions.each do |assertion|
-          collect_equalities(assertion, found)
-          collect_contents(assertion, contents)
+          collect_equalities(assertion, found, compared)
+          collect_contents(assertion, contents, read)
         end
-        let values = contents.values.freeze
+        let values = contents.keys.freeze
         values.each_with_index do |left, index|
           values.drop(index + 1).each do |right|
             if (comprehension?(left) || comprehension?(right)) && !(shallow && (field_elements?(left) || field_elements?(right)))
-              found["#{left} #{right}".freeze] = [left, right]
+              found[[left, right]] = true
             end
           end
         end
         pair_parts(assertions, found)
         # A comparison with nil is not one of two sequences
-        found.values.reject { |left, right| nil_value?(left) || nil_value?(right) }
+        found.keys.reject { |left, right| nil_value?(left) || nil_value?(right) }
       end
 
       private def nil_value?(subject :: SMT::term) → bool
@@ -492,11 +513,12 @@ module Parfe
       # The parts of the sequences that are written as others joined, in the same place of as many: two such sequences
       # are equal where those are, which Z3 finds sooner than that they have the same elements, as `s + [x]` is
       # `[line(e) | e ∈ entries] + [x]` where `s` is the lines
-      private def pair_parts(assertions :: view Array⟨SMT::term⟩, found :: Hash⟨frozen String, [SMT::term, SMT::term]⟩) → void
+      private def pair_parts(assertions :: view Array⟨SMT::term⟩, found :: Hash⟨[SMT::term, SMT::term], bool⟩) → void
         modifies found
-        let joined = new Hash⟨frozen String, SMT::Apply⟩()
-        assertions.each { |assertion| collect_joined(assertion, joined) }
-        let written = joined.values.freeze
+        let joined = new Hash⟨SMT::Apply, bool⟩()
+        let read = new Hash⟨SMT::Apply, bool⟩()
+        assertions.each { |assertion| collect_joined(assertion, joined, read) }
+        let written = joined.keys.freeze
         written.each do |described|
           if described.arguments.any? { |part| part.is_a?(SMT::Apply) && @named.key?(part.function) }
             written.each do |other|
@@ -504,7 +526,7 @@ module Parfe
                 described.arguments.each_with_index do |part, index|
                   let opposite = other.arguments.fetch(index)
                   if part.is_a?(SMT::Apply) && @named.key?(part.function) && opposite.is_a?(SMT::Apply) && opposite.function == "seq.of"
-                    found["#{part} #{opposite}".freeze] = [opposite.arguments.fetch(0), SMT.sequence(part)]
+                    found[[opposite.arguments.fetch(0), SMT.sequence(part)]] = true
                   end
                 end
               end
@@ -514,17 +536,22 @@ module Parfe
       end
 
       # The sequences that are written as others joined in the term
-      private def collect_joined(subject :: SMT::term, found :: Hash⟨frozen String, SMT::Apply⟩) → void
-        modifies found
+      # `read` has the terms that are read.
+      private def collect_joined(subject :: SMT::term, found :: Hash⟨SMT::Apply, bool⟩, read :: Hash⟨SMT::Apply, bool⟩) → void
+        modifies found, read
         decreases subject
         case subject
         when SMT::Apply
-          if subject.function == "seq.++" && !variable?(subject)
-            found[subject.to_s.freeze] = subject
+          if read.key?(subject)
+            return
           end
-          subject.arguments.each { |argument| collect_joined(argument, found) }
+          read[subject] = true
+          if subject.function == "seq.++" && !variable?(subject)
+            found[subject] = true
+          end
+          subject.arguments.each { |argument| collect_joined(argument, found, read) }
         when SMT::Quantifier
-          collect_joined(subject.body, found)
+          collect_joined(subject.body, found, read)
         end
       end
 
@@ -535,39 +562,44 @@ module Parfe
         new SMT::Quantifier(kind: :forall, variable: index, low: SMT.number(0), high: SMT.apply("seq.len", [first]), body: same)
       end
 
-      # The applications of the functions in the term, by their terms, without those that have the variable of a
+      # The applications of the functions in the term, without those that have the variable of a
       # quantifier or of a sum, which a query does not say anything of
-      private def collect(subject :: SMT::term, found :: Hash⟨frozen String, SMT::Apply⟩) → void
-        modifies found
+      # `read` has the terms that are read.
+      private def collect(subject :: SMT::term, found :: Hash⟨SMT::Apply, bool⟩, read :: Hash⟨SMT::Apply, bool⟩) → void
+        modifies found, read
         decreases subject
         case subject
         when SMT::Apply
-          if @named.key?(subject.function) && !variable?(subject)
-            found[subject.to_s.freeze] = subject
+          if read.key?(subject)
+            return
           end
-          subject.arguments.each { |argument| collect(argument, found) }
+          read[subject] = true
+          if @named.key?(subject.function) && !variable?(subject)
+            found[subject] = true
+          end
+          subject.arguments.each { |argument| collect(argument, found, read) }
         when SMT::Quantifier
           let low = subject.low
           let high = subject.high
           let set = subject.set
           if low
-            collect(low, found)
+            collect(low, found, read)
           end
           if high
-            collect(high, found)
+            collect(high, found, read)
           end
           if set
-            collect(set, found)
+            collect(set, found, read)
           end
-          collect(subject.body, found)
+          collect(subject.body, found, read)
         when SMT::Sum
-          collect(subject.sequence, found)
-          collect(subject.body, found)
+          collect(subject.sequence, found, read)
+          collect(subject.body, found, read)
         end
       end
 
       # What the function is of the sequence, which is written with its elements or its parts
-      private def definition(function :: Function, sequence :: SMT::term, values :: frozen Array⟨SMT::term⟩, origins :: Array⟨[frozen String, frozen String]⟩) → SMT::term
+      private def definition(function :: Function, sequence :: SMT::term, values :: frozen Array⟨SMT::term⟩, origins :: Array⟨[SMT::term, SMT::term]⟩) → SMT::term
         modifies origins
         unless sequence.is_a?(SMT::Apply)
           return SMT.empty_sequence
@@ -579,7 +611,7 @@ module Parfe
       end
 
       # The term of the function of the element, with the values of its parameters
-      private def applied(function :: Function, element :: SMT::term, values :: frozen Array⟨SMT::term⟩, origins :: Array⟨[frozen String, frozen String]⟩) → SMT::term
+      private def applied(function :: Function, element :: SMT::term, values :: frozen Array⟨SMT::term⟩, origins :: Array⟨[SMT::term, SMT::term]⟩) → SMT::term
         modifies origins
         var body = SMT.substitute(function.body, VARIABLE, element, origins)
         values.each_with_index { |value, index| body = SMT.substitute(body, "#{PARAMETER}#{index}", value, origins) }
@@ -588,59 +620,69 @@ module Parfe
 
       # Takes the function of the application as one that is applied to what another function is of, when it is: the
       # pairs are of the function and the one that it is applied to what it is of
-      private def consume(application :: SMT::Apply?, consumed :: Hash⟨[frozen String, frozen String], bool⟩) → void
+      private def consume(application :: SMT::Apply, consumed :: Hash⟨[frozen String, frozen String], bool⟩) → void
         modifies consumed
-        let sequence = application ? application.arguments[0] : nil
-        if application && sequence.is_a?(SMT::Apply) && @named.key?(sequence.function)
+        let sequence = application.arguments[0]
+        if sequence.is_a?(SMT::Apply) && @named.key?(sequence.function)
           consumed[[application.function, sequence.function]] = true
         end
       end
 
-      # The sequences in the term that are written with their elements or their parts, by their terms, without those
+      # The sequences in the term that are written with their elements or their parts, without those
       # that have the variable of a quantifier or of a sum
-      private def collect_sequences(subject :: SMT::term, found :: Hash⟨frozen String, SMT::term⟩) → void
-        modifies found
+      # `read` has the terms that are read.
+      private def collect_sequences(subject :: SMT::term, found :: Hash⟨SMT::term, bool⟩, read :: Hash⟨SMT::Apply, bool⟩) → void
+        modifies found, read
         decreases subject
         case subject
         when SMT::Apply
-          if (subject.function == "seq.unit" || (subject.function == "seq.++" && subject.arguments.size > 1)) && !variable?(subject)
-            found[subject.to_s.freeze] = subject
+          if read.key?(subject)
+            return
           end
-          subject.arguments.each { |argument| collect_sequences(argument, found) }
+          read[subject] = true
+          if (subject.function == "seq.unit" || (subject.function == "seq.++" && subject.arguments.size > 1)) && !variable?(subject)
+            found[subject] = true
+          end
+          subject.arguments.each { |argument| collect_sequences(argument, found, read) }
         when SMT::Quantifier
           let low = subject.low
           let high = subject.high
           let set = subject.set
           if low
-            collect_sequences(low, found)
+            collect_sequences(low, found, read)
           end
           if high
-            collect_sequences(high, found)
+            collect_sequences(high, found, read)
           end
           if set
-            collect_sequences(set, found)
+            collect_sequences(set, found, read)
           end
-          collect_sequences(subject.body, found)
+          collect_sequences(subject.body, found, read)
         when SMT::Sum
-          collect_sequences(subject.sequence, found)
-          collect_sequences(subject.body, found)
+          collect_sequences(subject.sequence, found, read)
+          collect_sequences(subject.body, found, read)
         end
       end
 
-      private def collect_equalities(subject :: SMT::term, found :: Hash⟨frozen String, [SMT::term, SMT::term]⟩) → void
-        modifies found
+      # `read` has the terms that are read.
+      private def collect_equalities(subject :: SMT::term, found :: Hash⟨[SMT::term, SMT::term], bool⟩, read :: Hash⟨SMT::Apply, bool⟩) → void
+        modifies found, read
         decreases subject
         case subject
         when SMT::Apply
+          if read.key?(subject)
+            return
+          end
+          read[subject] = true
           let arguments = subject.arguments
           let left = arguments[0]
           let right = arguments[1]
           if subject.function == "=" && arguments.size == 2 && left && right && (comprehension?(left) || comprehension?(right)) && !variable?(subject) && !own_elements?(left, right)
-            found[subject.to_s.freeze] = [left, right]
+            found[[left, right]] = true
           end
-          arguments.each { |argument| collect_equalities(argument, found) }
+          arguments.each { |argument| collect_equalities(argument, found, read) }
         when SMT::Quantifier
-          collect_equalities(subject.body, found)
+          collect_equalities(subject.body, found, read)
         end
       end
 
@@ -658,18 +700,23 @@ module Parfe
       end
 
       # The elements of the values `(frozen.Array s)` in the term
-      private def collect_contents(subject :: SMT::term, found :: Hash⟨frozen String, SMT::Apply⟩) → void
-        modifies found
+      # `read` has the terms that are read.
+      private def collect_contents(subject :: SMT::term, found :: Hash⟨SMT::Apply, bool⟩, read :: Hash⟨SMT::Apply, bool⟩) → void
+        modifies found, read
         decreases subject
         case subject
         when SMT::Apply
+          if read.key?(subject)
+            return
+          end
+          read[subject] = true
           let elements = subject.arguments[0]
           if subject.function == "frozen.Array" && elements.is_a?(SMT::Apply) && !variable?(subject)
-            found[elements.to_s.freeze] = elements
+            found[elements] = true
           end
-          subject.arguments.each { |argument| collect_contents(argument, found) }
+          subject.arguments.each { |argument| collect_contents(argument, found, read) }
         when SMT::Quantifier
-          collect_contents(subject.body, found)
+          collect_contents(subject.body, found, read)
         end
       end
 
@@ -678,7 +725,9 @@ module Parfe
         unless subject.is_a?(SMT::Apply) && subject.function == "v.seq"
           return false
         end
-        SMT.function_list(subject).any? { |name| @named.key?(name) }
+        let used = new Hash⟨frozen String, bool⟩()
+        SMT.functions(subject, used)
+        used.keys.any? { |name| @named.key?(name) }
       end
 
       # Whether the term has the variable of a quantifier or of a sum, which `Verifier` names `?0`, `?1`, and so on

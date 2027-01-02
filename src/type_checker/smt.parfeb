@@ -26,16 +26,60 @@ module Parfe
       # a query has in many places, each of which is the same term wherever it is: `digest`, the hash of the function
       # and of the arguments, is computed where it is made, and is compared first, so that a hash finds it without
       # reading the terms in it.
-      data Apply(digest :: Integer, function :: frozen String, arguments :: frozen Array⟨term⟩)
+      #
+      # A term is a graph: the argument of a measure is one object in all the places where its term has it, so a term of
+      # a few hundred applications can have more places for them than can be walked, and be written with more characters
+      # than can be kept. So what reads a term reads an application once, and not where it is again: a walk takes a
+      # table of those that it has read, and a table of terms is by the terms, and not by what they are written with.
+      # `bound` is whether it has a variable, `quantified` whether it has a quantifier, and `summed` whether it has a
+      # sum, which are computed where it is made too.
+      data Apply(
+        digest :: Integer,
+        function :: frozen String,
+        arguments :: frozen Array⟨term⟩,
+        bound :: bool,
+        quantified :: bool,
+        summed :: bool
+      )
         private new
 
         def self.of(function :: frozen String, arguments :: frozen Array⟨term⟩) → Apply
           let digest = [function.hash, arguments.map { |argument| argument.hash }.hash].hash
-          new Apply(digest: digest, function: function, arguments: arguments)
+          var bound = false
+          var quantified = false
+          var summed = false
+          arguments.each do |argument|
+            if argument.is_a?(Apply)
+              bound ||= argument.bound
+              quantified ||= argument.quantified
+              summed ||= argument.summed
+            elsif argument.is_a?(Name)
+              bound ||= argument.name.start_with?("?")
+            elsif argument.is_a?(Quantifier) || argument.is_a?(Sum)
+              bound ||= SMT.bound?(argument)
+              quantified ||= SMT.quantified?(argument)
+              summed ||= SMT.summed?(argument)
+            end
+          end
+          new Apply(digest: digest, function: function, arguments: arguments, bound: bound, quantified: quantified, summed: summed)
         end
 
         override def hash → Integer
           digest
+        end
+
+        override def ==(other :: unknown) → bool
+          case other
+          when Apply
+            equal?(other) || (digest == other.digest && function == other.function &&
+              (SMT.same_terms?(arguments, other.arguments) || SMT.same?(self, other, new Hash())))
+          else
+            false
+          end
+        end
+
+        override def eql?(other :: unknown) → bool
+          self == other
         end
 
         override def to_s → fresh String
@@ -91,6 +135,72 @@ module Parfe
         override def to_s → fresh String
           SMT.text_of_term(self)
         end
+      end
+
+      # Whether the two are written the same. `read` has the applications that are found to be, by their digests, each
+      # with the one of the other term: two terms that are made apart have the same applications in many places. It walks
+      # the terms to their ends, which is not proved, as a hash is taken to call `eql?` of every class, which calls it.
+      def self.same?(left :: term?, right :: term?, read :: Hash⟨Integer, [Apply, Apply]⟩) → bool
+        modifies read
+        decreases trusted
+        case left
+        when nil
+          right.nil?
+        when Name
+          right.is_a?(Name) && left.name == right.name
+        when Number
+          right.is_a?(Number) && left.value == right.value
+        when Characters
+          right.is_a?(Characters) && left.value == right.value
+        when Quantifier
+          right.is_a?(Quantifier) && left.kind == right.kind && left.variable.name == right.variable.name &&
+            same?(left.low, right.low, read) && same?(left.high, right.high, read) && same?(left.set, right.set, read) &&
+            same?(left.body, right.body, read)
+        when Sum
+          right.is_a?(Sum) && left.variable.name == right.variable.name && same?(left.sequence, right.sequence, read) &&
+            same?(left.body, right.body, read)
+        when Apply
+          if left.equal?(right)
+            return true
+          end
+          unless right.is_a?(Apply) && left.digest == right.digest && left.function == right.function && left.arguments.size == right.arguments.size
+            return false
+          end
+          let known = read[left.digest]
+          if known
+            let first, second = known
+            if first.equal?(left) && second.equal?(right)
+              return true
+            end
+          end
+          var index = 0
+          var nested = false
+          left.arguments.each do |argument|
+            unless same?(argument, right.arguments[index], read)
+              return false
+            end
+            nested ||= argument.is_a?(Apply)
+            index += 1
+          end
+          read[left.digest] = [left, right] if nested
+          true
+        end
+      end
+
+      # Whether the terms are the objects of the others
+      def self.same_terms?(terms :: view Array⟨term⟩, others :: view Array⟨term⟩) → bool
+        unless terms.size == others.size
+          return false
+        end
+        var index = 0
+        while index < terms.size
+          decreases terms.size - index
+          unless terms.fetch(index).equal?(others.fetch(index))
+            return false
+          end
+          index += 1
+        end
+        true
       end
 
       # The text of the term in SMT-LIB: the text of an application has the texts of its arguments. A quantifier and a
@@ -450,58 +560,17 @@ module Parfe
       # The names in the term
       def self.names(subject :: term, found :: Hash⟨frozen String, bool⟩) → void
         modifies found
-        decreases subject
-        case subject
-        when Name
-          found[subject.name] = true
-        when Apply
-          subject.arguments.each { |argument| names(argument, found) }
-        when Quantifier
-          let low = subject.low
-          let high = subject.high
-          let set = subject.set
-          if low
-            names(low, found)
-          end
-          if high
-            names(high, found)
-          end
-          if set
-            names(set, found)
-          end
-          names(subject.body, found)
-        when Sum
-          names(subject.sequence, found)
-          names(subject.body, found)
-        end
+        let survey = new Survey()
+        survey.add(subject)
+        survey.names.each_key { |name| found[name] = true }
       end
 
       # The functions in the term
       def self.functions(subject :: term, found :: Hash⟨frozen String, bool⟩) → void
         modifies found
-        decreases subject
-        case subject
-        when Apply
-          found[subject.function] = true
-          subject.arguments.each { |argument| functions(argument, found) }
-        when Quantifier
-          let low = subject.low
-          let high = subject.high
-          let set = subject.set
-          if low
-            functions(low, found)
-          end
-          if high
-            functions(high, found)
-          end
-          if set
-            functions(set, found)
-          end
-          functions(subject.body, found)
-        when Sum
-          functions(subject.sequence, found)
-          functions(subject.body, found)
-        end
+        let survey = new Survey()
+        survey.add(subject)
+        survey.functions.each_key { |function| found[function] = true }
       end
 
       # Whether the term has a variable of a quantifier, of a sum, or of the term of a function, whose names begin with
@@ -512,7 +581,7 @@ module Parfe
         when Name
           subject.name.start_with?("?")
         when Apply
-          subject.arguments.any? { |argument| bound?(argument) }
+          subject.bound
         when Quantifier
           let low = subject.low
           let high = subject.high
@@ -525,35 +594,6 @@ module Parfe
         end
       end
 
-      # The functions in the term, as `functions` finds them, once or more
-      def self.function_list(subject :: term) → fresh Array⟨frozen String⟩
-        decreases subject
-        let found = new Array⟨frozen String⟩()
-        case subject
-        when Apply
-          found << subject.function
-          subject.arguments.each { |argument| found.concat(function_list(argument)) }
-        when Quantifier
-          let low = subject.low
-          let high = subject.high
-          let set = subject.set
-          if low
-            found.concat(function_list(low))
-          end
-          if high
-            found.concat(function_list(high))
-          end
-          if set
-            found.concat(function_list(set))
-          end
-          found.concat(function_list(subject.body))
-        when Sum
-          found.concat(function_list(subject.sequence))
-          found.concat(function_list(subject.body))
-        end
-        found
-      end
-
       # Whether the term has a quantifier
       def self.quantified?(subject :: term) → bool
         decreases subject
@@ -561,7 +601,7 @@ module Parfe
         when Quantifier
           true
         when Apply
-          subject.arguments.any? { |argument| quantified?(argument) }
+          subject.quantified
         when Sum
           quantified?(subject.sequence) || quantified?(subject.body)
         else
@@ -576,7 +616,7 @@ module Parfe
         when Quantifier
           subject.every? || chosen?(subject.body)
         when Apply
-          subject.arguments.any? { |argument| chosen?(argument) }
+          subject.quantified && subject.arguments.any? { |argument| chosen?(argument) }
         else
           false
         end
@@ -589,7 +629,7 @@ module Parfe
         when Sum
           true
         when Apply
-          subject.arguments.any? { |argument| summed?(argument) }
+          subject.summed
         when Quantifier
           let low = subject.low
           let high = subject.high
@@ -687,93 +727,67 @@ module Parfe
         end
       end
 
-      # The term with `value` for the variable of a quantifier or of a sum, which is a name. `origins` takes the
-      # elements `(seq.nth s i)` that are written so, as pairs of the two terms in SMT-LIB: the new one and the one it
-      # is written for.
-      def self.substitute(subject :: term, variable :: view String, value :: term, origins :: Array⟨[frozen String, frozen String]⟩) → term
+      # The term with `value` for the variable of a quantifier or of a sum, which is a name that begins with `?`.
+      # `origins` takes the elements `(seq.nth s i)` that are written so, as pairs of the two terms: the new one and the
+      # one it is written for.
+      def self.substitute(subject :: term, variable :: view String, value :: term, origins :: Array⟨[term, term]⟩) → term
         modifies origins
-        let written = substituted(subject, variable, value)
-        origins.concat(written.origins)
-        written.term
+        replaced(subject, variable, value, origins, new Hash())
       end
 
-      # A term with a value for a variable, with the elements `(seq.nth s i)` that are written so, as pairs of the two
-      # terms in SMT-LIB: the new one and the one it is written for
-      data Substituted(term :: term, origins :: frozen Array⟨[frozen String, frozen String]⟩)
-      end
-
-      # The term with `value` for the variable, and the elements that are written so, which `substitute` adds to the
-      # pairs that it is given
-      def self.substituted(subject :: term, variable :: view String, value :: term) → Substituted
+      # `written` has the terms that are written so, by the terms. A term without variables is itself.
+      private def self.replaced(subject :: term, variable :: view String, value :: term, origins :: Array⟨[term, term]⟩, written :: Hash⟨Apply, term⟩) → term
+        modifies origins, written
         decreases subject
         case subject
         when Name
-          new Substituted(term: subject.name == variable ? value : subject, origins: [])
+          subject.name == variable ? value : subject
         when Apply
-          let origins = new Array⟨[frozen String, frozen String]⟩()
-          let arguments = subject.arguments.map do |argument|
-            let inner = substituted(argument, variable, value)
-            origins.concat(inner.origins)
-            inner.term
+          unless subject.bound
+            return subject
           end
-          let replaced = apply(subject.function, arguments)
-          if (subject.function == "seq.nth" || subject.function == "select") && replaced != subject
-            origins << ([replaced.to_s.freeze, subject.to_s.freeze] :: [frozen String, frozen String])
+          let found = written[subject]
+          if found
+            return found
           end
-          new Substituted(term: replaced, origins: origins)
+          let arguments = subject.arguments.map { |argument| replaced(argument, variable, value, origins, written) }
+          if same_terms?(arguments, subject.arguments)
+            written[subject] = subject
+            return subject
+          end
+          let made = apply(subject.function, arguments)
+          if (subject.function == "seq.nth" || subject.function == "select") && made != subject
+            origins << ([made, subject] :: [term, term])
+          end
+          written[subject] = made
+          made
         when Quantifier
           # The variable of a quantifier is its own in its body, and not in its ends
-          let origins = new Array⟨[frozen String, frozen String]⟩()
           let low = subject.low
           let high = subject.high
           let set = subject.set
-          var low_term = nil :: term?
-          if low
-            let inner = substituted(low, variable, value)
-            origins.concat(inner.origins)
-            low_term = inner.term
-          end
-          var high_term = nil :: term?
-          if high
-            let inner = substituted(high, variable, value)
-            origins.concat(inner.origins)
-            high_term = inner.term
-          end
-          var set_term = nil :: term?
-          if set
-            let inner = substituted(set, variable, value)
-            origins.concat(inner.origins)
-            set_term = inner.term
-          end
-          var body = subject.body
-          if subject.variable.name != variable
-            let inner = substituted(subject.body, variable, value)
-            origins.concat(inner.origins)
-            body = inner.term
-          end
-          new Substituted(term: subject.with(low: low_term, high: high_term, set: set_term, body: body), origins: origins)
+          let low_term = low ? replaced(low, variable, value, origins, written) : nil
+          let high_term = high ? replaced(high, variable, value, origins, written) : nil
+          let set_term = set ? replaced(set, variable, value, origins, written) : nil
+          let body = subject.variable.name == variable ? subject.body : replaced(subject.body, variable, value, origins, written)
+          subject.with(low: low_term, high: high_term, set: set_term, body: body)
         when Sum
-          let origins = new Array⟨[frozen String, frozen String]⟩()
-          let sequence = substituted(subject.sequence, variable, value)
-          origins.concat(sequence.origins)
-          var body = subject.body
-          if subject.variable.name != variable
-            let inner = substituted(subject.body, variable, value)
-            origins.concat(inner.origins)
-            body = inner.term
-          end
-          new Substituted(term: subject.with(sequence: sequence.term, body: body), origins: origins)
+          let sequence = replaced(subject.sequence, variable, value, origins, written)
+          let body = subject.variable.name == variable ? subject.body : replaced(subject.body, variable, value, origins, written)
+          subject.with(sequence: sequence, body: body)
         else
-          new Substituted(term: subject, origins: [])
+          subject
         end
       end
 
       # What Z3 answers to `(check-sat)`, and the values of the terms asked when it is `:sat`. It is `:rejected` when
       # Z3 answers another thing to the query, as an error of a command, and `:failed` when Z3 does not run: `message`
-      # has what it answers, or why it does not run.
+      # has what it answers, or why it does not run. `values` are by the texts that are asked, and `term_values` those of
+      # the terms of the query, by the terms, where the verifier asks it.
       data Answer(
         status :: :failed | :rejected | :sat | :unknown | :unsat,
         values :: frozen Hash⟨frozen String, frozen String⟩,
+        term_values = {} :: frozen Hash⟨term, frozen String⟩,
         message = nil :: frozen String | nil
       )
       end

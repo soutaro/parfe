@@ -323,9 +323,9 @@ module Parfe
         @declaring = false
         # The types of the elements `(seq.nth s i)` that the formulas read, by their terms
         @elements = ::Hash.new()
-        # The types of the values of the maps, `(select (map.of m) k)`, by the terms in SMT-LIB
+        # The types of the values of the maps, `(select (map.of m) k)`, by the terms
         @map_values = ::Hash.new()
-        # The types of the members of the sets, `(select (set.of s) x)`, by the terms of the members in SMT-LIB
+        # The types of the members of the sets, `(select (set.of s) x)`, by the terms of the members
         @set_members = ::Hash.new()
         # The types of the two values of each `=` and `≠` that the formulas read, in their order: `check!` runs them
         # as `==` and `!=`
@@ -881,16 +881,19 @@ module Parfe
       private def content_facts(assertions)
 
         facts = ::Array.new()
-        used = ::Hash.new()
-        assertions.each { |assertion| ::Parfe::TypeChecker::SMT.functions(assertion, used) }
-        unless used.keys.any? { |name| name.start_with?("frozen.".freeze) }
+        survey = ::Parfe::TypeChecker::SMT::Survey.new()
+        assertions.dup.freeze.each { |assertion| survey.add(assertion) }
+        unless survey.functions.keys.any? { |name| name.start_with?("frozen.".freeze) }
           return facts
         end
         applications = ::Array.new()
         written = ::Hash.new()
+        # The terms that each is read of
+        contained = ::Hash.new()
+        placed = ::Hash.new()
         assertions.each do |assertion|
-          collect_contents(assertion, applications)
-          collect_written(assertion, written)
+          collect_contents(assertion, applications, contained)
+          collect_written(assertion, written, placed)
         end
         compared = ::Hash.new()
         places = written.dup.freeze
@@ -902,14 +905,15 @@ module Parfe
             end
           end
         end
-        assertions.each { |assertion| collect_compared(assertion, places, compared) }
+        read_terms = ::Hash.new()
+        assertions.each { |assertion| collect_compared(assertion, places, compared, read_terms) }
         # The fields that the assertions say the elements of, as those of a new value
         given = ::Hash.new()
         assertions.each do |assertion|
           field = assertion.is_a?(::Parfe::TypeChecker::SMT::Apply) && assertion.function == "=".freeze ? assertion.arguments[0] : nil
           value = assertion.is_a?(::Parfe::TypeChecker::SMT::Apply) ? assertion.arguments[1] : nil
           if field && value.is_a?(::Parfe::TypeChecker::SMT::Apply) && value.function.start_with?("frozen.".freeze)
-            given[field.to_s.freeze] = true
+            given[field] = true
           end
         end
         applications.uniq.freeze.each do |application|
@@ -921,7 +925,7 @@ module Parfe
               read.arguments.each_with_index { |argument, index| facts << ::Parfe::TypeChecker::SMT.equality(argument, application.arguments.fetch(index)) }
               facts << instance_of([name].freeze, application)
             end
-          elsif compared.key?(family_of(application.function)) && !given.key?(application.to_s)
+          elsif compared.key?(family_of(application.function)) && !given.key?(application)
             family = @values.family(application.function)
             version = @values.version(application.function)
             declared = family ? family.type : (version ? version.type : nil)
@@ -935,32 +939,38 @@ module Parfe
       end
 
       # The fields of the values of `data`, and the values of elements, in the term, without the variables of quantifiers
-      private def collect_contents(subject, found)
+      #
+      # `read` has the terms that are read.
+      private def collect_contents(subject, found, read)
 
 
         case subject
         when ::Parfe::TypeChecker::SMT::Apply
+          if read.key?(subject)
+            return
+          end
+          read[subject] = true
           if !::Parfe::TypeChecker::SMT.bound?(subject) && (subject.function.start_with?("frozen.".freeze) || (subject.arguments.size == 1 && content_field?(subject.function)))
             found << subject
           end
-          subject.arguments.each { |argument| collect_contents(argument, found) }
+          subject.arguments.each { |argument| collect_contents(argument, found, read) }
         when ::Parfe::TypeChecker::SMT::Quantifier
           low = subject.low
           high = subject.high
           set = subject.set
           if low
-            collect_contents(low, found)
+            collect_contents(low, found, read)
           end
           if high
-            collect_contents(high, found)
+            collect_contents(high, found, read)
           end
           if set
-            collect_contents(set, found)
+            collect_contents(set, found, read)
           end
-          collect_contents(subject.body, found)
+          collect_contents(subject.body, found, read)
         when ::Parfe::TypeChecker::SMT::Sum
-          collect_contents(subject.sequence, found)
-          collect_contents(subject.body, found)
+          collect_contents(subject.sequence, found, read)
+          collect_contents(subject.body, found, read)
         end
       end
 
@@ -971,42 +981,54 @@ module Parfe
       end
 
       # The places of the functions, by the indexes of their arguments, that take a value of elements in the term
-      private def collect_written(subject, found)
+      #
+      # `read` has the terms that are read.
+      private def collect_written(subject, found, read)
 
 
         case subject
         when ::Parfe::TypeChecker::SMT::Apply
+          if read.key?(subject)
+            return
+          end
+          read[subject] = true
           other = subject.function == "=".freeze
           subject.arguments.each_with_index do |argument, index|
             if content_value?(argument)
               found[[subject.function, other ? 0 : index].freeze] = true
             end
           end
-          subject.arguments.each { |argument| collect_written(argument, found) }
+          subject.arguments.each { |argument| collect_written(argument, found, read) }
         when ::Parfe::TypeChecker::SMT::Quantifier
-          collect_written(subject.body, found)
+          collect_written(subject.body, found, read)
         when ::Parfe::TypeChecker::SMT::Sum
-          collect_written(subject.body, found)
+          collect_written(subject.body, found, read)
         end
       end
 
       # The fields that the term compares with a value of elements, or gives to a function where it takes one
-      private def collect_compared(subject, places, found); places.freeze
+      #
+      # `read` has the terms that are read.
+      private def collect_compared(subject, places, found, read); places.freeze
 
 
         case subject
         when ::Parfe::TypeChecker::SMT::Apply
+          if read.key?(subject)
+            return
+          end
+          read[subject] = true
           valued = subject.function == "=".freeze && subject.arguments.any? { |argument| content_value?(argument) }
           subject.arguments.each_with_index do |argument, index|
             if argument.is_a?(::Parfe::TypeChecker::SMT::Apply) && argument.arguments.size == 1 && (subject.function == "=".freeze ? valued : places.key?([subject.function, index].freeze))
               found[family_of(argument.function)] = true
             end
           end
-          subject.arguments.each { |argument| collect_compared(argument, places, found) }
+          subject.arguments.each { |argument| collect_compared(argument, places, found, read) }
         when ::Parfe::TypeChecker::SMT::Quantifier
-          collect_compared(subject.body, places, found)
+          collect_compared(subject.body, places, found, read)
         when ::Parfe::TypeChecker::SMT::Sum
-          collect_compared(subject.body, places, found)
+          collect_compared(subject.body, places, found, read)
         end
       end
 
@@ -1097,7 +1119,7 @@ module Parfe
       # Whether Z3 proves the facts of the type of the value, with no other facts
       private def proved_type?(term, expected)
 
-        key = "#{term} :: #{expected}"
+        key = [term, expected.to_s.dup.freeze].freeze
         unless @written.key?(key)
           collecting = @collecting
           @collecting = nil
@@ -1451,7 +1473,7 @@ module Parfe
           map = ::Parfe::TypeChecker::SMT.map_of(bound.term)
           keys = ::Parfe::TypeChecker::SMT.apply("map.keys".freeze, [map].freeze)
           key = ::Parfe::TypeChecker::SMT.named("?#{@binding}")
-          @set_members[keys.to_s] = key_type
+          @set_members[keys] = key_type
           return ::Parfe::TypeChecker::SMT::Quantifier.new(kind: :exists, variable: key, set: keys, body: ::Parfe::TypeChecker::SMT.equality(::Parfe::TypeChecker::SMT.apply("select".freeze, [map, key].freeze), given))
         end
         ::Parfe::TypeChecker::SMT.equality(bound.term, given)
@@ -1748,10 +1770,10 @@ module Parfe
       # The types of the values that both narrow, each of which is of one or of the other
       private def either_type(left, right); left.freeze; right.freeze
         either = ::Hash.new()
-        left.each do |name, subject|
-          other = right[name]
+        left.each do |term, subject|
+          other = right[term]
           if other
-            either[name] = ::Parfe::TypeChecker::Types.union([subject, other].freeze)
+            either[term] = ::Parfe::TypeChecker::Types.union([subject, other].freeze)
           end
         end
         either
@@ -1773,7 +1795,7 @@ module Parfe
               bound = narrowed_value(subject, scope, labels)
               if bound
                 narrowed = ::Parfe::TypeChecker::Types.union(members(bound.type).reject { |member| member.is_a?(::Parfe::TypeChecker::Types::Nil) })
-                return scope.with(narrowed: scope.narrowed.merge({ bound.term.to_s.freeze => narrowed }.freeze))
+                return scope.with(narrowed: scope.narrowed.merge({ bound.term => narrowed }.freeze))
               end
             end
           end
@@ -1786,12 +1808,12 @@ module Parfe
           end
           tested = ::Parfe::TypeChecker::Types::ClassInstance.new(name: path, arguments: [].freeze)
           if truthy
-            return scope.with(narrowed: scope.narrowed.merge({ bound.term.to_s.freeze => tested }.freeze))
+            return scope.with(narrowed: scope.narrowed.merge({ bound.term => tested }.freeze))
           end
           # The members of the class of the test, and of those that inherit it, are left out
           all = @subtyping.opened(bound.type)
           left = all.reject { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && @subtyping.ancestors(member).any? { |ancestor| ancestor.name == path } }
-          left.empty? || left.size == all.size ? scope : scope.with(narrowed: scope.narrowed.merge({ bound.term.to_s.freeze => ::Parfe::TypeChecker::Types.union(left) }.freeze))
+          left.empty? || left.size == all.size ? scope : scope.with(narrowed: scope.narrowed.merge({ bound.term => ::Parfe::TypeChecker::Types.union(left) }.freeze))
         when ::Parfe::AST::Spec::Binary
           if (node.operator == :"∧" && truthy) || (node.operator == :"∨" && !truthy)
             return narrow(node.right, truthy, narrow(node.left, truthy, scope, labels), labels)
@@ -1810,7 +1832,7 @@ module Parfe
             if map && entries && key
               _keys, values = entries
               looked = ::Parfe::TypeChecker::SMT.apply("select".freeze, [::Parfe::TypeChecker::SMT.map_of(map.term), key.term].freeze)
-              return scope.with(narrowed: scope.narrowed.merge({ looked.to_s.freeze => values }.freeze))
+              return scope.with(narrowed: scope.narrowed.merge({ looked => values }.freeze))
             end
           end
           scope
@@ -1858,7 +1880,7 @@ module Parfe
         name = node.name.to_s
         shown = labels.key?(name) ? labels[name] : nil
         bound = inner.variables[node.name]
-        shown.nil? || (bound && shown.to_s == bound.term.to_s) ? labels : ::Parfe::Shared::Table.new()
+        shown.nil? || (bound && shown == bound.term) ? labels : ::Parfe::Shared::Table.new()
       end
 
       # A variable, an instance variable, a path of readers, `self`, `result`, `x′`, `nil`, `true`, `false`, or a symbol
@@ -2047,7 +2069,7 @@ module Parfe
           # `result` of the formula of a method is not written
           labels[node.is_a?(::Parfe::AST::Spec::Result) ? "result".freeze : node.location.text.freeze] = found.term
         end
-        narrowed = scope.narrowed[found.term.to_s]
+        narrowed = scope.narrowed[found.term]
         narrowed && !disjoint?(found.type, narrowed) ? found.with(type: narrowed) : found
       end
 
@@ -2725,7 +2747,7 @@ module Parfe
           return nil
         end
         captured = ::Array.new()
-        captured_values(body.term, variable.name, captured)
+        captured_values(body.term, variable.name, captured, ::Hash.new())
         ::Parfe::TypeChecker::Bound.new(
           term: ::Parfe::TypeChecker::SMT.sequence(@maps.comprehension(variable, body.term, ::Parfe::TypeChecker::SMT.sequence_of(sequence.term), captured.dup.freeze, elements, body.type)),
           type: sequence_type(body.type)
@@ -2736,9 +2758,14 @@ module Parfe
       # the largest terms without it that are values and name a value of the program or a parameter of a definition.
       # The function of the comprehension is of them, so that the comprehensions of a term are of one function
       # whatever those values are written as, as `by` in the term of a measure and `subst(s->entries)` in a contract.
-      private def captured_values(term, variable, found)
+      # `read` has the terms that are read.
+      private def captured_values(term, variable, found, read)
 
 
+        if read.key?(term)
+          return
+        end
+        read[term] = true
         names = ::Hash.new()
         ::Parfe::TypeChecker::SMT.names(term, names)
         unless names.keys.any? { |name| value_name?(name) }
@@ -2749,7 +2776,7 @@ module Parfe
           return
         end
         if term.is_a?(::Parfe::TypeChecker::SMT::Apply)
-          term.arguments.each { |argument| captured_values(argument, variable, found) }
+          term.arguments.each { |argument| captured_values(argument, variable, found, read) }
         end
       end
 
@@ -2831,7 +2858,7 @@ module Parfe
           return nil
         end
         captured = ::Array.new()
-        captured_values(body.term, variable.name, captured)
+        captured_values(body.term, variable.name, captured, ::Hash.new())
         map = ::Parfe::TypeChecker::SMT.map(@maps.comprehension(variable, body.term, source.term, captured.dup.freeze, source.keys, body.type, source.domain))
         ::Parfe::TypeChecker::Bound.new(term: map, type: map_type(source.keys, non_nil(body.type)))
       end
@@ -2873,9 +2900,8 @@ module Parfe
       # Keeps the type of a value `(select m k)` that a formula reads, as `element_of`
       private def map_value_of(term, ty)
 
-        written = term.to_s
-        known = ::Parfe::TypeChecker::SMT.bound?(term) ? @map_values[written] : nil
-        @map_values[written] = known ? ::Parfe::TypeChecker::Types.union([known, ty].freeze) : ty
+        known = term.bound ? @map_values[term] : nil
+        @map_values[term] = known ? ::Parfe::TypeChecker::Types.union([known, ty].freeze) : ty
       end
 
       # Two maps are equal where their values of every key are: of the two values of each pair, where they are maps
@@ -2955,9 +2981,8 @@ module Parfe
       # same name, so an element of them, as `r[0]` of `∀ r ∈ s. r[0] = 1`, can be of two types: it is of one of them.
       private def element_of(element, ty)
 
-        written = element.to_s
-        known = ::Parfe::TypeChecker::SMT.bound?(element) ? @elements[written] : nil
-        @elements[written] = known ? ::Parfe::TypeChecker::Types.union([known, ty].freeze) : ty
+        known = element.bound ? @elements[element] : nil
+        @elements[element] = known ? ::Parfe::TypeChecker::Types.union([known, ty].freeze) : ty
       end
 
       # --- Maps
@@ -3138,7 +3163,7 @@ module Parfe
         found = set_members(bound.type)
         if found
           array = ::Parfe::TypeChecker::SMT.set_of(bound.term)
-          @set_members[array.to_s] = found
+          @set_members[array] = found
           return [array, found].freeze
         end
         error("`#{operand.location.text}` is `#{bound.type}`, which is not a set", operand.location)
@@ -3497,7 +3522,7 @@ module Parfe
             @ghost_reads += 1
             set = keys ? ::Parfe::TypeChecker::SMT.apply("map.keys".freeze, [::Parfe::TypeChecker::SMT.map_of(sequence.term)].freeze) : ::Parfe::TypeChecker::SMT.set_of(sequence.term)
             member_type = (keys ? keys[0] : set_members(sequence.type)) || ::Parfe::TypeChecker::Types::Unknown.new()
-            @set_members[set.to_s] = member_type
+            @set_members[set] = member_type
             read_as = binder_type(binder, member_type, keys ? "keys".freeze : "members".freeze, scope)
             @binding += 1
             inner = scope.with(variables: scope.variables.merge({ binder.name => ::Parfe::TypeChecker::Bound.new(term: variable, type: read_as) }.freeze))
@@ -3505,7 +3530,7 @@ module Parfe
               # The value of a key of the map is not nil
               _key_type, value_type = keys
               looked = ::Parfe::TypeChecker::SMT.apply("select".freeze, [::Parfe::TypeChecker::SMT.map_of(sequence.term), variable].freeze)
-              inner = inner.with(narrowed: inner.narrowed.merge({ looked.to_s.freeze => value_type }.freeze))
+              inner = inner.with(narrowed: inner.narrowed.merge({ looked => value_type }.freeze))
             end
             body = quantifier(node, rest, inner, ::Parfe::Shared::Table.new(), given)
             @binding -= 1
@@ -4518,15 +4543,9 @@ module Parfe
           # Each call of a function of the group has a value where the rule derives
           calls = ::Array.new()
           read = (value ? terms + [value].freeze : terms.dup).freeze
-          read.each { |term| least_calls(term, functions, calls) }
-          distinct = ::Hash.new()
-          calls.each do |call|
-            key = call.to_s.freeze
-            unless distinct.key?(key)
-              distinct[key] = call
-            end
-          end
-          valued = distinct.values.map { |call| ::Parfe::TypeChecker::SMT.negation(::Parfe::TypeChecker::SMT.equality(call, nil_value)) }
+          listed = ::Hash.new()
+          read.each { |term| least_calls(term, functions, calls, listed) }
+          valued = calls.uniq.map { |call| ::Parfe::TypeChecker::SMT.negation(::Parfe::TypeChecker::SMT.equality(call, nil_value)) }
           if collecting
             written.to_a.each { |made| collecting.written << made.with(facts: (made.facts + valued).freeze) }
           end
@@ -4555,14 +4574,18 @@ module Parfe
         first ? !first.value.nil? : false
       end
 
-      # The calls of the functions in the term, outside the quantifiers
-      private def least_calls(term, functions, found)
+      # The calls of the functions in the term, outside the quantifiers. `read` has the terms that are read.
+      private def least_calls(term, functions, found, read)
 
 
         unless term.is_a?(::Parfe::TypeChecker::SMT::Apply)
           return
         end
-        term.arguments.each { |argument| least_calls(argument, functions, found) }
+        if read.key?(term)
+          return
+        end
+        read[term] = true
+        term.arguments.each { |argument| least_calls(argument, functions, found, read) }
         if functions.include?(term.function)
           found << term
         end
@@ -5254,7 +5277,7 @@ module Parfe
         height = ::Parfe::TypeChecker::SMT.named("?r.k".freeze)
         smaller = ::Parfe::TypeChecker::SMT.integer(::Parfe::TypeChecker::SMT.apply("-".freeze, [::Parfe::TypeChecker::SMT.number_of(height), ::Parfe::TypeChecker::SMT.number(1)].freeze))
         prefixed = templates.map do |template|
-          derived = prefix_calls(template.body, group, smaller)
+          derived = prefix_calls(template.body, group, smaller, ::Hash.new())
           positive = ::Parfe::TypeChecker::SMT.apply(">".freeze, [::Parfe::TypeChecker::SMT.number_of(height), ::Parfe::TypeChecker::SMT.number(0)].freeze)
           # A function has no value of the derivations of the height 0
           body = template.sort == "Bool".freeze ? ::Parfe::TypeChecker::SMT.conjunction([positive, derived].freeze) : ::Parfe::TypeChecker::SMT.condition(positive, derived, nil_value)
@@ -5281,24 +5304,31 @@ module Parfe
       end
 
       # The term with the calls of the predicates of the group, which are their placeholders, made calls of their
-      # derivations of the height
-      private def prefix_calls(subject, group, height); group.freeze
+      # derivations of the height. `written` has the terms that are written so, by the terms.
+      private def prefix_calls(subject, group, height, written); group.freeze
+
 
         case subject
         when ::Parfe::TypeChecker::SMT::Apply
-          arguments = subject.arguments.map { |argument| prefix_calls(argument, group, height) }
+          found = written[subject]
+          if found
+            return found
+          end
+          arguments = subject.arguments.map { |argument| prefix_calls(argument, group, height, written) }
           member = group.find { |candidate| ::Parfe::TypeChecker::Recursions.placeholder(candidate.name) == subject.function }
-          member ? ::Parfe::TypeChecker::SMT.apply(::Parfe::TypeChecker::Recursions.placeholder(prefix_name(member.name)), [height].freeze + arguments) : ::Parfe::TypeChecker::SMT.apply(subject.function, arguments)
+          made = member ? ::Parfe::TypeChecker::SMT.apply(::Parfe::TypeChecker::Recursions.placeholder(prefix_name(member.name)), [height].freeze + arguments) : ::Parfe::TypeChecker::SMT.apply(subject.function, arguments)
+          written[subject] = made
+          made
         when ::Parfe::TypeChecker::SMT::Quantifier
           low = subject.low
           high = subject.high
           set = subject.set
           subject.with(
-            low: low ? prefix_calls(low, group, height) : nil, high: high ? prefix_calls(high, group, height) : nil,
-            set: set ? prefix_calls(set, group, height) : nil, body: prefix_calls(subject.body, group, height)
+            low: low ? prefix_calls(low, group, height, written) : nil, high: high ? prefix_calls(high, group, height, written) : nil,
+            set: set ? prefix_calls(set, group, height, written) : nil, body: prefix_calls(subject.body, group, height, written)
           )
         when ::Parfe::TypeChecker::SMT::Sum
-          subject.with(sequence: prefix_calls(subject.sequence, group, height), body: prefix_calls(subject.body, group, height))
+          subject.with(sequence: prefix_calls(subject.sequence, group, height, written), body: prefix_calls(subject.body, group, height, written))
         else
           subject
         end
@@ -5475,7 +5505,9 @@ module Parfe
         end
         names = ::Hash.new()
         group.each { |member| names[base.fetch(member.name)] = prefixes.fetch(member.name) }
-        unless ::Parfe::TypeChecker::SMT.function_list(subject).any? { |function| names.key?(function) }
+        used = ::Hash.new()
+        ::Parfe::TypeChecker::SMT.functions(subject, used)
+        unless used.keys.any? { |function| names.key?(function) }
           return nil
         end
         ::Parfe::TypeChecker::Recursions.lowered(subject, names, ::Parfe::TypeChecker::SMT.integer(::Parfe::TypeChecker::SMT.apply("-".freeze, [height, ::Parfe::TypeChecker::SMT.number(1)].freeze)))
@@ -6056,7 +6088,7 @@ module Parfe
         general = defined.with(ancestor: defined.definition.self_type)
         probe.reached << ::Parfe::TypeChecker::Reached.new(defined: general, measured: @measuring > 0)
         result_type = formula_type(return_type)
-        key = "#{defined.key.join("::".freeze)} #{object.term} #{variables.values.map { |bound| bound.term.to_s }.join(" ".freeze)}".freeze
+        key = [defined.key.join("::".freeze).freeze, ([object.term].freeze + variables.values.map { |bound| bound.term }).freeze].freeze
         known = probe.values[key]
         if known
           return ::Parfe::TypeChecker::Bound.new(term: known, type: result_type)
@@ -6563,7 +6595,7 @@ module Parfe
       def unknown_reads(labels)
         found = ::Array.new()
         labels.to_h.each do |label, term|
-          read = unknown_read(term)
+          read = unknown_read(term, ::Hash.new())
           if read
             found << [label, read].freeze
           end
@@ -6571,13 +6603,19 @@ module Parfe
         found.sort_by { |label, _| label.size }
       end
 
-      private def unknown_read(term)
+      # `read` has the terms that are read, which have none
+      private def unknown_read(term, read)
+
 
         unless term.is_a?(::Parfe::TypeChecker::SMT::Apply)
           return nil
         end
+        if read.key?(term)
+          return nil
+        end
+        read[term] = true
         term.arguments.each do |argument|
-          inner = unknown_read(argument)
+          inner = unknown_read(argument, read)
           if inner
             return inner
           end
@@ -6614,14 +6652,14 @@ module Parfe
         constants = answer.values.keys.select { |name| constant?(name) }
         shown = ::Array.new()
         labels.to_h.each do |label, term|
-          declared_model = answer.values[term.to_s]
+          declared_model = answer.term_values[term]
           constant = constants.find { |candidate| answer.values[candidate] == declared_model }
-          number = answer.values[::Parfe::TypeChecker::SMT.apply("int.of".freeze, [term].freeze).to_s]
-          characters = answer.values[::Parfe::TypeChecker::SMT.text_of(term).to_s]
-          written = characters && answer.values[instance_of([:text].freeze, term).to_s] == "true".freeze ? written_text(characters) : nil
+          number = answer.term_values[::Parfe::TypeChecker::SMT.apply("int.of".freeze, [term].freeze)]
+          characters = answer.term_values[::Parfe::TypeChecker::SMT.text_of(term)]
+          written = characters && answer.term_values[instance_of([:text].freeze, term)] == "true".freeze ? written_text(characters) : nil
           if declared_model && constant
             shown << "#{label} = #{constant_text(constant)}"
-          elsif number && answer.values[instance_of([:Integer].freeze, term).to_s] == "true".freeze
+          elsif number && answer.term_values[instance_of([:Integer].freeze, term)] == "true".freeze
             shown << "#{label} = #{number.start_with?("(- ".freeze) ? "-#{number.delete_prefix("(- ".freeze).delete_suffix(")".freeze)}" : number}"
           elsif written
             shown << "#{label} = #{written}"
@@ -6799,7 +6837,10 @@ module Parfe
         # The characters of those that are texts
         characters = written ? shown.flat_map { |term| ([::Parfe::TypeChecker::SMT.text_of(term), instance_of([:text].freeze, term)].freeze) } : ([].freeze)
         queried = (shown + numbers + characters).freeze
-        asked_texts = queried.map { |term| numbered_classes(name_texts(term, text_names, ::Hash.new()), intervals, ::Hash.new()).to_s.freeze }
+        asked_texts = queried.map do |term|
+          named = name_texts(term, text_names, ::Hash.new())
+          ::Parfe::TypeChecker::SMT.shared_text(numbered_classes(named, intervals, ::Hash.new())).freeze
+        end
         text_names.each_value do |name|
           commands << "(declare-const #{name} Value)"
           commands << "(assert #{::Parfe::TypeChecker::SMT.equality(name, ::Parfe::TypeChecker::SMT.text(::Parfe::TypeChecker::SMT.apply("text.of".freeze, [name].freeze)))})"
@@ -6980,11 +7021,11 @@ module Parfe
             elements << application
           elsif function == "select".freeze
             # The values of the maps, `(select (map.of m) k)`
-            if @map_values.key?(application.to_s)
+            if @map_values.key?(application)
               looked_up << application
             end
             # The members of the sets that are looked up, `(select a x)` of an array `a` of the members of a set
-            if application.arguments.size == 2 && @set_members.key?(application.arguments.fetch(0).to_s)
+            if application.arguments.size == 2 && @set_members.key?(application.arguments.fetch(0))
               selected << application
             end
           end
@@ -7040,7 +7081,7 @@ module Parfe
         end
         # An element of a sequence is of the type of its elements, when its index is within the size
         elements.dup.freeze.each do |element|
-          element_type = @elements[element.to_s]
+          element_type = @elements[element]
           sequence = element.arguments[0]
           index = element.arguments[1]
           if element_type && sequence && index
@@ -7051,7 +7092,7 @@ module Parfe
         end
         # A value of a map is nil, or of the type of its values
         looked_up.dup.freeze.each do |looked|
-          value_type = @map_values[looked.to_s]
+          value_type = @map_values[looked]
           if value_type
             types[looked] = value_type
             type_facts << ::Parfe::TypeChecker::SMT.implication(::Parfe::TypeChecker::SMT.negation(::Parfe::TypeChecker::SMT.equality(looked, nil_value)), type_fact(looked, value_type, false))
@@ -7060,7 +7101,7 @@ module Parfe
         end
         # A member of a set is of the type of its members
         selected.dup.freeze.each do |selection|
-          member_type = @set_members[selection.arguments.fetch(0).to_s]
+          member_type = @set_members[selection.arguments.fetch(0)]
           member = selection.arguments.fetch(1)
           if member_type
             type_facts << ::Parfe::TypeChecker::SMT.implication(selection, type_fact(member, member_type, false))
@@ -7133,9 +7174,11 @@ module Parfe
         # The values shown are asked for their numbers and their characters, which can be of a sequence that no assertion
         # reads, as the size of one in a field of a `data`
         asked = ::Hash.new()
+        asked_integers = ::Hash.new()
+        asked_texts = ::Hash.new()
         shown.each do |term|
-          collect_integers(term, integers)
-          collect_texts(term, texts)
+          collect_integers(term, integers, asked_integers)
+          collect_texts(term, texts, asked_texts)
           ::Parfe::TypeChecker::SMT.functions(term, asked)
         end
         used = survey.functions
@@ -7276,10 +7319,11 @@ module Parfe
         # The values are of the terms as they are written here, with the predicates of the classes, and of the
         # constants by their names, which are not what is written for a symbol as `:"a|b"`
         values = answer.values.dup
+        term_values = ::Hash.new()
         queried.each_with_index do |term, index|
           value = answer.values[asked_texts.fetch(index)]
           if value
-            values[term.to_s.freeze] = value
+            term_values[term] = value
           end
         end
         constants.each do |name|
@@ -7297,14 +7341,14 @@ module Parfe
               [instance_of([:Integer].freeze, term), instance_of([:Integer].freeze, rewritten)].freeze
             ].freeze
             pairs.each do |original, replaced|
-              value = values[replaced.to_s]
+              value = term_values[replaced]
               if value
-                values[original.to_s.freeze] = value
+                term_values[original] = value
               end
             end
           end
         end
-        answer.with(values: values.dup)
+        answer.with(values: values.dup, term_values: term_values.dup)
       end
 
       # The intervals of the numbers of the classes among the paths, and of the classes of the constants, by their
@@ -7371,10 +7415,10 @@ module Parfe
             number = ::Parfe::TypeChecker::SMT.apply("class.of".freeze, [value].freeze)
             within(number, first, last)
           elsif subject.function == "or".freeze
-            joined_classes(subject.arguments, arguments, intervals) || (same_terms?(arguments, subject.arguments) ? subject : ::Parfe::TypeChecker::SMT.apply("or".freeze, arguments))
+            joined_classes(subject.arguments, arguments, intervals) || (::Parfe::TypeChecker::SMT.same_terms?(arguments, subject.arguments) ? subject : ::Parfe::TypeChecker::SMT.apply("or".freeze, arguments))
           elsif subject.function == "=".freeze
-            contents_equality(arguments) || (same_terms?(arguments, subject.arguments) ? subject : ::Parfe::TypeChecker::SMT.apply("=".freeze, arguments))
-          elsif same_terms?(arguments, subject.arguments)
+            contents_equality(arguments) || (::Parfe::TypeChecker::SMT.same_terms?(arguments, subject.arguments) ? subject : ::Parfe::TypeChecker::SMT.apply("=".freeze, arguments))
+          elsif ::Parfe::TypeChecker::SMT.same_terms?(arguments, subject.arguments)
             subject
           else
             ::Parfe::TypeChecker::SMT.apply(subject.function, arguments)
@@ -7434,22 +7478,6 @@ module Parfe
           end
         end
         alternatives.size < terms.size ? ::Parfe::TypeChecker::SMT.disjunction(alternatives) : nil
-      end
-
-      # Whether the terms are the objects of the others
-      private def same_terms?(terms, others)
-        unless terms.size == others.size
-          return false
-        end
-        index = 0
-        while index < terms.size
-
-          unless terms.fetch(index).equal?(others.fetch(index))
-            return false
-          end
-          index += 1
-        end
-        true
       end
 
       # The functions that the terms apply
@@ -7552,15 +7580,16 @@ module Parfe
         observations.filter_map { |observation| observation.arguments[0] }.uniq
       end
 
-      # The integers `(v.int n)` in the term
-      private def collect_integers(subject, integers)
+      # The integers `(v.int n)` in the term. `read` has the terms that are read.
+      private def collect_integers(subject, integers, read)
 
 
-        if subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
+        if subject.is_a?(::Parfe::TypeChecker::SMT::Apply) && !read.key?(subject)
+          read[subject] = true
           if subject.function == "v.int".freeze
             integers << subject
           end
-          subject.arguments.each { |argument| collect_integers(argument, integers) }
+          subject.arguments.each { |argument| collect_integers(argument, integers, read) }
         end
       end
 
@@ -7689,15 +7718,16 @@ module Parfe
         end
       end
 
-      # The texts `(v.text t)` in the term
-      private def collect_texts(subject, texts)
+      # The texts `(v.text t)` in the term. `read` has the terms that are read.
+      private def collect_texts(subject, texts, read)
 
 
-        if subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
+        if subject.is_a?(::Parfe::TypeChecker::SMT::Apply) && !read.key?(subject)
+          read[subject] = true
           if subject.function == "v.text".freeze
             texts << subject
           end
-          subject.arguments.each { |argument| collect_texts(argument, texts) }
+          subject.arguments.each { |argument| collect_texts(argument, texts, read) }
         end
       end
 
@@ -7723,14 +7753,13 @@ module Parfe
         arguments = subject.arguments.map { |argument| name_texts(argument, named, written) }
         characters = arguments[0]
         unless subject.function == "v.text".freeze && characters && !(characters.is_a?(::Parfe::TypeChecker::SMT::Apply) && characters.function == "text.of".freeze)
-          return same_terms?(arguments, subject.arguments) ? subject : ::Parfe::TypeChecker::SMT.apply(subject.function, arguments)
+          return ::Parfe::TypeChecker::SMT.same_terms?(arguments, subject.arguments) ? subject : ::Parfe::TypeChecker::SMT.apply(subject.function, arguments)
         end
-        key = characters.to_s.freeze
-        name = named[key]
+        name = named[characters]
         unless name
           # A name of a value has no space
           name = ::Parfe::TypeChecker::SMT.named("text #{named.size}")
-          named[key] = name
+          named[characters] = name
         end
         name
       end
@@ -7778,7 +7807,7 @@ module Parfe
           end
         end
         read.select { |application| application.function == "seq.nth".freeze }.freeze.each do |element|
-          element_type = @elements[element.to_s]
+          element_type = @elements[element]
           sequence = element.arguments[0]
           index = element.arguments[1]
           if element_type && sequence && index
@@ -8044,7 +8073,7 @@ module Parfe
           return ::Parfe::TypeChecker::SMT.conjunction(facts)
         end
         written = arguments.map { |argument| expand(argument, objects, known, making, expanded) }
-        same_terms?(written, arguments) ? subject : ::Parfe::TypeChecker::SMT.apply(subject.function, written)
+        ::Parfe::TypeChecker::SMT.same_terms?(written, arguments) ? subject : ::Parfe::TypeChecker::SMT.apply(subject.function, written)
       end
 
       # Whether the object is the string of a literal that is written after the object that changes was there: the

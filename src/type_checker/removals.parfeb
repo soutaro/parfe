@@ -24,33 +24,34 @@ module Parfe
 
       # What `s - t` is of the sequences that the assertions are written with, for the sets that they remove
       def self.facts(assertions :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
-        let removals = new Hash⟨frozen String, SMT::Apply⟩
-        let sequences = new Hash⟨frozen String, SMT::term⟩
-        assertions.each { |assertion| collect(assertion, removals, sequences) }
+        let removals = new Hash⟨SMT::Apply, bool⟩
+        let sequences = new Hash⟨SMT::term, bool⟩
+        # The terms that they are read of
+        let read = new Hash⟨SMT::term, bool⟩
+        assertions.each { |assertion| collect(assertion, removals, sequences, read) }
         return new Array⟨SMT::term⟩ if removals.empty?
         let facts = new Array⟨SMT::term⟩
-        sequences[SMT.empty_sequence.to_s.freeze] = SMT.empty_sequence
-        let defined = new Hash⟨frozen String, bool⟩
+        sequences[SMT.empty_sequence] = true
+        let defined = new Hash⟨SMT::term, bool⟩
         let rounds = ROUNDS
         var round = 0
         while round < rounds
           decreases rounds - round
-          let sets = removals.values.map { |removal| removal.arguments.fetch(1) }.uniq.freeze
-          let written = sequences.values.freeze
+          let sets = removals.keys.map { |removal| removal.arguments.fetch(1) }.uniq.freeze
+          let written = sequences.keys.freeze
           sets.each do |set|
             written.each do |sequence|
               let removal = SMT.apply(FUNCTION, [sequence, set])
-              let key = removal.to_s.freeze
-              next if defined.key?(key) || defined.size >= LIMIT
-              defined[key] = true
+              next if defined.key?(removal) || defined.size >= LIMIT
+              defined[removal] = true
               let fact = SMT.equality(removal, definition(sequence, set))
               facts << fact
-              collect(fact, removals, sequences)
+              collect(fact, removals, sequences, read)
             end
           end
           round += 1
         end
-        removals.each_value do |removal|
+        removals.each_key do |removal|
           facts << SMT.apply(
             "<=",
             [SMT.apply("seq.len", [removal]), SMT.apply("seq.len", [removal.arguments.fetch(0)])]
@@ -71,37 +72,40 @@ module Parfe
         SMT.apply("seq.++", sequence.arguments.map { |part| SMT.apply(FUNCTION, [part, set]) })
       end
 
-      # The removals in the term, and its sequences that are written with their elements or their parts, by their terms,
-      # without those that have the variable of a quantifier or of a sum
+      # The removals in the term, and its sequences that are written with their elements or their parts, without
+      # those that have the variable of a quantifier or of a sum. `read` has the terms that are read.
       private def self.collect(
         subject :: SMT::term,
-        removals :: Hash⟨frozen String, SMT::Apply⟩,
-        sequences :: Hash⟨frozen String, SMT::term⟩
+        removals :: Hash⟨SMT::Apply, bool⟩,
+        sequences :: Hash⟨SMT::term, bool⟩,
+        read :: Hash⟨SMT::term, bool⟩
       ) → void
-        modifies  removals, sequences
+        modifies  removals, sequences, read
         decreases subject
         case subject
         when SMT::Apply
+          return if read.key?(subject)
+          read[subject] = true
           let joined = subject.function == "seq.unit" || (subject.function == "seq.++" && subject.arguments.size > 1)
           if (joined || subject.function == FUNCTION) && !SMT.bound?(subject)
             if joined
-              sequences[subject.to_s.freeze] = subject
+              sequences[subject] = true
             else
-              removals[subject.to_s.freeze] = subject
+              removals[subject] = true
             end
           end
-          subject.arguments.each { |argument| collect(argument, removals, sequences) }
+          subject.arguments.each { |argument| collect(argument, removals, sequences, read) }
         when SMT::Quantifier
           let low = subject.low
           let high = subject.high
           let set = subject.set
-          collect(low, removals, sequences) if low
-          collect(high, removals, sequences) if high
-          collect(set, removals, sequences) if set
-          collect(subject.body, removals, sequences)
+          collect(low, removals, sequences, read) if low
+          collect(high, removals, sequences, read) if high
+          collect(set, removals, sequences, read) if set
+          collect(subject.body, removals, sequences, read)
         when SMT::Sum
-          collect(subject.sequence, removals, sequences)
-          collect(subject.body, removals, sequences)
+          collect(subject.sequence, removals, sequences, read)
+          collect(subject.body, removals, sequences, read)
         end
       end
     end

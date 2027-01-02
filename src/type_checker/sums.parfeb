@@ -13,10 +13,12 @@ module Parfe
     # So `:unsat` for what is written is `:unsat` for the assertions, and `:sat` can be for what is not written: what
     # a sum is of a sequence that is not written with its parts, as one that is only known by its elements.
     class Sums
-      let @summands :: own Hash⟨frozen String, Summand⟩
-      let @sequences :: own Hash⟨frozen String, SMT::term⟩
-      let @defined :: own Hash⟨frozen String, bool⟩
-      let @origins :: own Array⟨[frozen String, frozen String]⟩
+      let @summands :: own Hash⟨SMT::term, Summand⟩
+      let @sequences :: own Hash⟨SMT::term, bool⟩
+      let @defined :: own Hash⟨[frozen String, SMT::term], bool⟩
+      # What a term is without sums
+      let @replaced :: own Hash⟨SMT::Apply, SMT::term⟩
+      let @origins :: own Array⟨[SMT::term, SMT::term]⟩
       var @count :: Integer
 
       ROUNDS = 3 :: Integer
@@ -36,15 +38,16 @@ module Parfe
       def initialize → void
         # The functions, by their terms
         @summands = new Hash()
-        # The sequences that the functions are written for, by their terms
+        # The sequences that the functions are written for
         @sequences = new Hash()
         # The functions and the sequences that are written
         @defined = new Hash()
+        @replaced = new Hash()
         @origins = new Array()
         @count = 0
       end
 
-      # The elements `(seq.nth s i)` that were written for the ones of the sums, as pairs of the two terms in SMT-LIB:
+      # The elements `(seq.nth s i)` that were written for the ones of the sums, as pairs of the two terms:
       # the new one and the one it is written for
       attr_reader :origins
 
@@ -55,7 +58,7 @@ module Parfe
 
       # The assertions without sums, and what their functions are
       def expand(assertions :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
-        modifies @count, @defined, @sequences, @origins, @summands
+        modifies @count, @defined, @sequences, @origins, @summands, @replaced
         unless assertions.any? { |assertion| SMT.summed?(assertion) }
           return assertions.dup
         end
@@ -67,18 +70,17 @@ module Parfe
         while !pending.empty? && round < rounds
           decreases rounds - round
           let terms = pending
-          terms.each { |assertion| collect_sequences(assertion) }
+          let read = new Hash⟨SMT::Apply, bool⟩()
+          terms.each { |assertion| collect_sequences(assertion, read) }
           let found = new Array⟨SMT::term⟩()
           let summands = @summands.values
           summands.each do |summand|
-            let sequences = @sequences.to_a
-            sequences.each do |entry|
-              let key, sequence = entry
-              let defined = "#{summand.function} #{key}".freeze
-              if @defined.key?(defined) || @count >= LIMIT
+            let sequences = @sequences.keys
+            sequences.each do |sequence|
+              if @defined.key?([summand.function, sequence]) || @count >= LIMIT
                 next
               end
-              @defined[defined] = true
+              @defined[[summand.function, sequence]] = true
               @count += 1
               found << replace(definition(summand, sequence))
             end
@@ -93,13 +95,22 @@ module Parfe
 
       # The term without sums
       def replace(subject :: SMT::term) → SMT::term
-        modifies @summands, @sequences
+        modifies @summands, @sequences, @replaced
         decreases subject
         case subject
         when SMT::Sum
           SMT.apply(function_of(subject), [replace(subject.sequence)])
         when SMT::Apply
-          SMT.summed?(subject) ? SMT.apply(subject.function, subject.arguments.map { |argument| replace(argument) }) : subject
+          unless subject.summed
+            return subject
+          end
+          let known = @replaced[subject]
+          if known
+            return known
+          end
+          let written = SMT.apply(subject.function, subject.arguments.map { |argument| replace(argument) })
+          @replaced[subject] = written
+          written
         else
           subject
         end
@@ -113,12 +124,11 @@ module Parfe
           raise "a sum is normalized to a sum"
         end
         let body = normalized.body
-        let key = body.to_s.freeze
-        var summand = @summands[key]
+        var summand = @summands[body]
         unless summand
           summand = new Summand(function: "sum.#{@summands.size}", body: body)
-          @summands[key] = summand
-          @sequences[SMT.empty_sequence.to_s.freeze] = SMT.empty_sequence
+          @summands[body] = summand
+          @sequences[SMT.empty_sequence] = true
         end
         summand.function
       end
@@ -130,7 +140,7 @@ module Parfe
         case subject
         when SMT::Sum
           let variable = SMT.named("?.#{depth}")
-          let body = SMT.substituted(normalize(subject.body, depth + 1), subject.variable.name, variable).term
+          let body = SMT.substitute(normalize(subject.body, depth + 1), subject.variable.name, variable, new Array())
           new SMT::Sum(variable: variable, sequence: normalize(subject.sequence, depth), body: body)
         when SMT::Apply
           SMT.summed?(subject) ? SMT.apply(subject.function, subject.arguments.map { |argument| normalize(argument, depth) }) : subject
@@ -147,24 +157,30 @@ module Parfe
           return SMT.equality(applied, SMT.number(0))
         end
         if sequence.function == "seq.unit"
-          let written = SMT.substituted(summand.body, VARIABLE, sequence.arguments.fetch(0))
-          @origins.concat(written.origins)
-          return SMT.equality(applied, written.term)
+          let origins = new Array⟨[SMT::term, SMT::term]⟩()
+          let body = SMT.substitute(summand.body, VARIABLE, sequence.arguments.fetch(0), origins)
+          @origins.concat(origins)
+          return SMT.equality(applied, body)
         end
         SMT.equality(applied, SMT.apply("+", sequence.arguments.map { |part| SMT.apply(summand.function, [part]) }))
       end
 
-      # The sequences in the term that are written with their elements or their parts
-      private def collect_sequences(subject :: SMT::term) → void
-        modifies @sequences
+      # The sequences in the term that are written with their elements or their parts. `read` has the terms that are
+      # read.
+      private def collect_sequences(subject :: SMT::term, read :: Hash⟨SMT::Apply, bool⟩) → void
+        modifies @sequences, read
         decreases subject
         unless subject.is_a?(SMT::Apply)
           return
         end
-        if subject.function == "seq.unit" || (subject.function == "seq.++" && subject.arguments.size > 1)
-          @sequences[subject.to_s.freeze] = subject
+        if read.key?(subject)
+          return
         end
-        subject.arguments.each { |argument| collect_sequences(argument) }
+        read[subject] = true
+        if subject.function == "seq.unit" || (subject.function == "seq.++" && subject.arguments.size > 1)
+          @sequences[subject] = true
+        end
+        subject.arguments.each { |argument| collect_sequences(argument, read) }
       end
     end
   end
