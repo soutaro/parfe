@@ -122,9 +122,11 @@ module Parfe
     end
 
     # The methods that a piece of code calls: `names` are those called on receivers other than `self`, `self_names` those
-    # called on `self`, `apart` those called on local variables, with the variable, which `names` does not have, and
-    # `creations` the objects created by `new`
-    ::Parfe::TypeChecker::CalledMethods = ::Data.define(:names, :self_names, :apart, :creations); class ::Parfe::TypeChecker::CalledMethods; def initialize(names:, self_names:, apart:, creations:) = super(names: names.freeze, self_names: self_names.freeze, apart: apart.freeze, creations: creations.freeze)
+    # called on `self`, `apart` those called on local variables, with the variable, `given` the calls on `self` and on
+    # constants that are given local variables, neither of which `names` and `self_names` have, and `creations` the
+    # objects created by `new`
+    ::Parfe::TypeChecker::CalledMethods = ::Data.define(:names, :self_names, :apart, :given, :creations); class ::Parfe::TypeChecker::CalledMethods; def initialize(names:, self_names:, apart:, given:, creations:) = super(names: names.freeze, self_names: self_names.freeze, apart: apart.freeze, given: given.freeze, creations: creations.freeze)
+
 
 
 
@@ -133,12 +135,17 @@ module Parfe
     end
 
     # The methods of `CalledMethods`, as they are collected
-    ::Parfe::TypeChecker::Calls = ::Data.define(:names, :self_names, :apart, :creations); class ::Parfe::TypeChecker::Calls
+    ::Parfe::TypeChecker::Calls = ::Data.define(:names, :self_names, :apart, :given, :creations); class ::Parfe::TypeChecker::Calls
 
 
 
 
 
+
+    end
+
+    # A field that a call of a method can change: of the object that is its argument at `position`, or of any object
+    ::Parfe::TypeChecker::ChangedField = ::Data.define(:family, :position); class ::Parfe::TypeChecker::ChangedField; def initialize(family:, position: nil) = super(family: family.freeze, position: position)
     end
 
     # What a piece of code can change of the objects: `families` are the fields of any object, and `objects` the other
@@ -351,6 +358,7 @@ module Parfe
 
 
 
+
       # The calls in class bodies that declare members, which the definitions have read
       DECLARING_CALLS = [:attr_reader, :attr_writer, :attr_accessor, :private_constant].freeze
 
@@ -387,6 +395,7 @@ module Parfe
         # The instance variable of `own T` that the objects of each class can have, in the words of an error
         @copied = ::Parfe::Shared::Table.new()
         @called = ::Parfe::Shared::Table.new()
+        @self_called = ::Parfe::Shared::Table.new()
         # The methods of `extern` that the bodies of the methods call, by the keys of their declarations (`AST.key`)
         @trusted = ::Parfe::Shared::Table.new()
         # The locations of the loops with `decreases trusted`
@@ -8078,7 +8087,7 @@ module Parfe
         end
         changed = ::Hash.new()
         @definitions.class_definitions.freeze.each do |definition|
-          definition.methods.each_value do |method|
+          (definition.methods.values + definition.singleton_methods.values).freeze.each do |method|
             if extern_method?(method) && !method.unchanging?
               changed_by(definition, method).each { |family| changed[family] = true }
             end
@@ -11581,8 +11590,8 @@ module Parfe
 
       # What the calls in the code can change, which runs any number of times: the fields of any object, as
       # `changed_families` says, but where each call that changes a field is of a method that changes only its receiver,
-      # and the receiver is a local variable that the code does not assign, the field of those objects only. `assigned`
-      # are the variables that the code assigns.
+      # or of a method of `self` or of a constant that changes only its arguments, and those are local variables that the
+      # code does not assign, the field of those objects only. `assigned` are the variables that the code assigns.
       private def changes_of(node, assigned, locals, context)
 
         if calls_block?(node, locals)
@@ -11606,7 +11615,19 @@ module Parfe
             others << name
           end
         end
-        families = called_families(called.with(names: called.names + others), context).freeze
+        anywhere = called_families(called.with(names: called.names + others), context)
+        called.given.each do |call|
+          changed_fields(call, context).each do |changed|
+            argument = given_variable(call, changed.position)
+            bound = argument ? steady[argument] : nil
+            if bound
+              objects << [changed.family, bound.term].freeze
+            else
+              anywhere << changed.family
+            end
+          end
+        end
+        families = anywhere.uniq.freeze
         ::Parfe::TypeChecker::Changes.new(families: families, objects: objects.reject { |family, _object| families.include?(family) }.uniq)
       end
 
@@ -11633,56 +11654,135 @@ module Parfe
       private def called_methods(node, variables, context)
         calls = ::Parfe::TypeChecker::Calls.new(
           names: ::Parfe::Shared::Log.new(), self_names: ::Parfe::Shared::Log.new(), apart: ::Parfe::Shared::Log.new(),
-          creations: ::Parfe::Shared::Log.new()
+          given: ::Parfe::Shared::Log.new(), creations: ::Parfe::Shared::Log.new()
         )
         collect_called(node, calls, variables, context.method_name)
-        ::Parfe::TypeChecker::CalledMethods.new(names: calls.names.to_a, self_names: calls.self_names.to_a, apart: calls.apart.to_a, creations: calls.creations.to_a)
+        ::Parfe::TypeChecker::CalledMethods.new(names: calls.names.to_a, self_names: calls.self_names.to_a, apart: calls.apart.to_a, given: calls.given.to_a, creations: calls.creations.to_a)
       end
 
       # The fields that calls of the methods can change, of any object
       private def called_families(called, context)
         families = ::Array.new()
         called.creations.each { |creation| families.concat(creation_families(creation, context)) }
-        called.names.uniq.each do |name|
-          known = @called[name]
-          if known
-            families.concat(known)
-          else
-            found = ::Array.new()
-            @definitions.class_definitions.freeze.each { |definition| found.concat(method_families(definition, name)) }
-            distinct = found.uniq.freeze
-            @called[name] = distinct
-            families.concat(distinct)
-          end
-        end
-        # The calls on `self` are of the methods of its class, of its ancestors, and of the classes that inherit it
-        class_name = context.class_name
-        if class_name
-          related_classes(class_name).each do |related|
-            definition = @definitions.class_definition(related)
-            if definition
-              called.self_names.uniq.each { |name| families.concat(method_families(definition, name)) }
-            end
-          end
-        end
+        called.names.uniq.each { |name| families.concat(changed_anywhere(changes_by_name(name))) }
+        called.self_names.uniq.each { |name| families.concat(changed_anywhere(changes_on_self(name, context))) }
         families.uniq
       end
 
-      # The fields that a call of the method of the class can change: those of its `modifies`, and those of what its
-      # receiver and the objects in its `modifies` own
-      private def method_families(definition, name)
-        method = definition.methods[name]
-        method ? changed_by(definition, method) : ::Array.new()
+      private def changed_anywhere(changes); changes.freeze
+        changes.map { |changed| changed.family }
       end
 
-      # The fields that a call of the method, which is of the class or one that the class inherits, can change
+      # The fields that the call, which is on `self` or on a constant, can change
+      private def changed_fields(call, context)
+        receiver = call.receiver
+        receiver.nil? || receiver.is_a?(::Parfe::AST::SelfNode) ? (changes_on_self(call.name, context)).freeze : (changes_by_name(call.name)).freeze
+      end
+
+      # The local variable that the call gives as the argument at the position, where the arguments before it are given
+      # one by one. A parameter that the call does not give has its default value, which can be another argument.
+      private def given_variable(call, position)
+        unless position
+          return nil
+        end
+        argument = call.arguments[position]
+        spread = call.arguments.first(position).any? { |given| given.is_a?(::Parfe::AST::SplatNode) }
+        argument.is_a?(::Parfe::AST::LocalVariableReadNode) && !spread ? argument.name : nil
+      end
+
+      # The fields that a call of the name on an object of any class, or on any class, can change
+      private def changes_by_name(name)
+        known = @called[name]
+        if known
+          return (known).freeze
+        end
+        changes = ::Array.new()
+        @definitions.class_definitions.freeze.each do |definition|
+          changes.concat(method_changes(definition, definition.methods[name]))
+          changes.concat(method_changes(definition, definition.singleton_methods[name]))
+        end
+        found = changes.uniq.freeze
+        @called[name] = found
+        (found).freeze
+      end
+
+      # The fields that a call of the name on `self` can change. In a method of a class or of a module, `self` is the
+      # class, or one that inherits it, whose methods are those of `def self.` and those of `Class`. Elsewhere it is an
+      # object of a class that inherits the class of the code, mixes it in, or implements it, whose ancestors can have
+      # the method where the class of the code does not, as where a module says `self :: T`. At the top of a file, it is
+      # an `Object`.
+      private def changes_on_self(name, context)
+        singleton = context.self_type.is_a?(::Parfe::TypeChecker::Types::ClassSingleton)
+        class_name = context.class_name
+        key = [name, singleton, class_name].freeze
+        known = @self_called[key]
+        if known
+          return (known).freeze
+        end
+        changes = ::Array.new()
+        running = class_name ? dispatching_classes(singleton, class_name) : ([].freeze)
+        if singleton
+          running.each do |definition|
+            method = singleton_lookup(definition.name, name)
+            changes.concat(method_changes(definition, method ? method.method : nil))
+          end
+        end
+        objects =
+          if singleton
+            [class_type(:Class)].freeze
+          elsif class_name
+            running.map { |definition| definition.self_type }
+          else
+            [class_type(:Object)].freeze
+          end
+        objects.flat_map { |object| @subtyping.ancestors(object).map { |ancestor| ancestor.name } }.uniq.each do |path|
+          definition = @definitions.class_definition(path)
+          if definition
+            changes.concat(method_changes(definition, definition.methods[name]))
+          end
+        end
+        found = changes.uniq.freeze
+        @self_called[key] = found
+        (found).freeze
+      end
+
+      # The fields that a call of the method of the class can change, with the arguments whose fields they are
+      private def method_changes(definition, method)
+        unless method
+          return ::Array.new()
+        end
+        node = method.node
+        parameters = node ? node.parameters : nil
+        positions = ::Hash.new()
+        if parameters
+          requireds = parameters.requireds.map { |parameter| parameter.is_a?(::Parfe::AST::RequiredParameterNode) ? parameter.name : nil }
+          (requireds + parameters.optionals.map { |parameter| parameter.name }).each_with_index do |name, index|
+            if name
+              positions[::Parfe::TypeChecker::SMT.named("?#{name}")] = index
+            end
+          end
+        end
+        receiver = ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.named("?self".freeze), type: definition.self_type)
+        changes = footprint(method, receiver, named_parameters(method), ::Parfe::TypeChecker::Locals.empty(@values)).map do |family, changed|
+          ::Parfe::TypeChecker::ChangedField.new(family: family, position: positions[changed])
+        end
+        owned_changes(definition, method).each { |family| changes << ::Parfe::TypeChecker::ChangedField.new(family: family, position: nil) }
+        changes.dup
+      end
+
+      # The fields that a call of the method, which is of the class or one that the class inherits, can change: those of
+      # its `modifies`, and those of what its receiver and the objects in its `modifies` own
       private def changed_by(definition, method)
+        receiver = ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.named("?self".freeze), type: definition.self_type)
+        footprint(method, receiver, named_parameters(method), ::Parfe::TypeChecker::Locals.empty(@values)).map { |family, _changed| family } + owned_changes(definition, method)
+      end
+
+      # The fields of what the receiver of a call of the method, the objects in its `modifies`, and those that it takes
+      # own, with the fields of those that it takes
+      private def owned_changes(definition, method)
         families = ::Array.new()
         receiver = ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.named("?self".freeze), type: definition.self_type)
         parameters = named_parameters(method)
-        footprint(method, receiver, parameters, ::Parfe::TypeChecker::Locals.empty(@values)).each do |family, _changed|
-          families << family
-        end
         if changes_whole?(method)
           families.concat(represented(definition.name))
         end
@@ -11732,7 +11832,13 @@ module Parfe
         end
         case value
         when ::Parfe::AST::CallNode
-          add_call(value.receiver, value.name, calls, variables)
+          receiver = value.receiver
+          named = receiver.nil? || receiver.is_a?(::Parfe::AST::SelfNode) || receiver.is_a?(::Parfe::AST::ConstantReadNode) || receiver.is_a?(::Parfe::AST::ConstantPathNode)
+          if named && value.arguments.any? { |argument| argument.is_a?(::Parfe::AST::LocalVariableReadNode) && variables.include?(argument.name) }
+            calls.given << value
+          else
+            add_call(receiver, value.name, calls, variables)
+          end
         when ::Parfe::AST::SuperNode
           if method_name
             calls.self_names << method_name
