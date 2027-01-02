@@ -92,6 +92,11 @@ module Parfe
         @named.key?(name)
       end
 
+      # The function of the comprehensions of the name, or nil
+      def named(name)
+        @named[name]
+      end
+
       # What the functions are of the sequences that the assertions apply them to, and of those that this applies them
       # to, as the term of one comprehension can have another, and what the functions of the assertions are of the
       # sequences that the assertions are written with

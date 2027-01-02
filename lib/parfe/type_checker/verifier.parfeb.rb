@@ -147,6 +147,11 @@ module Parfe
     ::Parfe::TypeChecker::DefiningGroup = ::Data.define(:group, :state); class ::Parfe::TypeChecker::DefiningGroup; def initialize(group:, state:) = super(group: group.freeze, state: state)
     end
 
+    # An object whose state a formula reads, which other code can change: one of the class, of no instance variable that
+    # owns it, or, where `given` holds, one of an instance variable of `own T` whose methods give `self` to others
+    ::Parfe::TypeChecker::ForeignRead = ::Data.define(:path, :given); class ::Parfe::TypeChecker::ForeignRead; def initialize(path:, given:) = super(path: path.freeze, given: given)
+    end
+
     # A field of a `data`, with the field of the values that its reader reads, and its type as the `data` declares it
     ::Parfe::TypeChecker::DataField = ::Data.define(:name, :family, :type, :visibility); class ::Parfe::TypeChecker::DataField; def initialize(name:, family:, type:, visibility:) = super(name: name, family: family.freeze, type: type, visibility: visibility)
 
@@ -509,16 +514,220 @@ module Parfe
       end
 
       # Whether the term reads the state of an object that changes, of a field whose version is not that of a frozen
-      # object
+      # object, itself or in a measure that it calls or a comprehension that it has
       def changing?(term)
-        functions = ::Hash.new()
-        ::Parfe::TypeChecker::SMT.functions(term, functions)
-        functions.keys.any? do |function|
-          # The state of a frozen object does not change
-          version = @values.frozen_version?(function) ? nil : @values.version(function)
-          family = version ? @values.family(version.family) : nil
-          family ? family.mutable : false
+
+        !foreign_read(term, {}.freeze, [].freeze, ::Hash.new(), ::Parfe::TypeChecker::Verifier::DEPTH).nil?
+      end
+
+      # The object that the invariant of a class reads and that other code can change, or nil. The methods of the class
+      # are what changes `self` and the objects that it owns, those of its instance variables of `own T` and of
+      # `unique T`, of the instance variables of those, and the elements of `own T` of their collections, and each of
+      # them proves the invariant where it ends. Any code that has another object changes it where no method of the class
+      # is, which proves nothing of `self`. An object of a class whose methods give `self` to others is another one too.
+      # `steady` are the fields of the states of `extern` that no method changes.
+      def invariant_read(term, receiver, subject, steady); receiver.freeze; steady.freeze
+
+        foreign_read(term, { receiver => subject, "v.nil".freeze => ::Parfe::TypeChecker::Types::Nil.new() }.freeze, steady, ::Hash.new(), ::Parfe::TypeChecker::Verifier::DEPTH)
+      end
+
+      # The first object whose state the term reads, which changes, and which is not one of `objects` or of those that
+      # they own. `objects` are the types of the objects that the names of the term are of, which are `self` and the
+      # objects that it owns, and `steady` the fields that do not change. `seen` has the measures that are read, each with
+      # what is known of its arguments.
+      private def foreign_read(term, objects, steady, seen, depth); objects.freeze; steady.freeze
+
+
+        if depth <= 0
+          return ::Parfe::TypeChecker::ForeignRead.new(path: [:Object].freeze, given: false)
         end
+        case term
+        when ::Parfe::TypeChecker::SMT::Apply
+          # The state of a frozen object does not change
+          version = @values.frozen_version?(term.function) ? nil : @values.version(term.function)
+          family = version ? @values.family(version.family) : nil
+          object = term.arguments[0]
+          if family && family.mutable && !steady.include?(family.name) && object && represented(object, objects, depth - 1).nil?
+            return ::Parfe::TypeChecker::ForeignRead.new(path: field_class(family.name), given: given_part?(object, objects, depth - 1))
+          end
+          recursive = @recursions.function(term.function)
+          if recursive
+            inner = ::Hash.new()
+            known = objects["v.nil".freeze]
+            inner["v.nil".freeze] = known if known
+            recursive.parameters.each_with_index do |parameter, index|
+              argument = term.arguments[index]
+              found = argument ? represented(argument, objects, depth - 1) : nil
+              if found
+                inner[parameter] = found
+              end
+            end
+            key = "#{term.function} #{inner.map { |name, subject| "#{name} #{subject}" }.join(" ".freeze)}".freeze
+            unless seen.key?(key)
+              seen[key] = true
+              found = foreign_read(recursive.body, inner.freeze, steady, seen, depth - 1)
+              if found
+                return found
+              end
+            end
+          end
+          comprehension = @maps.named(term.function)
+          if comprehension && object
+            found = foreign_read(comprehension.body, bound_object(objects, ::Parfe::TypeChecker::Maps::VARIABLE, represented_parts(object, objects, depth - 1)), steady, seen, depth - 1)
+            if found
+              return found
+            end
+          end
+          term.arguments.each do |argument|
+            found = foreign_read(argument, objects, steady, seen, depth - 1)
+            if found
+              return found
+            end
+          end
+          nil
+        when ::Parfe::TypeChecker::SMT::Quantifier
+          set = term.set
+          bounds = [term.low, term.high, set].freeze
+          bounds.each do |bound|
+            found = bound ? foreign_read(bound, objects, steady, seen, depth - 1) : nil
+            if found
+              return found
+            end
+          end
+          foreign_read(term.body, bound_object(objects, term.variable.name, set ? represented_parts(set, objects, depth - 1) : nil), steady, seen, depth - 1)
+        when ::Parfe::TypeChecker::SMT::Sum
+          found = foreign_read(term.sequence, objects, steady, seen, depth - 1)
+          found || foreign_read(term.body, bound_object(objects, term.variable.name, represented_parts(term.sequence, objects, depth - 1)), steady, seen, depth - 1)
+        end
+      end
+
+      # The objects where the name of a variable is of an object of the type, or of one that is not known
+      private def bound_object(objects, name, subject); objects.freeze; name.freeze
+        subject ? (objects.merge({ name => subject }.freeze)).freeze : (objects.reject { |known, _| known == name }).freeze
+      end
+
+      # The class of the objects of the field
+      private def field_class(family); family.freeze
+        observed = state_class(family)
+        if observed
+          return (observed.dup).freeze
+        end
+        path = family.split("@".freeze)[0] || family
+        (path.split("::".freeze).map { |name| name.to_sym }).freeze
+      end
+
+      # The type of the object of the term where it is one of `objects`, or one that they own, or nil
+      private def represented(term, objects, depth); objects.freeze
+
+
+        if depth <= 0
+          return nil
+        end
+        case term
+        when ::Parfe::TypeChecker::SMT::Name
+          objects[term.name]
+        when ::Parfe::TypeChecker::SMT::Apply
+          case term.function
+          when "ite".freeze
+            left = represented(term.arguments.fetch(1), objects, depth - 1)
+            right = represented(term.arguments.fetch(2), objects, depth - 1)
+            left && right ? ::Parfe::TypeChecker::Types.union([left, right].freeze) : nil
+          when "seq.nth".freeze, "select".freeze
+            represented_parts(term.arguments.fetch(0), objects, depth - 1)
+          else
+            owned = part_type(term, objects, depth - 1)
+            owned && !given_type?(owned) ? owned : nil
+          end
+        end
+      end
+
+      # The type of `own T` or of `unique T` of the instance variable that the term reads, of one of `objects` or of an
+      # object that they own, or nil
+      private def part_type(term, objects, depth); objects.freeze
+
+
+        unless depth > 0 && term.is_a?(::Parfe::TypeChecker::SMT::Apply)
+          return nil
+        end
+        version = @values.version(term.function)
+        family = version ? @values.family(version.family) : nil
+        holder = term.arguments[0]
+        unless family && holder && family.name.include?("@".freeze)
+          return nil
+        end
+        holder_type = represented(holder, objects, depth - 1)
+        field_type = holder_type ? declared_in(field_class(family.name), family.type, holder_type) : nil
+        field_type && own_type?(field_type) ? field_type : nil
+      end
+
+      # Whether the object of the term is of an instance variable that owns it, and its methods give it to others
+      private def given_part?(term, objects, depth); objects.freeze
+
+        owned = part_type(term, objects, depth)
+        owned ? given_type?(owned) : false
+      end
+
+      # The type of the elements of the sequence, of the members of the set, or of the values of the map, where they are
+      # of `own T` of a collection that is one of `objects` or that they own, or nil
+      private def represented_parts(term, objects, depth); objects.freeze
+
+
+        unless depth > 0 && term.is_a?(::Parfe::TypeChecker::SMT::Apply)
+          return nil
+        end
+        case term.function
+        when "seq.of".freeze, "map.of".freeze, "set.of".freeze, "seq.extract".freeze, "seq.minus".freeze, "set.minus".freeze, "map.without".freeze
+          return represented_parts(term.arguments.fetch(0), objects, depth - 1)
+        when "seq.unit".freeze
+          return represented(term.arguments.fetch(0), objects, depth - 1)
+        when "seq.++".freeze, "set.union".freeze
+          known = term.arguments.filter_map { |argument| represented_parts(argument, objects, depth - 1) }
+          return known.size == term.arguments.size ? ::Parfe::TypeChecker::Types.union(known) : nil
+        when "ite".freeze
+          left = represented_parts(term.arguments.fetch(1), objects, depth - 1)
+          right = represented_parts(term.arguments.fetch(2), objects, depth - 1)
+          return left && right ? ::Parfe::TypeChecker::Types.union([left, right].freeze) : nil
+        end
+        observed = @values.observer(term.function)
+        state = term.arguments[0]
+        version = state.is_a?(::Parfe::TypeChecker::SMT::Apply) ? @values.version(state.function) : nil
+        path = version ? state_class(version.family) : nil
+        object = state.is_a?(::Parfe::TypeChecker::SMT::Apply) ? state.arguments[0] : nil
+        holder_type = object ? represented(object, objects, depth - 1) : nil
+        unless observed && path && holder_type
+          return nil
+        end
+        declared = declared_in(path, observed, holder_type)
+        pair = map_types(declared)
+        parts = element_type(declared) || set_members(declared) || (pair ? pair.fetch(1) : nil)
+        parts && own_type?(parts) && !given_type?(parts) ? parts : nil
+      end
+
+      # The type that the class at the path declares, as an object of the type has it: with the type arguments of the
+      # object for the type parameters of the class
+      private def declared_in(path, declared, subject)
+        definition = @definitions.class_definition(path)
+        found = ::Array.new()
+        members(subject).each do |member|
+          ancestor = member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? @subtyping.ancestors(member).find { |ancestor| ancestor.name == path } : nil
+          if definition && ancestor
+            found << ::Parfe::TypeChecker::Types.substitute(declared, @subtyping.mapping(definition.type_parameters, ancestor.arguments))
+          end
+        end
+        found.empty? ? declared : ::Parfe::TypeChecker::Types.union(found)
+      end
+
+      # Whether an instance variable of the type owns its object, as one of `own T` and one of `unique T` do
+      private def own_type?(subject)
+
+        ownership = type_ownership(subject)
+        ownership == :own || ownership == :unique
+      end
+
+      # Whether the methods of a class of the type give `self` to other objects, which can have it while it has an owner
+      private def given_type?(subject)
+
+        members(subject).freeze.any? { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? gives_self?(member.name) : false }
       end
 
       # --- Frozen arrays and sets as values

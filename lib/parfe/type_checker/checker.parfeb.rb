@@ -28,7 +28,8 @@ module Parfe
     #   whose calls the calls there are.
     # - `isolated` is whether the code is in the body of `ractor`, whose `self` is the Ractor, and `unending` whether it
     #   is the body itself or a block of a call there, which may not end, and not a lambda or an escaping block there.
-    ::Parfe::TypeChecker::Context = ::Data.define(:class_name, :self_type, :scopes, :variables, :method_name, :return_type, :block, :raised, :rescued, :breaks, :nexts, :next_type, :escaping, :outer, :frame, :writer, :rescues, :cleanup, :round_cleanup, :loop_invariants, :loop_decreasing, :keeping, :held, :takes, :in_use, :keeps, :during, :isolated, :unending); class ::Parfe::TypeChecker::Context; def initialize(class_name: nil, self_type:, scopes:, variables:, method_name: nil, return_type: nil, block: nil, raised:, rescued: nil, breaks: nil, nexts: nil, next_type: nil, escaping: nil, outer:, frame: nil, writer: nil, rescues:, cleanup:, round_cleanup: [].freeze, loop_invariants: nil, loop_decreasing: nil, keeping: [].freeze, held: [].freeze, takes: [].freeze, in_use: nil, keeps: false, during: nil, isolated: false, unending: false) = super(class_name: class_name.freeze, self_type: self_type, scopes: scopes.freeze, variables: variables.freeze, method_name: method_name, return_type: return_type, block: block, raised: raised, rescued: rescued, breaks: breaks, nexts: nexts, next_type: next_type, escaping: escaping, outer: outer.freeze, frame: frame, writer: writer, rescues: rescues.freeze, cleanup: cleanup.freeze, round_cleanup: round_cleanup.freeze, loop_invariants: loop_invariants.freeze, loop_decreasing: loop_decreasing, keeping: keeping.freeze, held: held.freeze, takes: takes.freeze, in_use: in_use, keeps: keeps, during: during, isolated: isolated, unending: unending)
+    ::Parfe::TypeChecker::Context = ::Data.define(:class_name, :self_type, :scopes, :variables, :method_name, :return_type, :block, :raised, :rescued, :breaks, :nexts, :next_type, :escaping, :outer, :frame, :writer, :rescues, :cleanup, :round_cleanup, :loop_invariants, :loop_decreasing, :keeping, :held, :takes, :in_use, :keeps, :unsettled, :during, :isolated, :unending); class ::Parfe::TypeChecker::Context; def initialize(class_name: nil, self_type:, scopes:, variables:, method_name: nil, return_type: nil, block: nil, raised:, rescued: nil, breaks: nil, nexts: nil, next_type: nil, escaping: nil, outer:, frame: nil, writer: nil, rescues:, cleanup:, round_cleanup: [].freeze, loop_invariants: nil, loop_decreasing: nil, keeping: [].freeze, held: [].freeze, takes: [].freeze, in_use: nil, keeps: false, unsettled: [].freeze, during: nil, isolated: false, unending: false) = super(class_name: class_name.freeze, self_type: self_type, scopes: scopes.freeze, variables: variables.freeze, method_name: method_name, return_type: return_type, block: block, raised: raised, rescued: rescued, breaks: breaks, nexts: nexts, next_type: next_type, escaping: escaping, outer: outer.freeze, frame: frame, writer: writer, rescues: rescues.freeze, cleanup: cleanup.freeze, round_cleanup: round_cleanup.freeze, loop_invariants: loop_invariants.freeze, loop_decreasing: loop_decreasing, keeping: keeping.freeze, held: held.freeze, takes: takes.freeze, in_use: in_use, keeps: keeps, unsettled: unsettled.freeze, during: during, isolated: isolated, unending: unending)
+
 
 
 
@@ -158,8 +159,10 @@ module Parfe
     # A call whose block the code is in, with the context of the call. The code that leaves the block leaves the method
     # of the call, which runs its own `ensure` clauses then: `families` are the fields that it can change, and `keeps`
     # is whether it needs the invariants of the class, as `During` says. `leaving` is what the method says of the state
-    # where its block leaves it, and `keeping` the objects that the block keeps there then.
-    ::Parfe::TypeChecker::Running = ::Data.define(:context, :families, :keeps, :leaving, :keeping); class ::Parfe::TypeChecker::Running; def initialize(context:, families:, keeps:, leaving: nil, keeping: [].freeze) = super(context: context, families: families.freeze, keeps: keeps, leaving: leaving, keeping: keeping.freeze)
+    # where its block leaves it, and `keeping` the objects that the block keeps there then. `unsettled` are the fields that
+    # `During` says the invariants are not known of.
+    ::Parfe::TypeChecker::Running = ::Data.define(:context, :families, :keeps, :leaving, :keeping, :unsettled); class ::Parfe::TypeChecker::Running; def initialize(context:, families:, keeps:, leaving: nil, keeping: [].freeze, unsettled: [].freeze) = super(context: context, families: families.freeze, keeps: keeps, leaving: leaving, keeping: keeping.freeze, unsettled: unsettled.freeze)
+
 
 
 
@@ -207,7 +210,10 @@ module Parfe
     # the call runs one method, and not one of those of a union, whose `blocks` are those of all of them, and `leaving`
     # what the method says of its block that leaves it. `given_from` are the instance variables of `self` and the parameters
     # that the objects of the representation which the block is given are of, or nil where the code does not say.
-    ::Parfe::TypeChecker::During = ::Data.define(:families, :keeps, :receiver, :kept, :callee, :given, :single, :blocks, :leaving, :given_from); class ::Parfe::TypeChecker::During; def initialize(families:, keeps:, receiver: nil, kept: [].freeze, callee: nil, given: {}.freeze, single: false, blocks: [].freeze, leaving: nil, given_from: nil) = super(families: families.freeze, keeps: keeps, receiver: receiver, kept: kept.freeze, callee: callee.freeze, given: given.freeze, single: single, blocks: blocks.freeze, leaving: leaving, given_from: given_from.freeze)
+    # `unsettled` are the fields of the objects that `self` owns which the call itself changes, as `@bag.add(x) { … }`
+    # does: the block runs in the middle of the change, so the invariants that read them are not known in it.
+    ::Parfe::TypeChecker::During = ::Data.define(:families, :keeps, :receiver, :kept, :callee, :given, :single, :blocks, :leaving, :given_from, :unsettled); class ::Parfe::TypeChecker::During; def initialize(families:, keeps:, receiver: nil, kept: [].freeze, callee: nil, given: {}.freeze, single: false, blocks: [].freeze, leaving: nil, given_from: nil, unsettled: [].freeze) = super(families: families.freeze, keeps: keeps, receiver: receiver, kept: kept.freeze, callee: callee.freeze, given: given.freeze, single: single, blocks: blocks.freeze, leaving: leaving, given_from: given_from.freeze, unsettled: unsettled.freeze)
+
 
 
 
@@ -316,6 +322,7 @@ module Parfe
 
       # How many times a call knows a postcondition with `∀`, of the values that it has
       UNIVERSAL_LIMIT = 64
+
 
 
 
@@ -3329,7 +3336,7 @@ module Parfe
         end
         frame = context.frame
         if frame && context.keeps
-          check_invariants(frame, locals, place, location)
+          check_invariants(frame, locals, place, location, false, context.unsettled)
         end
       end
 
@@ -3411,9 +3418,9 @@ module Parfe
       end
 
       # The state where a round of a loop or of a block that keeps the invariants begins, and after it
-      private def kept_invariants(locals, keeps, context)
+      private def kept_invariants(locals, keeps, context, unsettled = [].freeze); unsettled.freeze
 
-        keeps ? restored(locals, context) : locals
+        keeps ? restored(locals, context, unsettled) : locals
       end
 
       # Where the code of others runs, and where the method ends, the instance variables of `unique T` have their
@@ -3739,7 +3746,7 @@ module Parfe
         loop_context = context.with(
           breaks: breaks, nexts: nil, next_type: nil, round_cleanup: [].freeze, loop_invariants: invariants,
           loop_decreasing: loop_decreasing(contract, round, location, context), keeping: kept, held: context.held + locals.variables.keys,
-          takes: takes, keeps: keeps
+          takes: takes, keeps: keeps, unsettled: [].freeze
         )
         body_typed = statements(body, round, loop_context, nil)
         unless body_typed.type.is_a?(::Parfe::TypeChecker::Types::Bottom)
@@ -3971,13 +3978,13 @@ module Parfe
             when ::Parfe::TypeChecker::Running
               frame = cleanup.context.frame
               if frame && cleanup.keeps
-                check_invariants(frame, current, "where the block is left".freeze, location)
+                check_invariants(frame, current, "where the block is left".freeze, location, false, cleanup.unsettled)
               end
               check_keeping(current, cleanup.keeping, "where the block is left".freeze, location)
               current = method_left(current, cleanup.families, cleanup.leaving)
               if cleanup.keeps
                 # The methods of `self` that the call runs keep the invariants where the block leaves them too
-                current = restored(current, cleanup.context)
+                current = restored(current, cleanup.context, cleanup.unsettled)
               end
             end
           end
@@ -6007,7 +6014,8 @@ module Parfe
         needed = !escapes && !during.nil? && during.keeps
         keeps = needed || (!escapes && keeps_invariants(node.body, locals, "before the block".freeze, node.location, context))
         running_families = during ? during.families : ([].freeze)
-        inner = escapes ? escaped(released) : kept_invariants(forget_changes(released.havoc(assigned).havoc_fields(fields), changes).havoc_families(running_families), keeps, context)
+        unsettled = during ? during.unsettled : ([].freeze)
+        inner = escapes ? escaped(released) : kept_invariants(forget_changes(released.havoc(assigned).havoc_fields(fields), changes).havoc_families(running_families), keeps, context, unsettled)
         unless escapes
           inner = held_rounds(inner, released, node, fields, during, context)
         end
@@ -6060,14 +6068,14 @@ module Parfe
             left_keeping = leaving ? keeping_round(node, fields, families, inner, context, leaving.kept) : ([].freeze)
             running =
               if during && (needed || leaving || !during.families.empty?)
-                [::Parfe::TypeChecker::Running.new(context: context, families: during.families, keeps: needed, leaving: leaving, keeping: left_keeping)].freeze
+                [::Parfe::TypeChecker::Running.new(context: context, families: during.families, keeps: needed, leaving: leaving, keeping: left_keeping, unsettled: unsettled)].freeze
               else
                 [].freeze
               end
             context.with(
               breaks: breaks, nexts: nexts, next_type: closed ? return_type : nil, cleanup: context.cleanup + running, round_cleanup: [].freeze,
               loop_invariants: nil, loop_decreasing: nil, keeping: keeping_round(node, fields, families, inner, context, during ? during.kept : [].freeze),
-              held: context.held + locals.variables.keys, takes: takes, keeps: keeps
+              held: context.held + locals.variables.keys, takes: takes, keeps: keeps, unsettled: unsettled
             )
           end
         raised_count = context.raised.size
@@ -6092,7 +6100,7 @@ module Parfe
             error("`#{exception.type}` can be raised in the escaping block, but `#{function}` does not raise it", exception.location)
           end
         end
-        after = kept_invariants(forget_changes(released.reset(assigned).havoc_fields(fields), changes), keeps, context)
+        after = kept_invariants(forget_changes(released.reset(assigned).havoc_fields(fields), changes), keeps, context, unsettled)
         escapes ? after : kept_after(after, released, during)
       end
 
@@ -6604,12 +6612,13 @@ module Parfe
           end
         end
         check_data_invariants(definition, bound, current, "new".freeze, location)
-        current = initialized(method, bound, parameters, pre, current, location, context)
+        # The methods of `self` that `initialize` runs leave it with its invariants, and `initialize` can then have changed
+        # the objects that it is given, which `self` can own
         ran = frame ? creation_reads_self?(method, context) : !method.node.nil? && !extern_method?(method)
-        if ran
-          current = disturbed(current, context)
-          current = frame && untracked?(context) ? assume_invariants(frame, current) : current
+        if ran && untracked?(context)
+          current = restored(current, context)
         end
+        current = initialized(method, bound, parameters, pre, current, location, context)
         # An exception leaves `initialize` without its postconditions
         current = call_exits(method, bound, parameters, pre, current, location, context, true)
         node = method.node
@@ -7869,9 +7878,11 @@ module Parfe
       # `making` is where `super` calls the `initialize` of the superclass, on an object that is being made: of the
       # classes that inherit the class, those with an `initialize` of their own have their invariants there, as that
       # `initialize` proved them before its `super`, and the others get theirs from the `initialize` that they inherit.
-      private def check_invariants(frame, locals, place, location, making = false)
+      #
+      # `unsettled` are the fields that a call is changing, as `During` says: the invariants that read them are not proved.
+      private def check_invariants(frame, locals, place, location, making = false, unsettled = [].freeze); unsettled.freeze
 
-        check_own_invariants(frame, locals, place, location)
+        check_own_invariants(frame, locals, place, location, unsettled)
         receiver = locals.receiver
         unless receiver
           return
@@ -7884,6 +7895,9 @@ module Parfe
           inside = locals.assume(@verifier.instance_of(definition.name, bound.term))
           scope = ::Parfe::TypeChecker::SpecScope.new(variables: {}.freeze, receiver: bound, state: inside, post: nil, result: nil, type_context: invariant_definition.type_context, narrowed: {}.freeze)
           formula = invariant_definition.node.formula
+          unless reads_none?(formula, scope, unsettled)
+            next
+          end
           message = "the invariant `#{text_of(formula)}` of `#{definition.name.join("::".freeze)}` does not hold #{place}"
           prove_formula(inside, formula, scope, message, location)
         end
@@ -7901,12 +7915,31 @@ module Parfe
         end
       end
 
-      private def check_own_invariants(frame, locals, place, location)
+      # Whether the invariant reads none of the fields, as its term says: one that calls a measure that calls itself, a sum,
+      # or a comprehension, whose terms are not in it, can read any
+      private def reads_none?(formula, scope, unsettled); unsettled.freeze
+
+        if unsettled.empty?
+          return true
+        end
+        term = translate(formula, scope, ::Parfe::Shared::Table.new(), false)
+        term.nil? || !reads_any?(term, unsettled)
+      end
+
+      private def reads_any?(term, families)
+        functions = ::Hash.new()
+        ::Parfe::TypeChecker::SMT.functions(term, functions)
+        functions.keys.any? { |name| name.match?(/\A(?:rec|map|sum)\.\d/) || families.include?(name.sub(/\.\d+\z/, "".freeze)) }
+      end
+
+      private def check_own_invariants(frame, locals, place, location, unsettled = [].freeze); unsettled.freeze
 
         frame.invariants.each do |invariant_definition|
           formula = invariant_definition.node.formula
           scope = ::Parfe::TypeChecker::SpecScope.new(variables: {}.freeze, receiver: receiver_bound(locals), state: locals, post: nil, result: nil, type_context: frame.type_context, narrowed: {}.freeze)
-          prove_formula(locals, formula, scope, "the invariant `#{text_of(formula)}` does not hold #{place}", location)
+          if reads_none?(formula, scope, unsettled)
+            prove_formula(locals, formula, scope, "the invariant `#{text_of(formula)}` does not hold #{place}", location)
+          end
         end
       end
 
@@ -7953,24 +7986,24 @@ module Parfe
         end
       end
 
-      # The state with the facts of the invariants of the class
-      private def assume_invariants(frame, locals)
+      # The state with the facts of the invariants of the class, but those that read `unsettled`
+      private def assume_invariants(frame, locals, unsettled = [].freeze); unsettled.freeze
 
         current = locals
         frame.invariants.each do |invariant_definition|
           scope = ::Parfe::TypeChecker::SpecScope.new(variables: {}.freeze, receiver: receiver_bound(current), state: current, post: nil, result: nil, type_context: frame.type_context, narrowed: {}.freeze)
           term = translate(invariant_definition.node.formula, scope, ::Parfe::Shared::Table.new(), false)
-          if term
+          if term && (unsettled.empty? || !reads_any?(term, unsettled))
             current = current.assume(term)
           end
         end
-        assume_subclass_invariants(frame, current, false)
+        assume_subclass_invariants(frame, current, false, unsettled)
       end
 
       # The state with the invariants of the classes that inherit the class, each of an object of its class. `making` is
       # where `initialize` begins: they hold of the classes with an `initialize` of their own, which calls this one by
       # `super`, with its invariants.
-      private def assume_subclass_invariants(frame, locals, making)
+      private def assume_subclass_invariants(frame, locals, making, unsettled = [].freeze); unsettled.freeze
 
         current = locals
         receiver = current.receiver
@@ -7984,7 +8017,7 @@ module Parfe
           bound = ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.named(receiver), type: definition.self_type)
           scope = ::Parfe::TypeChecker::SpecScope.new(variables: {}.freeze, receiver: bound, state: current, post: nil, result: nil, type_context: invariant_definition.type_context, narrowed: {}.freeze)
           term = translate(invariant_definition.node.formula, scope, ::Parfe::Shared::Table.new(), false)
-          if term
+          if term && (unsettled.empty? || !reads_any?(term, unsettled))
             current = current.assume(::Parfe::TypeChecker::SMT.implication(@verifier.instance_of(definition.name, bound.term), term))
           end
         end
@@ -8016,11 +8049,52 @@ module Parfe
           return
         end
         if definition.kind == :class
-          check_inherited_invariant(node, definition, types)
+          check_invariant_reads(node, definition, state, term)
+          check_inherited_invariant(node, definition, types, term)
           check_created_invariant(node, definition, types)
         elsif @verifier.changing?(term)
           error("the invariant `#{text_of(node.formula)}` of a `data` reads an object that can change after the value is made: write its field `frozen T`", node.formula.location)
         end
+      end
+
+      # An invariant of a class reads what the methods of the class change only, `self` and the objects that it owns, and
+      # what does not change: no method of the class proves it where other code changes another object
+      private def check_invariant_reads(node, definition, state, term)
+
+        receiver = state.receiver
+        read = receiver ? @verifier.invariant_read(term, receiver, definition.self_type, steady_states) : nil
+        unless read
+          return
+        end
+        name = read.path.join("::".freeze)
+        reason =
+          if read.given
+            "`self` owns, but whose methods give it to other objects, which can change it".freeze
+          else
+            "`self` does not own, which other code can change: write its type `own T` or `frozen T`".freeze
+          end
+        error("the invariant `#{text_of(node.formula)}` reads the state of an object of `#{name}` that #{reason}", node.formula.location)
+      end
+
+      # The fields of the states of the classes of `extern` that no method of `extern` says it changes: a state is what the
+      # contracts say of it, so one of a class without such a method, as a table that is only read, does not change
+      private def steady_states
+
+        known = @steady
+        if known
+          return (known).freeze
+        end
+        changed = ::Hash.new()
+        @definitions.class_definitions.freeze.each do |definition|
+          definition.methods.each_value do |method|
+            if extern_method?(method) && !method.unchanging?
+              changed_by(definition, method).each { |family| changed[family] = true }
+            end
+          end
+        end
+        steady = @definitions.observed_classes.map { |path| @verifier.state_family(path) }.reject { |family| changed.key?(family) }.freeze
+        @steady = (steady).freeze
+        (steady).freeze
       end
 
       # An object of a class without an `initialize` of the program, which `new` makes with the `initialize` of
@@ -8109,15 +8183,19 @@ module Parfe
 
       # The methods that the class inherits keep the invariant by their contracts, as they keep a constraint: their bodies
       # are proved with the invariants of their own classes, and a method of the class or of a class that inherits it
-      # calls them on `self`. The `initialize` that the class inherits gives the object its first state.
-      private def check_inherited_invariant(node, definition, types)
+      # calls them on `self`. The `initialize` that the class inherits gives the object its first state. A method of
+      # `extern`, as `<<` of a class that inherits `Array`, which any code calls on the object, changes its state, which the
+      # invariant can read: `term` is its formula.
+      private def check_inherited_invariant(node, definition, types, term)
 
         seen = ::Array.new()
         @subtyping.ancestors(definition.self_type).each do |ancestor|
           inherited = @definitions.class_definition(ancestor.name)
           methods = inherited ? inherited.methods : ({}.freeze)
+          stated = @verifier.observed?(ancestor.name) && reads_any?(term, [@verifier.state_family(ancestor.name)].freeze)
           methods.each do |name, method|
-            if !seen.include?(name) && ancestor.name != definition.name && changing?(method)
+            changing = changing?(method) || (stated && name != :initialize && !method.singleton && !method.unchanging?)
+            if !seen.include?(name) && ancestor.name != definition.name && changing
               check_invariant_after(node, definition, method, ancestor, types)
             end
             seen << name
@@ -8480,7 +8558,17 @@ module Parfe
         # Whether the call runs a method of the program that can change the `untracked` instance variables of `self`
         program = frame ? needed && !closed : function_call?(method) || (!method.node.nil? && !extern_method?(method))
         ran = untracked?(context) && (program || called_back?(count, context))
-        pre = entry
+        # A call that changes an object that `self` owns, as one of `[]=` of a hash of it, which calls `hash` of the key,
+        # does not leave `self` with its invariants, but the methods of `self` that it runs do: what they change is
+        # known by the invariants before what the call changes. `super` runs the method of the superclass, which does not
+        # prove the invariants of this class.
+        before_change = ran && !reads && (exact || changes_owned?(method, receiver, receiver_type, context))
+        # The block runs while the method does, so its state is not that where the method begins
+        plain = block.nil? && arguments.none? { |argument| argument.is_a?(::Parfe::AST::BlockArgumentNode) }
+        pre = before_change && plain ? restored(entry, context) : entry
+        if before_change
+          current = plain ? pre : restored(current, context)
+        end
         changes = footprint(method, bound, parameters, pre)
         # The methods of `extern` on `self` do not change its instance variables, but its state, of a class that inherits
         # one of `extern` that has one. Those of a superclass change the instance variables of the superclass, and keep
@@ -8572,7 +8660,13 @@ module Parfe
           # is not known after it
           current = assume_invariants(frame, current)
         end
-        if ran
+        # The receiver can be `self` where it is not an object that `self` owns, and its method then leaves `self` with its
+        # invariants
+        apart = on_self || represents || method.singleton || members(receiver_type).none? { |member| !context.class_name.nil? && member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && related_classes(member.name).include?(context.class_name) }
+        if before_change && !apart
+          current = disturbed(current, context)
+        end
+        if ran && !before_change
           current = restored(current, context)
         end
         # A method raises by `raises … when` with its condition, before it changes anything: the state where the
@@ -9213,11 +9307,11 @@ module Parfe
       end
 
       # The state after code that can run a method of `self`, where the invariants of the class hold
-      private def restored(locals, context)
+      private def restored(locals, context, unsettled = [].freeze); unsettled.freeze
 
         current = disturbed(locals, context)
         frame = context.frame
-        frame ? assume_invariants(frame, current) : current
+        frame ? assume_invariants(frame, current, unsettled) : current
       end
 
       # Whether a call since `count` has run a method of the program, which can change the `untracked` instance variables
@@ -11023,6 +11117,7 @@ module Parfe
       # change, as `changed_by` says, and whether one of them needs the invariants of the class
       private def during_call(found, receiver, receiver_value, locals, context)
         families = ::Array.new()
+        unsettled = ::Array.new()
         keeps = false
         found.each do |member, method|
           # What the receiver owns is of its class, which can inherit the method
@@ -11032,6 +11127,9 @@ module Parfe
             families.concat(changed_by(definition, method))
           end
           keeps ||= needs_invariants?(method, receiver, member, receiver_value, locals, context)
+          if definition && changes_owned?(method, receiver, member, context)
+            unsettled.concat(changed_by(definition, method))
+          end
         end
         types = found.map { |member, method| member }
         self_value = receiver.nil? || receiver.is_a?(::Parfe::AST::SelfNode) ? locals.receiver : nil
@@ -11042,8 +11140,25 @@ module Parfe
         ::Parfe::TypeChecker::During.new(
           families: families.uniq, keeps: keeps, receiver: ::Parfe::TypeChecker::Keeping.new(bound: bound, label: label), callee: method_label(first_method),
           single: found.all? { |_, method| method.owner == first_method.owner && method.singleton == first_method.singleton },
-          blocks: found.filter_map { |_, method| method.overloads.fetch(0).block }
+          blocks: found.filter_map { |_, method| method.overloads.fetch(0).block }, unsettled: unsettled.uniq
         )
+      end
+
+      # Whether the method can change an object that `self` owns, or the state of `self`, itself, and not by a method of
+      # `self`, which leaves `self` with its invariants: a method of an object of the representation, one that is given one, and
+      # one of `extern` on `self`
+      private def changes_owned?(method, receiver, receiver_type, context)
+        if unchanging_call?(method, receiver_type)
+          return false
+        end
+        if receiver.nil? || receiver.is_a?(::Parfe::AST::SelfNode)
+          return extern_method?(method)
+        end
+        owned = members(receiver_type).any? { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.ownership == :own }
+        parameters = method.overloads.fetch(0).parameters
+        taken = parameters.requireds + parameters.optionals + parameters.required_keywords.values + parameters.optional_keywords.values
+        rest = [parameters.rest, parameters.keyword_rest].freeze.filter_map { |parameter| parameter }
+        owned || !handing_variable(receiver, context).nil? || (taken + rest).any? { |parameter| owned?(parameter) }
       end
 
       # Whether the call of the method that changes nothing can run a method of `self`, which reads the fields with the

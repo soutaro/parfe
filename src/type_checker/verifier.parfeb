@@ -147,6 +147,11 @@ module Parfe
     data DefiningGroup(group :: frozen Array⟨Defined⟩, state :: Locals)
     end
 
+    # An object whose state a formula reads, which other code can change: one of the class, of no instance variable that
+    # owns it, or, where `given` holds, one of an instance variable of `own T` whose methods give `self` to others
+    data ForeignRead(path :: frozen Array⟨Symbol⟩, given :: bool)
+    end
+
     # A field of a `data`, with the field of the values that its reader reads, and its type as the `data` declares it
     data DataField(
       name :: Symbol,
@@ -509,16 +514,220 @@ module Parfe
       end
 
       # Whether the term reads the state of an object that changes, of a field whose version is not that of a frozen
-      # object
+      # object, itself or in a measure that it calls or a comprehension that it has
       def changing?(term :: SMT::term) → bool
-        let functions = new Hash⟨frozen String, bool⟩()
-        SMT.functions(term, functions)
-        functions.keys.any? do |function|
-          # The state of a frozen object does not change
-          let version = @values.frozen_version?(function) ? nil : @values.version(function)
-          let family = version ? @values.family(version.family) : nil
-          family ? family.mutable : false
+        modifies self
+        !foreign_read(term, {}, [], new Hash⟨frozen String, bool⟩(), DEPTH).nil?
+      end
+
+      # The object that the invariant of a class reads and that other code can change, or nil. The methods of the class
+      # are what changes `self` and the objects that it owns, those of its instance variables of `own T` and of
+      # `unique T`, of the instance variables of those, and the elements of `own T` of their collections, and each of
+      # them proves the invariant where it ends. Any code that has another object changes it where no method of the class
+      # is, which proves nothing of `self`. An object of a class whose methods give `self` to others is another one too.
+      # `steady` are the fields of the states of `extern` that no method changes.
+      def invariant_read(term :: SMT::term, receiver :: frozen String, subject :: Types::ty, steady :: frozen Array⟨frozen String⟩) → ForeignRead?
+        modifies self
+        foreign_read(term, { receiver => subject, "v.nil" => new Types::Nil() }, steady, new Hash⟨frozen String, bool⟩(), DEPTH)
+      end
+
+      # The first object whose state the term reads, which changes, and which is not one of `objects` or of those that
+      # they own. `objects` are the types of the objects that the names of the term are of, which are `self` and the
+      # objects that it owns, and `steady` the fields that do not change. `seen` has the measures that are read, each with
+      # what is known of its arguments.
+      private def foreign_read(term :: SMT::term, objects :: frozen Hash⟨frozen String, Types::ty⟩, steady :: frozen Array⟨frozen String⟩, seen :: Hash⟨frozen String, bool⟩, depth :: Integer) → ForeignRead?
+        modifies self, seen
+        decreases depth
+        if depth <= 0
+          return new ForeignRead(path: [:Object], given: false)
         end
+        case term
+        when SMT::Apply
+          # The state of a frozen object does not change
+          let version = @values.frozen_version?(term.function) ? nil : @values.version(term.function)
+          let family = version ? @values.family(version.family) : nil
+          let object = term.arguments[0]
+          if family && family.mutable && !steady.include?(family.name) && object && represented(object, objects, depth - 1).nil?
+            return new ForeignRead(path: field_class(family.name), given: given_part?(object, objects, depth - 1))
+          end
+          let recursive = @recursions.function(term.function)
+          if recursive
+            let inner = new Hash⟨frozen String, Types::ty⟩()
+            let known = objects["v.nil"]
+            inner["v.nil"] = known if known
+            recursive.parameters.each_with_index do |parameter, index|
+              let argument = term.arguments[index]
+              let found = argument ? represented(argument, objects, depth - 1) : nil
+              if found
+                inner[parameter] = found
+              end
+            end
+            let key = "#{term.function} #{inner.map { |name, subject| "#{name} #{subject}" }.join(" ")}".freeze
+            unless seen.key?(key)
+              seen[key] = true
+              let found = foreign_read(recursive.body, inner.freeze, steady, seen, depth - 1)
+              if found
+                return found
+              end
+            end
+          end
+          let comprehension = @maps.named(term.function)
+          if comprehension && object
+            let found = foreign_read(comprehension.body, bound_object(objects, Maps::VARIABLE, represented_parts(object, objects, depth - 1)), steady, seen, depth - 1)
+            if found
+              return found
+            end
+          end
+          term.arguments.each do |argument|
+            let found = foreign_read(argument, objects, steady, seen, depth - 1)
+            if found
+              return found
+            end
+          end
+          nil
+        when SMT::Quantifier
+          let set = term.set
+          let bounds = [term.low, term.high, set]
+          bounds.each do |bound|
+            let found = bound ? foreign_read(bound, objects, steady, seen, depth - 1) : nil
+            if found
+              return found
+            end
+          end
+          foreign_read(term.body, bound_object(objects, term.variable.name, set ? represented_parts(set, objects, depth - 1) : nil), steady, seen, depth - 1)
+        when SMT::Sum
+          let found = foreign_read(term.sequence, objects, steady, seen, depth - 1)
+          found || foreign_read(term.body, bound_object(objects, term.variable.name, represented_parts(term.sequence, objects, depth - 1)), steady, seen, depth - 1)
+        end
+      end
+
+      # The objects where the name of a variable is of an object of the type, or of one that is not known
+      private def bound_object(objects :: frozen Hash⟨frozen String, Types::ty⟩, name :: frozen String, subject :: Types::ty?) → frozen Hash⟨frozen String, Types::ty⟩
+        subject ? objects.merge({ name => subject }) : objects.reject { |known, _| known == name }
+      end
+
+      # The class of the objects of the field
+      private def field_class(family :: frozen String) → frozen Array⟨Symbol⟩
+        let observed = state_class(family)
+        if observed
+          return observed.dup
+        end
+        let path = family.split("@")[0] || family
+        path.split("::").map { |name| name.to_sym }
+      end
+
+      # The type of the object of the term where it is one of `objects`, or one that they own, or nil
+      private def represented(term :: SMT::term, objects :: frozen Hash⟨frozen String, Types::ty⟩, depth :: Integer) → Types::ty?
+        modifies self
+        decreases depth
+        if depth <= 0
+          return nil
+        end
+        case term
+        when SMT::Name
+          objects[term.name]
+        when SMT::Apply
+          case term.function
+          when "ite"
+            let left = represented(term.arguments.fetch(1), objects, depth - 1)
+            let right = represented(term.arguments.fetch(2), objects, depth - 1)
+            left && right ? Types.union([left, right]) : nil
+          when "seq.nth", "select"
+            represented_parts(term.arguments.fetch(0), objects, depth - 1)
+          else
+            let owned = part_type(term, objects, depth - 1)
+            owned && !given_type?(owned) ? owned : nil
+          end
+        end
+      end
+
+      # The type of `own T` or of `unique T` of the instance variable that the term reads, of one of `objects` or of an
+      # object that they own, or nil
+      private def part_type(term :: SMT::term, objects :: frozen Hash⟨frozen String, Types::ty⟩, depth :: Integer) → Types::ty?
+        modifies self
+        decreases depth
+        unless depth > 0 && term.is_a?(SMT::Apply)
+          return nil
+        end
+        let version = @values.version(term.function)
+        let family = version ? @values.family(version.family) : nil
+        let holder = term.arguments[0]
+        unless family && holder && family.name.include?("@")
+          return nil
+        end
+        let holder_type = represented(holder, objects, depth - 1)
+        let field_type = holder_type ? declared_in(field_class(family.name), family.type, holder_type) : nil
+        field_type && own_type?(field_type) ? field_type : nil
+      end
+
+      # Whether the object of the term is of an instance variable that owns it, and its methods give it to others
+      private def given_part?(term :: SMT::term, objects :: frozen Hash⟨frozen String, Types::ty⟩, depth :: Integer) → bool
+        modifies self
+        let owned = part_type(term, objects, depth)
+        owned ? given_type?(owned) : false
+      end
+
+      # The type of the elements of the sequence, of the members of the set, or of the values of the map, where they are
+      # of `own T` of a collection that is one of `objects` or that they own, or nil
+      private def represented_parts(term :: SMT::term, objects :: frozen Hash⟨frozen String, Types::ty⟩, depth :: Integer) → Types::ty?
+        modifies self
+        decreases depth
+        unless depth > 0 && term.is_a?(SMT::Apply)
+          return nil
+        end
+        case term.function
+        when "seq.of", "map.of", "set.of", "seq.extract", "seq.minus", "set.minus", "map.without"
+          return represented_parts(term.arguments.fetch(0), objects, depth - 1)
+        when "seq.unit"
+          return represented(term.arguments.fetch(0), objects, depth - 1)
+        when "seq.++", "set.union"
+          let known = term.arguments.filter_map { |argument| represented_parts(argument, objects, depth - 1) }
+          return known.size == term.arguments.size ? Types.union(known) : nil
+        when "ite"
+          let left = represented_parts(term.arguments.fetch(1), objects, depth - 1)
+          let right = represented_parts(term.arguments.fetch(2), objects, depth - 1)
+          return left && right ? Types.union([left, right]) : nil
+        end
+        let observed = @values.observer(term.function)
+        let state = term.arguments[0]
+        let version = state.is_a?(SMT::Apply) ? @values.version(state.function) : nil
+        let path = version ? state_class(version.family) : nil
+        let object = state.is_a?(SMT::Apply) ? state.arguments[0] : nil
+        let holder_type = object ? represented(object, objects, depth - 1) : nil
+        unless observed && path && holder_type
+          return nil
+        end
+        let declared = declared_in(path, observed, holder_type)
+        let pair = map_types(declared)
+        let parts = element_type(declared) || set_members(declared) || (pair ? pair.fetch(1) : nil)
+        parts && own_type?(parts) && !given_type?(parts) ? parts : nil
+      end
+
+      # The type that the class at the path declares, as an object of the type has it: with the type arguments of the
+      # object for the type parameters of the class
+      private def declared_in(path :: view Array⟨Symbol⟩, declared :: Types::ty, subject :: Types::ty) → Types::ty
+        let definition = @definitions.class_definition(path)
+        let found = new Array⟨Types::ty⟩()
+        members(subject).each do |member|
+          let ancestor = member.is_a?(Types::ClassInstance) ? @subtyping.ancestors(member).find { |ancestor| ancestor.name == path } : nil
+          if definition && ancestor
+            found << Types.substitute(declared, @subtyping.mapping(definition.type_parameters, ancestor.arguments))
+          end
+        end
+        found.empty? ? declared : Types.union(found)
+      end
+
+      # Whether an instance variable of the type owns its object, as one of `own T` and one of `unique T` do
+      private def own_type?(subject :: Types::ty) → bool
+        modifies self
+        let ownership = type_ownership(subject)
+        ownership == :own || ownership == :unique
+      end
+
+      # Whether the methods of a class of the type give `self` to other objects, which can have it while it has an owner
+      private def given_type?(subject :: Types::ty) → bool
+        modifies self
+        members(subject).freeze.any? { |member| member.is_a?(Types::ClassInstance) ? gives_self?(member.name) : false }
       end
 
       # --- Frozen arrays and sets as values
