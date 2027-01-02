@@ -1,31 +1,246 @@
-name: Release
+name: Release gem
 
-# A tag of the version, as v0.1.0, publishes the gem. RubyGems.org trusts this file, in the environment `release`, as the
-# publisher of the gem, so the repository has no key of it.
+# Builds, publishes, and announces a release. Dispatch it with the commit being
+# released and the version that commit declares.
+#
+# Everything is built from `commit`, not from wherever the default branch happens to
+# be when the run starts, so the release describes a state that is already immutable.
+# `version` is the same fact stated a second time -- the run stops before anything is
+# built unless it matches the `Parfe::VERSION` of that commit, so dispatching the wrong
+# commit, or the right one under the wrong name, is a failed run rather than a gem
+# that has to be yanked.
+#
+# `dry_run` builds and checks the gem and stops before the tag, which is how the build
+# is exercised without releasing anything.
+#
+# See doc/release.md.
+#
+# One job on purpose. Tagging, pushing the gem, and opening the GitHub release all
+# belong to a single release, and keeping them in one place keeps their order readable
+# -- the tag is created once the gem is known to build and run, and before anything is
+# published, so the reversible step comes before the irreversible one.
+#
+# The file name is what the RubyGems trusted publisher for `parfe` is registered
+# against, so it cannot be renamed without registering the new name first.
+
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "Commit to release, as a full 40-character SHA"
+        required: true
+      version:
+        description: "Version to release, without the leading `v` (e.g. `0.1.0`)"
+        required: true
+      dry_run:
+        description: "Build and check the gem without tagging or publishing anything"
+        type: boolean
+        default: false
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
-  push:
+  release:
+    name: release
     runs-on: ubuntu-latest
-    environment: release
     permissions:
-      contents: write # `rake release` can push the tag
-      id-token: write # what RubyGems.org knows the workflow by
+      contents: write # push the tag, publish the GitHub release
+      id-token: write # trusted publishing to RubyGems
+    env:
+      # The inputs are read through the environment rather than interpolated into
+      # the scripts below.
+      COMMIT: ${{ inputs.commit }}
+      VERSION: ${{ inputs.version }}
+      TAG: v${{ inputs.version }}
     steps:
+      # The gem is built from the checkout of the dispatched commit. The full history is
+      # needed to tell which branches contain it.
       - uses: actions/checkout@v7
         with:
-          persist-credentials: false
-      - uses: ruby/setup-ruby@v1
+          ref: ${{ inputs.commit }}
+          fetch-depth: 0
+
+      # Before anything is installed or built: these are the two things the release is
+      # named after and built from, and a mistake in either is cheapest to catch here.
+      - name: Check the inputs
+        run: |
+          if [[ ! "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::\`$COMMIT\` is not a full 40-character SHA. A release names one exact commit."
+            exit 1
+          fi
+          if [[ ! "$VERSION" =~ ^[0-9][0-9a-zA-Z.]*$ ]]; then
+            echo "::error::\`$VERSION\` is not a version number. Pass it without the leading \`v\`."
+            exit 1
+          fi
+
+          # A release proper is cut from the default branch, while a patch release can
+          # be cut from a release branch, so which branch the commit is on is not this
+          # workflow's business. That it is on one is: a commit no branch contains is
+          # one that nothing in the repository leads to any more.
+          git fetch --no-tags origin "+refs/heads/*:refs/remotes/origin/*"
+          branches=$(git branch --remotes --contains "$COMMIT" --format "%(refname:lstrip=3)")
+          if [ -z "$branches" ]; then
+            echo "::error::$COMMIT is not on any branch."
+            exit 1
+          fi
+          echo "Branches containing $COMMIT:"
+          printf '%s\n' "$branches"
+
+      # A tag that already exists is a version that has already been released, and
+      # pushing it would fail after the build rather than before it.
+      - name: Check that the tag does not exist
+        if: ${{ !inputs.dry_run }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+            echo "::error::$TAG already exists, so $VERSION has been released."
+            exit 1
+          fi
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
         with:
-          bundler-cache: true
-      # `rake release` publishes the version of the gemspec, whatever the tag is
-      - name: The tag is the version
-        run: test "$GITHUB_REF_NAME" = "v$(bundle exec exe/parfe version | cut -d ' ' -f 2)"
-      - uses: rubygems/release-gem@v1
+          bundler: none
+      - name: Update rubygems & bundler
+        run: gem update --system
+      - name: Install gems
+        run: |
+          gem install bundler
+          bundle install --jobs 4 --retry 3
+
+      # Fails before anything is built or pushed: the version has to be the one the
+      # released commit declares, and -- unless this is a `.dev.N` release -- the one
+      # CHANGELOG.md is written up for.
+      - name: Check the version and the changelog
+        run: bundle exec rake "gem:check_release[$VERSION]"
+
+      - name: Build the gem
+        run: |
+          mkdir -p pkg
+          gem build parfe.gemspec -o "pkg/parfe-$VERSION.gem"
+
+      - name: Check the built gem
+        run: |
+          ruby -rrubygems/package -e '
+            spec = Gem::Package.new(ARGV[0]).spec
+
+            raise "unexpected platform: #{spec.platform}" unless spec.platform.to_s == "ruby"
+            raise "the gem must not declare an extension" unless spec.extensions.empty?
+            ["exe/parfe", "lib/parfe.rb", "lib/parfe/loader.rb", "lib/parfe/prelude/core.parfe"].each do |path|
+              raise "#{path} is missing" unless spec.files.include?(path)
+            end
+
+            unexpected = spec.files.grep_v(%r{\A(lib/|sig/|exe/parfe\z|[A-Z]+(\.md)?\z)})
+            raise "unexpected files in the gem: #{unexpected.first(5).inspect}" unless unexpected.empty?
+
+            puts "#{spec.full_name}: #{spec.files.size} files"
+          ' "pkg/parfe-$VERSION.gem"
+
+      - name: Install Z3
+        run: |
+          python3 -m venv "$RUNNER_TEMP/z3"
+          "$RUNNER_TEMP/z3/bin/pip" install "z3-solver==$(cat .z3-version).*"
+          echo "$RUNNER_TEMP/z3/bin" >> "$GITHUB_PATH"
+
+      # The checks above cannot tell whether the gem actually runs. Install it the way
+      # a user would, outside this repository and outside the bundle, and check and build
+      # a project with it.
+      - name: Check the gem by checking a project with it
+        run: |
+          gem install --no-document "pkg/parfe-$VERSION.gem"
+
+          installed=$(parfe version)
+          if [ "$installed" != "parfe $VERSION" ]; then
+            echo "::error::\`parfe version\` reports \`$installed\`, not \`parfe $VERSION\`."
+            exit 1
+          fi
+
+          work=$(mktemp -d)
+          mkdir -p "$work/spec" "$work/src"
+          cat > "$work/parfe.yml" <<'YAML'
+          spec:
+            source: spec
+          body:
+            source: src
+            output: build
+          YAML
+          cat > "$work/spec/larger.parfe" <<'PARFE'
+          module Larger
+            def self.of(a :: Integer, b :: Integer) → Integer
+              ensures result ≥ a ∧ result ≥ b
+              ensures result = a ∨ result = b
+          end
+          PARFE
+
+          # A project that is proved has to exit 0, and its Ruby has to run ...
+          cat > "$work/src/larger.parfeb" <<'PARFE'
+          module Larger
+            def self.of(a, b)
+              a > b ? a : b
+            end
+          end
+          PARFE
+          (cd "$work" && parfe check && parfe build)
+          test "$(ruby -r "$work/build/loader" -e 'puts Larger.of(3, 5)')" = 5
+
+          # ... and one that is not has to be reported, so that a `parfe check` which
+          # quietly checks nothing cannot pass for a working gem.
+          cat > "$work/src/larger.parfeb" <<'PARFE'
+          module Larger
+            def self.of(a, b)
+              a > b ? b : a
+            end
+          end
+          PARFE
+          if output=$(cd "$work" && parfe check 2>&1); then
+            echo "::error::\`parfe check\` found no problem in a project that has one."
+            printf '%s\n' "$output"
+            exit 1
+          fi
+          printf '%s\n' "$output" | grep -q "the postcondition" || {
+            echo "::error::\`parfe check\` failed without reporting the postcondition."
+            printf '%s\n' "$output"
+            exit 1
+          }
+          echo "parfe $VERSION proves through the installed gem"
+
+      # Uploaded before publishing, so a failed push still leaves the gem behind.
+      # This is also where a dry run ends.
+      - uses: actions/upload-artifact@v7
         with:
-          owner: "32486" # soutaro, for the first version, when the gem has no owner yet
+          name: gem
+          path: pkg/*.gem
+          if-no-files-found: error
+
+      # Everything below runs only for a real release.
+
+      # The tag comes after the gem is known to build and run, and before anything is
+      # published: a tag can be deleted, while a version pushed to RubyGems can only be
+      # yanked. What it names was decided by the checkout rather than by the tagging,
+      # so nothing rests on it being created first.
+      - name: Tag the release
+        if: ${{ !inputs.dry_run }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          bundle exec rake gem:tag
+
+      - name: Configure RubyGems credentials
+        if: ${{ !inputs.dry_run }}
+        # No floating major tag on this action, so the exact release is pinned.
+        uses: rubygems/configure-rubygems-credentials@v2.2.0
+        with:
+          # The account on RubyGems.org that owns the gem, `soutaro`: the first push of a
+          # new gem needs it, and it can be removed after that.
+          owner: "32486"
+
+      - name: Push the gem
+        if: ${{ !inputs.dry_run }}
+        run: gem push "pkg/parfe-$VERSION.gem"
+
+      # Last, so that a failed push never announces a release that has no gem.
+      - name: Publish the GitHub release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bundle exec rake gem:gh_release

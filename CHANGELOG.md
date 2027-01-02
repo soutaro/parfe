@@ -1,4 +1,4 @@
-# Changelog
+# CHANGELOG
 
 ## 0.1.0 (unreleased)
 
@@ -9,4 +9,4 @@ The first release.
 - `parfe build` compiles both into plain Ruby, and the specifications into RBS.
 - `parfe format` prints a file in the standard layout.
 
-The [known limitations](README.md#known-limitations) are in the README.
+The [known limitations](https://github.com/soutaro/parfe#known-limitations) are in the README.
