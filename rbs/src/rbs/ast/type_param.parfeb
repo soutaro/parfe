@@ -304,7 +304,7 @@ module RBS
           let default_type = param.default_type
           var default = nil :: Types::t?
           default = default_type.sub(by) if default_type
-          out << new TypeParam(
+          let added = new TypeParam(
             name: param.name,
             variance: param.variance,
             upper_bound_type: upper,
@@ -313,6 +313,8 @@ module RBS
             location: param.location,
             unchecked: param.unchecked
           )
+          assert substituted_type_param(param, added, value(by))
+          out << added
           index += 1
         end
         let made = (out :: frozen Array⟨TypeParam⟩)

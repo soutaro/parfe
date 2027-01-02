@@ -212,6 +212,7 @@ class RBSPortTest < Minitest::Test
       Array[::Integer] | { name: String, ?age: Integer } | ^(Integer x, ?String, *untyped, key: bool) { (::Integer) -> void } -> [ self, ::Foo, class ]?
       true [:T] []
       true true false
+      "here" (::Integer) -> void
       true true true 1 false true
       RBS::Types::ClassInstance RBS::Types::Record RBS::Types::Proc
       ::Array[T] | { name: ::String, ?age: ::Integer } | ^(::Integer x, ?::String, *untyped, key: bool) { (T) -> void } -> [ self, instance, class ]?
@@ -270,6 +271,10 @@ class RBSPortTest < Minitest::Test
       puts type.sub(subst)
       puts "#{type.sub(Substitution.new).equal?(type)} #{type.free_variables.to_a} #{type.sub(subst).free_variables.to_a}"
       puts "#{type.has_self_type?} #{type.has_classish_type?} #{type.with_nonreturn_void?}"
+
+      # A block keeps its location, which that of the gem loses
+      placed = Types::Block.new(type: block.type, required: true, location: "here").sub(subst)
+      puts "#{placed.location.inspect} (#{placed.type.param_to_s}) -> #{placed.type.return_to_s}"
 
       # Two types are equal wherever they are written, and are the keys of a hash
       again = type.map_type_name { |type_name, _, _| TypeName.new(namespace: type_name.namespace, name: type_name.name) }
@@ -1771,6 +1776,8 @@ class RBSPortTest < Minitest::Test
   end
 
   def test_ancestors_of_declarations
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
     assert_equal <<~OUTPUT, run_port(<<~'RUBY')
       ::List [:A, :B]
       super: ::Base[Array[A]] (super)
@@ -1928,6 +1935,8 @@ class RBSPortTest < Minitest::Test
   end
 
   def test_sorter
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
     assert_equal <<~OUTPUT, run_port(<<~'RUBY')
       class Shop
         type id = Integer

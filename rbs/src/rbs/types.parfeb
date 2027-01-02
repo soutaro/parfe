@@ -20,6 +20,343 @@ module RBS
       end
     end
 
+    # What a substitution gives a type is one type, which `replaced` says
+    lemma replaced_types: ∀ ts, rs :: frozen Array⟨t⟩, n :: Integer, by :: subst.
+      0 ≤ n ≤ ts.size ∧ n ≤ rs.size ∧ substituted_first(ts, rs, n, by) ⇒
+        (∀ i ∈ 0...n. rs->elements[i] = replaced(ts->elements[i], by))
+      decreases ts, n
+      if n > 0
+        assert substituted_first(ts, rs, n - 1, by)
+        assert ∀ i ∈ 0...n - 1. rs->elements[i] = replaced(ts->elements[i], by)
+          by replaced_types(ts, rs, n - 1, by)
+        assert rs->elements[n - 1] = replaced(ts->elements[n - 1], by)
+          by replaced_type(ts->elements[n - 1], rs->elements[n - 1], by)
+        show ∀ i ∈ 0...n. rs->elements[i] = replaced(ts->elements[i], by)
+      else
+        show ∀ i ∈ 0...n. rs->elements[i] = replaced(ts->elements[i], by)
+      end
+    end
+
+    lemma replaced_fields_each: ∀ fs, gs :: frozen Array⟨Record::Field⟩, n :: Integer, by :: subst.
+      0 ≤ n ≤ fs.size ∧ n ≤ gs.size ∧ substituted_fields(fs, gs, n, by) ⇒
+        (∀ i ∈ 0...n. gs->elements[i] = replaced_field(fs->elements[i], by))
+      decreases fs, n
+      if n > 0
+        assert substituted_fields(fs, gs, n - 1, by)
+        assert ∀ i ∈ 0...n - 1. gs->elements[i] = replaced_field(fs->elements[i], by)
+          by replaced_fields_each(fs, gs, n - 1, by)
+        assert gs->elements[n - 1] = replaced_field(fs->elements[n - 1], by)
+          by replaced_field_one(fs->elements[n - 1], gs->elements[n - 1], by)
+        show ∀ i ∈ 0...n. gs->elements[i] = replaced_field(fs->elements[i], by)
+      else
+        show ∀ i ∈ 0...n. gs->elements[i] = replaced_field(fs->elements[i], by)
+      end
+    end
+
+    lemma replaced_params_each: ∀ ps, qs :: frozen Array⟨Function::Param⟩, n :: Integer,
+        by :: subst.
+      0 ≤ n ≤ ps.size ∧ n ≤ qs.size ∧ substituted_params(ps, qs, n, by) ⇒
+        (∀ i ∈ 0...n. qs->elements[i] = replaced_param(ps->elements[i], by))
+      decreases ps, n
+      if n > 0
+        assert substituted_params(ps, qs, n - 1, by)
+        assert ∀ i ∈ 0...n - 1. qs->elements[i] = replaced_param(ps->elements[i], by)
+          by replaced_params_each(ps, qs, n - 1, by)
+        assert qs->elements[n - 1] = replaced_param(ps->elements[n - 1], by)
+          by replaced_param_one(ps->elements[n - 1], qs->elements[n - 1], by)
+        show ∀ i ∈ 0...n. qs->elements[i] = replaced_param(ps->elements[i], by)
+      else
+        show ∀ i ∈ 0...n. qs->elements[i] = replaced_param(ps->elements[i], by)
+      end
+    end
+
+    lemma replaced_keywords_each: ∀ ks, ls :: frozen Array⟨Function::Keyword⟩, n :: Integer,
+        by :: subst.
+      0 ≤ n ≤ ks.size ∧ n ≤ ls.size ∧ substituted_keywords(ks, ls, n, by) ⇒
+        (∀ i ∈ 0...n. ls->elements[i] = replaced_keyword(ks->elements[i], by))
+      decreases ks, n
+      if n > 0
+        assert substituted_keywords(ks, ls, n - 1, by)
+        assert ∀ i ∈ 0...n - 1. ls->elements[i] = replaced_keyword(ks->elements[i], by)
+          by replaced_keywords_each(ks, ls, n - 1, by)
+        assert ls->elements[n - 1] = replaced_keyword(ks->elements[n - 1], by)
+          by replaced_keyword_one(ks->elements[n - 1], ls->elements[n - 1], by)
+        show ∀ i ∈ 0...n. ls->elements[i] = replaced_keyword(ks->elements[i], by)
+      else
+        show ∀ i ∈ 0...n. ls->elements[i] = replaced_keyword(ks->elements[i], by)
+      end
+    end
+
+    lemma replaced_field_one: ∀ f, g :: Record::Field, by :: subst.
+      substituted_field(f, g, by) ⇒ g = replaced_field(f, by)
+      decreases f, 0
+      assert g.type = replaced(f.type, by) by replaced_type(f.type, g.type, by)
+      show g = Record::Field(f.key, replaced(f.type, by), f.required) = replaced_field(f, by)
+    end
+
+    lemma replaced_param_one: ∀ p, q :: Function::Param, by :: subst.
+      substituted_param(p, q, by) ⇒ q = replaced_param(p, by)
+      decreases p, 0
+      assert q.type = replaced(p.type, by) by replaced_type(p.type, q.type, by)
+      show q = Function::Param(replaced(p.type, by), p.name, p.location) = replaced_param(p, by)
+    end
+
+    lemma replaced_param_one?: ∀ p, q :: Function::Param?, by :: subst.
+      substituted_param?(p, q, by) ⇒ q = replaced_param?(p, by)
+      decreases p, 1
+      if p ≠ nil
+        if q ≠ nil
+          assert q = replaced_param(p, by) by replaced_param_one(p, q, by)
+          show q = replaced_param?(p, by)
+        else
+          show false
+        end
+      else
+        show q = replaced_param?(p, by)
+      end
+    end
+
+    lemma replaced_keyword_one: ∀ k, l :: Function::Keyword, by :: subst.
+      substituted_keyword(k, l, by) ⇒ l = replaced_keyword(k, by)
+      decreases k, 0
+      assert l.param = replaced_param(k.param, by) by replaced_param_one(k.param, l.param, by)
+      show l =
+        Function::Keyword(k.name, replaced_param(k.param, by), k.required) =
+        replaced_keyword(k, by)
+    end
+
+    lemma replaced_type?: ∀ t, r :: t?, by :: subst.
+      substituted_optional(t, r, by) ⇒ r = replaced?(t, by)
+      decreases t, 1
+      if t ≠ nil
+        if r ≠ nil
+          assert r = replaced(t, by) by replaced_type(t, r, by)
+          show r = replaced?(t, by)
+        else
+          show false
+        end
+      else
+        show r = replaced?(t, by)
+      end
+    end
+
+    lemma replaced_function_one: ∀ f, g :: function, by :: subst.
+      substituted_function(f, g, by) ⇒ g = replaced_function(f, by)
+      decreases f, 0
+      if f is Function
+        if g is Function
+          assert ∀ i ∈ 0...f.required_positionals.size.
+            g.required_positionals->elements[i] = replaced_param(
+              f.required_positionals->elements[i],
+              by
+            )
+            by replaced_params_each(
+              f.required_positionals,
+              g.required_positionals,
+              f.required_positionals.size,
+              by
+            )
+          assert g.required_positionals->elements = [replaced_param(
+            p,
+            by
+          ) | p ∈ f.required_positionals->elements]
+          assert g.required_positionals->elements = replaced_params(f.required_positionals, by)
+          assert ∀ i ∈ 0...f.optional_positionals.size.
+            g.optional_positionals->elements[i] = replaced_param(
+              f.optional_positionals->elements[i],
+              by
+            )
+            by replaced_params_each(
+              f.optional_positionals,
+              g.optional_positionals,
+              f.optional_positionals.size,
+              by
+            )
+          assert g.optional_positionals->elements = [replaced_param(
+            p,
+            by
+          ) | p ∈ f.optional_positionals->elements]
+          assert g.optional_positionals->elements = replaced_params(f.optional_positionals, by)
+          assert ∀ i ∈ 0...f.trailing_positionals.size.
+            g.trailing_positionals->elements[i] = replaced_param(
+              f.trailing_positionals->elements[i],
+              by
+            )
+            by replaced_params_each(
+              f.trailing_positionals,
+              g.trailing_positionals,
+              f.trailing_positionals.size,
+              by
+            )
+          assert g.trailing_positionals->elements = [replaced_param(
+            p,
+            by
+          ) | p ∈ f.trailing_positionals->elements]
+          assert g.trailing_positionals->elements = replaced_params(f.trailing_positionals, by)
+          assert ∀ i ∈ 0...f.keyword_list.size.
+            g.keyword_list->elements[i] = replaced_keyword(f.keyword_list->elements[i], by)
+            by replaced_keywords_each(f.keyword_list, g.keyword_list, f.keyword_list.size, by)
+          assert g.keyword_list->elements = [replaced_keyword(k, by) | k ∈ f.keyword_list->elements]
+          assert g.keyword_list->elements = replaced_keywords(f.keyword_list, by)
+          assert g.rest_positionals = replaced_param?(f.rest_positionals, by)
+            by replaced_param_one?(f.rest_positionals, g.rest_positionals, by)
+          assert g.rest_keywords = replaced_param?(f.rest_keywords, by)
+            by replaced_param_one?(f.rest_keywords, g.rest_keywords, by)
+          assert g.return_type = replaced(f.return_type, by)
+            by replaced_type(f.return_type, g.return_type, by)
+          show g = replaced_function(f, by)
+        else
+          show false
+        end
+      else
+        assert g.return_type = replaced(f.return_type, by)
+          by replaced_type(f.return_type, g.return_type, by)
+        show g = UntypedFunction(replaced(f.return_type, by)) = replaced_function(f, by)
+      end
+    end
+
+    lemma replaced_block_one: ∀ b, c :: Block?, by :: subst.
+      substituted_block(b, c, by) ⇒ c = replaced_block(b, by)
+      decreases b, 1
+      if b ≠ nil
+        if c ≠ nil
+          assert c.type = replaced_function(b.type, by) by replaced_function_one(b.type, c.type, by)
+          assert c.self_type = replaced?(b.self_type, by)
+            by replaced_type?(b.self_type, c.self_type, by)
+          show c =
+            Block(
+              replaced_function(b.type, by),
+              b.required,
+              replaced?(b.self_type, by),
+              b.location
+            ) =
+            replaced_block(b, by)
+        else
+          show false
+        end
+      else
+        show c = replaced_block(b, by)
+      end
+    end
+
+    lemma replaced_type: ∀ t, r :: t, by :: subst. substituted(t, r, by) ⇒ r = replaced(t, by)
+      decreases t, 0
+      if t is ClassSingleton
+        if r is ClassSingleton
+          assert ∀ i ∈ 0...t.args.size. r.args->elements[i] = replaced(t.args->elements[i], by)
+            by replaced_types(t.args, r.args, t.args.size, by)
+          assert r.args->elements = [replaced(x, by) | x ∈ t.args->elements]
+          assert r.args->elements = replaced_all(t.args, by)
+          show r =
+            ClassSingleton(named(by, t.name), replaced_all(t.args, by), t.location) =
+            replaced(t, by)
+        else
+          show false
+        end
+      elsif t is Interface
+        if r is Interface
+          assert ∀ i ∈ 0...t.args.size. r.args->elements[i] = replaced(t.args->elements[i], by)
+            by replaced_types(t.args, r.args, t.args.size, by)
+          assert r.args->elements = [replaced(x, by) | x ∈ t.args->elements]
+          assert r.args->elements = replaced_all(t.args, by)
+          show r =
+            Interface(named(by, t.name), replaced_all(t.args, by), t.location) =
+            replaced(t, by)
+        else
+          show false
+        end
+      elsif t is ClassInstance
+        if r is ClassInstance
+          assert ∀ i ∈ 0...t.args.size. r.args->elements[i] = replaced(t.args->elements[i], by)
+            by replaced_types(t.args, r.args, t.args.size, by)
+          assert r.args->elements = [replaced(x, by) | x ∈ t.args->elements]
+          assert r.args->elements = replaced_all(t.args, by)
+          show r =
+            ClassInstance(named(by, t.name), replaced_all(t.args, by), t.location) =
+            replaced(t, by)
+        else
+          show false
+        end
+      elsif t is Alias
+        if r is Alias
+          assert ∀ i ∈ 0...t.args.size. r.args->elements[i] = replaced(t.args->elements[i], by)
+            by replaced_types(t.args, r.args, t.args.size, by)
+          assert r.args->elements = [replaced(x, by) | x ∈ t.args->elements]
+          assert r.args->elements = replaced_all(t.args, by)
+          show r = Alias(named(by, t.name), replaced_all(t.args, by), t.location) = replaced(t, by)
+        else
+          show false
+        end
+      elsif t is Tuple
+        if r is Tuple
+          assert ∀ i ∈ 0...t.types.size. r.types->elements[i] = replaced(t.types->elements[i], by)
+            by replaced_types(t.types, r.types, t.types.size, by)
+          assert r.types->elements = [replaced(x, by) | x ∈ t.types->elements]
+          assert r.types->elements = replaced_all(t.types, by)
+          show r = Tuple(replaced_all(t.types, by), t.location) = replaced(t, by)
+        else
+          show false
+        end
+      elsif t is Union
+        if r is Union
+          assert ∀ i ∈ 0...t.types.size. r.types->elements[i] = replaced(t.types->elements[i], by)
+            by replaced_types(t.types, r.types, t.types.size, by)
+          assert r.types->elements = [replaced(x, by) | x ∈ t.types->elements]
+          assert r.types->elements = replaced_all(t.types, by)
+          show r = Union(replaced_all(t.types, by), t.location) = replaced(t, by)
+        else
+          show false
+        end
+      elsif t is Intersection
+        if r is Intersection
+          assert ∀ i ∈ 0...t.types.size. r.types->elements[i] = replaced(t.types->elements[i], by)
+            by replaced_types(t.types, r.types, t.types.size, by)
+          assert r.types->elements = [replaced(x, by) | x ∈ t.types->elements]
+          assert r.types->elements = replaced_all(t.types, by)
+          show r = Intersection(replaced_all(t.types, by), t.location) = replaced(t, by)
+        else
+          show false
+        end
+      elsif t is Optional
+        if r is Optional
+          assert r.type = replaced(t.type, by) by replaced_type(t.type, r.type, by)
+          show r = Optional(replaced(t.type, by), t.location) = replaced(t, by)
+        else
+          show false
+        end
+      elsif t is Record
+        if r is Record
+          assert ∀ i ∈ 0...t.field_list.size.
+            r.field_list->elements[i] = replaced_field(t.field_list->elements[i], by)
+            by replaced_fields_each(t.field_list, r.field_list, t.field_list.size, by)
+          assert r.field_list->elements = [replaced_field(f, by) | f ∈ t.field_list->elements]
+          assert r.field_list->elements = replaced_fields(t.field_list, by)
+          show r = Record(replaced_fields(t.field_list, by), t.location) = replaced(t, by)
+        else
+          show false
+        end
+      elsif t is Proc
+        if r is Proc
+          assert r.type = replaced_function(t.type, by) by replaced_function_one(t.type, r.type, by)
+          assert r.block = replaced_block(t.block, by) by replaced_block_one(t.block, r.block, by)
+          assert r.self_type = replaced?(t.self_type, by)
+            by replaced_type?(t.self_type, r.self_type, by)
+          show r =
+            Proc(
+              replaced_function(t.type, by),
+              replaced_block(t.block, by),
+              replaced?(t.self_type, by),
+              t.location
+            ) =
+            replaced(t, by)
+        else
+          show false
+        end
+      else
+        show r = replaced(t, by)
+      end
+    end
+
     # A substitution of no type gives the types themselves
     lemma same_first: ∀ ts :: frozen Array⟨t⟩, n :: Integer, m :: map⟨Symbol, t⟩.
       m = {} ∧ 0 ≤ n ≤ ts.size ⇒ substituted_first(ts, ts, n, subst(m, nil, nil, nil))
@@ -289,8 +626,28 @@ module RBS
 
     # The types of an array with the types of a substitution
     module Substituting
+      # A type, a function, and a block with the types of a substitution, as `substituted` says them only: what else
+      # `sub` says is left out of the proofs that do not read it
+      def self.type(ty :: t, s :: Substitution) → t
+        decreases ty, 1
+        ensures   substituted(ty, result, value(s))
+        ty.sub(s)
+      end
+
+      def self.function(f :: function, s :: Substitution) → function
+        decreases f, 1
+        ensures   substituted_function(f, result, value(s))
+        f.sub(s)
+      end
+
+      def self.block(b :: Block, s :: Substitution) → Block
+        decreases b, 1
+        ensures   substituted_block(b, result, value(s))
+        b.sub(s)
+      end
+
       def self.types(types :: frozen Array⟨t⟩, s :: Substitution) → frozen Array⟨t⟩
-        decreases types
+        decreases types, 0
         ensures   result.size = types.size
         ensures   substituted_first(types, result, types.size, value(s))
         let out = new Array⟨t⟩
@@ -313,7 +670,7 @@ module RBS
         fields :: frozen Array⟨Record::Field⟩,
         s :: Substitution
       ) → frozen Array⟨Record::Field⟩
-        decreases fields
+        decreases fields, 0
         ensures   result.size = fields.size
         ensures   substituted_fields(fields, result, fields.size, value(s))
         let out = new Array⟨Record::Field⟩
@@ -335,7 +692,7 @@ module RBS
 
       # A parameter with the types of a substitution in its type
       def self.param(param :: Function::Param, s :: Substitution) → Function::Param
-        decreases param
+        decreases param, 0
         ensures   substituted_param(param, result, value(s))
         new Function::Param(type: param.type.sub(s), name: param.name, location: param.location)
       end
@@ -345,7 +702,7 @@ module RBS
         params :: frozen Array⟨Function::Param⟩,
         s :: Substitution
       ) → frozen Array⟨Function::Param⟩
-        decreases params
+        decreases params, 0
         ensures   result.size = params.size
         ensures   substituted_params(params, result, params.size, value(s))
         return params if params.empty?
@@ -371,7 +728,7 @@ module RBS
         keywords :: frozen Array⟨Function::Keyword⟩,
         s :: Substitution
       ) → frozen Array⟨Function::Keyword⟩
-        decreases keywords
+        decreases keywords, 0
         ensures   result.size = keywords.size
         ensures   substituted_keywords(keywords, result, keywords.size, value(s))
         return keywords if keywords.empty?
@@ -703,16 +1060,20 @@ module RBS
       end
 
       def sub(s)
-        decreases self
+        decreases self, 0
         if s.empty?
           assert substituted(self, self, value(s)) by substituted_same(self, s->mapping)
+          assert self = replaced(self, value(s)) by replaced_type(self, self, value(s))
           return self
         end
-        new ClassSingleton(
+        let made = new ClassSingleton(
           name: s.rename(name),
           args: Substituting.types(args, s),
           location: location
         )
+        assert substituted(self, made, value(s))
+        assert made = replaced(self, value(s)) by replaced_type(self, made, value(s))
+        made
       end
 
       def to_s(level = 0)
@@ -740,12 +1101,20 @@ module RBS
 
     class Interface
       def sub(s)
-        decreases self
+        decreases self, 0
         if s.empty?
           assert substituted(self, self, value(s)) by substituted_same(self, s->mapping)
+          assert self = replaced(self, value(s)) by replaced_type(self, self, value(s))
           return self
         end
-        new Interface(name: s.rename(name), args: Substituting.types(args, s), location: location)
+        let made = new Interface(
+          name: s.rename(name),
+          args: Substituting.types(args, s),
+          location: location
+        )
+        assert substituted(self, made, value(s))
+        assert made = replaced(self, value(s)) by replaced_type(self, made, value(s))
+        made
       end
 
       def map_type_name(&blk)
@@ -764,16 +1133,20 @@ module RBS
 
     class ClassInstance
       def sub(s)
-        decreases self
+        decreases self, 0
         if s.empty?
           assert substituted(self, self, value(s)) by substituted_same(self, s->mapping)
+          assert self = replaced(self, value(s)) by replaced_type(self, self, value(s))
           return self
         end
-        new ClassInstance(
+        let made = new ClassInstance(
           name: s.rename(name),
           args: Substituting.types(args, s),
           location: location
         )
+        assert substituted(self, made, value(s))
+        assert made = replaced(self, value(s)) by replaced_type(self, made, value(s))
+        made
       end
 
       def map_type_name(&blk)
@@ -792,12 +1165,20 @@ module RBS
 
     class Alias
       def sub(s)
-        decreases self
+        decreases self, 0
         if s.empty?
           assert substituted(self, self, value(s)) by substituted_same(self, s->mapping)
+          assert self = replaced(self, value(s)) by replaced_type(self, self, value(s))
           return self
         end
-        new Alias(name: s.rename(name), args: Substituting.types(args, s), location: location)
+        let made = new Alias(
+          name: s.rename(name),
+          args: Substituting.types(args, s),
+          location: location
+        )
+        assert substituted(self, made, value(s))
+        assert made = replaced(self, value(s)) by replaced_type(self, made, value(s))
+        made
       end
 
       def map_type_name(&blk)
@@ -840,12 +1221,16 @@ module RBS
       end
 
       def sub(s)
-        decreases self
+        decreases self, 0
         if s.empty?
           assert substituted(self, self, value(s)) by substituted_same(self, s->mapping)
+          assert self = replaced(self, value(s)) by replaced_type(self, self, value(s))
           return self
         end
-        new Tuple(types: Substituting.types(types, s), location: location)
+        let made = new Tuple(types: Substituting.types(types, s), location: location)
+        assert substituted(self, made, value(s))
+        assert made = replaced(self, value(s)) by replaced_type(self, made, value(s))
+        made
       end
 
       def to_s(level = 0)
@@ -938,12 +1323,16 @@ module RBS
       end
 
       def sub(s)
-        decreases self
+        decreases self, 0
         if s.empty?
           assert substituted(self, self, value(s)) by substituted_same(self, s->mapping)
+          assert self = replaced(self, value(s)) by replaced_type(self, self, value(s))
           return self
         end
-        new Record(field_list: Substituting.fields(field_list, s), location: location)
+        let made = new Record(field_list: Substituting.fields(field_list, s), location: location)
+        assert substituted(self, made, value(s))
+        assert made = replaced(self, value(s)) by replaced_type(self, made, value(s))
+        made
       end
 
       def to_s(level = 0)
@@ -1035,12 +1424,16 @@ module RBS
       end
 
       def sub(s)
-        decreases self
+        decreases self, 0
         if s.empty?
           assert substituted(self, self, value(s)) by substituted_same(self, s->mapping)
+          assert self = replaced(self, value(s)) by replaced_type(self, self, value(s))
           return self
         end
-        new Optional(type: self.type.sub(s), location: location)
+        let made = new Optional(type: self.type.sub(s), location: location)
+        assert substituted(self, made, value(s))
+        assert made = replaced(self, value(s)) by replaced_type(self, made, value(s))
+        made
       end
 
       def to_s(level = 0)
@@ -1112,12 +1505,16 @@ module RBS
       end
 
       def sub(s)
-        decreases self
+        decreases self, 0
         if s.empty?
           assert substituted(self, self, value(s)) by substituted_same(self, s->mapping)
+          assert self = replaced(self, value(s)) by replaced_type(self, self, value(s))
           return self
         end
-        new Union(types: Substituting.types(types, s), location: location)
+        let made = new Union(types: Substituting.types(types, s), location: location)
+        assert substituted(self, made, value(s))
+        assert made = replaced(self, value(s)) by replaced_type(self, made, value(s))
+        made
       end
 
       def to_s(level = 0)
@@ -1191,12 +1588,16 @@ module RBS
       end
 
       def sub(s)
-        decreases self
+        decreases self, 0
         if s.empty?
           assert substituted(self, self, value(s)) by substituted_same(self, s->mapping)
+          assert self = replaced(self, value(s)) by replaced_type(self, self, value(s))
           return self
         end
-        new Intersection(types: Substituting.types(types, s), location: location)
+        let made = new Intersection(types: Substituting.types(types, s), location: location)
+        assert substituted(self, made, value(s))
+        assert made = replaced(self, value(s)) by replaced_type(self, made, value(s))
+        made
       end
 
       def to_s(level = 0)
@@ -1541,9 +1942,11 @@ module RBS
       end
 
       def sub(s)
-        decreases self
+        decreases self, 0
         if s.empty?
           assert substituted_function(self, self, value(s)) by same_function(self, s->mapping)
+          assert self = replaced_function(self, value(s))
+            by replaced_function_one(self, self, value(s))
           return self
         end
         let rest_positionals = self.rest_positionals
@@ -1552,7 +1955,7 @@ module RBS
         let rest_keywords = self.rest_keywords
         var keywords = nil :: Param?
         keywords = Substituting.param(rest_keywords, s) if rest_keywords
-        new Function(
+        let made = new Function(
           required_positionals: Substituting.params(required_positionals, s),
           optional_positionals: Substituting.params(optional_positionals, s),
           rest_positionals: rest,
@@ -1560,8 +1963,12 @@ module RBS
           keyword_list: Substituting.keywords(keyword_list, s),
           rest_keywords: keywords,
           forwarding: forwarding,
-          return_type: return_type.sub(s)
+          return_type: Substituting.type(return_type, s)
         )
+        assert substituted_function(self, made, value(s))
+        assert made = replaced_function(self, value(s))
+          by replaced_function_one(self, made, value(s))
+        made
       end
 
       def self.empty(return_type)
@@ -1711,12 +2118,18 @@ module RBS
       end
 
       def sub(s)
-        decreases self
+        decreases self, 0
         if s.empty?
           assert substituted_function(self, self, value(s)) by same_function(self, s->mapping)
+          assert self = replaced_function(self, value(s))
+            by replaced_function_one(self, self, value(s))
           return self
         end
-        new UntypedFunction(return_type: return_type.sub(s))
+        let made = new UntypedFunction(return_type: return_type.sub(s))
+        assert substituted_function(self, made, value(s))
+        assert made = replaced_function(self, value(s))
+          by replaced_function_one(self, made, value(s))
+        made
       end
 
       def with_return_type(ty)
@@ -1798,15 +2211,24 @@ module RBS
       end
 
       def sub(s)
-        decreases self
+        decreases self, 0
         if s.empty?
           assert substituted_block(self, self, value(s)) by same_block(self, s->mapping)
+          assert self = replaced_block(self, value(s)) by replaced_block_one(self, self, value(s))
           return self
         end
         let self_type = self.self_type
         var bound = nil :: t?
-        bound = self_type.sub(s) if self_type
-        new Block(type: self.type.sub(s), required: required, self_type: bound)
+        bound = Substituting.type(self_type, s) if self_type
+        let made = new Block(
+          type: Substituting.function(self.type, s),
+          required: required,
+          self_type: bound,
+          location: location
+        )
+        assert substituted_block(self, made, value(s))
+        assert made = replaced_block(self, value(s)) by replaced_block_one(self, made, value(s))
+        made
       end
 
       def map_type(&blk)
@@ -1860,23 +2282,27 @@ module RBS
       end
 
       def sub(s)
-        decreases self
+        decreases self, 0
         if s.empty?
           assert substituted(self, self, value(s)) by substituted_same(self, s->mapping)
+          assert self = replaced(self, value(s)) by replaced_type(self, self, value(s))
           return self
         end
         let block = self.block
         var substituted_block = nil :: Block?
-        substituted_block = block.sub(s) if block
+        substituted_block = Substituting.block(block, s) if block
         let self_type = self.self_type
         var bound = nil :: t?
-        bound = self_type.sub(s) if self_type
-        new Proc(
-          type: self.type.sub(s),
+        bound = Substituting.type(self_type, s) if self_type
+        let made = new Proc(
+          type: Substituting.function(self.type, s),
           block: substituted_block,
           self_type: bound,
           location: location
         )
+        assert substituted(self, made, value(s))
+        assert made = replaced(self, value(s)) by replaced_type(self, made, value(s))
+        made
       end
 
       def to_s(level = 0)
