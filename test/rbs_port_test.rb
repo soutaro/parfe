@@ -1916,6 +1916,132 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  def test_sorter
+    assert_equal <<~OUTPUT, run_port(<<~'RUBY')
+      class Shop
+        type id = Integer
+        VERSION: String
+        class Item
+          def price: () -> Integer
+
+          private
+
+          def cost: () -> Integer
+          def name: () -> String
+        end
+        interface _Named
+          def id: () -> Integer
+
+          alias label name
+
+          def name: () -> String
+        end
+        include Comparable
+        include _Named
+        prepend Logged
+        extend Finders
+        @@count: Integer
+        self.@default: Shop?
+        @stock: Integer
+        def self?.parse: (String) -> Shop
+        attr_accessor self.default: Shop?
+        def self.new: (String) -> instance
+
+        def self.open: () -> Shop
+        private def self.build: () -> Shop
+
+        attr_reader name: String
+        def initialize: (String name) -> void
+        def close: () -> void
+
+        def open: () -> void
+
+        alias shut close
+
+        private
+
+        attr_writer name: String
+        attr_reader stock: Integer
+        def count: () -> Integer
+
+        class Clerk = Object
+      end
+
+      type global = String
+      true
+      Opening Writing Opening Writing
+      parse:nil new:nil open:nil build::private initialize:nil close:nil open:nil count:nil
+      true
+      true
+    OUTPUT
+      require "rbs"
+      require "rbs/sorter"
+      require "stringio"
+      require "tmpdir"
+
+      source = <<~RBS
+        class Shop
+          def close: () -> void
+          private
+          def count: () -> Integer
+          attr_reader stock: Integer
+          public def open: () -> void
+          def initialize: (String name) -> void
+          public
+          alias shut close
+          def self.new: (String) -> instance
+          private def self.build: () -> Shop
+          def self.open: () -> Shop
+          attr_accessor self.default: Shop?
+          private attr_writer name: String
+          attr_reader name: String
+          def self?.parse: (String) -> Shop
+          @stock: Integer
+          self.@default: Shop?
+          @@count: Integer
+          extend Finders
+          include Comparable
+          include _Named
+          prepend Logged
+          class Item
+            def price: () -> Integer
+            private
+            def cost: () -> Integer
+            def name: () -> String
+          end
+          interface _Named
+            def name: () -> String
+            alias label name
+            def id: () -> Integer
+          end
+          VERSION: String
+          type id = Integer
+          class Clerk = Object
+        end
+
+        type global = String
+      RBS
+      out = StringIO.new
+      Dir.mktmpdir do |dir|
+        path = Pathname(dir) + "shop.rbs"
+        path.write(source)
+        RBS::Sorter.new(path, stdout: out).run
+        puts path.read
+        first = path.read
+        RBS::Sorter.new(path, stdout: out).run
+        puts path.read == first
+      end
+      puts out.string.lines.map { |line| line[/\A\w+/] }.join(" ")
+
+      _, _, declarations = RBS::Parser.parse_signature(RBS::Buffer.new(name: "shop.rbs", content: source))
+      sorter = RBS::Sorter.new(Pathname("shop.rbs"))
+      shop = sorter.sort_decl(declarations[0])
+      puts shop.members.grep(RBS::AST::Members::MethodDefinition).map { |m| "#{m.name}:#{m.visibility.inspect}" }.join(" ")
+      puts sorter.sort_decl(declarations[1]).equal?(declarations[1])
+      puts RBS::Sorter.include?(RBS::AST)
+    RUBY
+  end
+
   private
 
   def run_parfe(command)

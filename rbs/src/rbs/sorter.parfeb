@@ -1,0 +1,414 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Sorter
+    import AST::{Declarations, Members}
+
+    # Members that are gathered, from the last one
+    data Kept(before :: Kept?, last :: item)
+    end
+
+    measure items(kept :: Kept?) → seq⟨item⟩ ≜
+      if kept = nil then [] else items(kept.before) + [kept.last]
+      decreases kept
+
+    # A member after the members does not change where `x` is among the first of them
+    lemma inserted_before: ∀ by :: ByName, ms :: seq⟨item⟩, last, x :: item, n :: Integer.
+      0 ≤ n ≤ ms.size ⇒ inserted(by, ms + [last], x, n) = inserted(by, ms, x, n)
+      decreases n
+      if n > 0
+        assert (ms + [last])[n - 1] = ms[n - 1]
+        assert (ms + [last]).first(n) = ms.first(n)
+        assert inserted(by, ms + [last], x, n - 1) = inserted(by, ms, x, n - 1)
+          by inserted_before(by, ms, last, x, n - 1)
+        show inserted(by, ms + [last], x, n) = inserted(by, ms, x, n)
+      else
+        show inserted(by, ms + [last], x, n) = inserted(by, ms, x, n)
+      end
+    end
+
+    # Nor does the order of the first of them
+    lemma by_name_before: ∀ by :: ByName, ms :: seq⟨item⟩, last :: item, n :: Integer.
+      0 ≤ n ≤ ms.size ⇒ by_name(by, ms + [last], n) = by_name(by, ms, n)
+      decreases n
+      if n > 0
+        assert (ms + [last])[n - 1] = ms[n - 1]
+        assert by_name(by, ms + [last], n - 1) = by_name(by, ms, n - 1)
+          by by_name_before(by, ms, last, n - 1)
+        show by_name(by, ms + [last], n) = by_name(by, ms, n)
+      else
+        show by_name(by, ms + [last], n) = by_name(by, ms, n)
+      end
+    end
+
+    # Nor do those of the first of them that are not declarations
+    lemma members_only_before: ∀ ms :: seq⟨item⟩, last :: item, n :: Integer.
+      0 ≤ n ≤ ms.size ⇒ members_only(ms + [last], n) = members_only(ms, n)
+      decreases n
+      if n > 0
+        assert (ms + [last])[n - 1] = ms[n - 1]
+        assert members_only(ms + [last], n - 1) = members_only(ms, n - 1)
+          by members_only_before(ms, last, n - 1)
+        show members_only(ms + [last], n) = members_only(ms, n)
+      else
+        show members_only(ms + [last], n) = members_only(ms, n)
+      end
+    end
+
+    # The members of a group that are gathered: in the order of their names, or as they were
+    measure gathered(by :: ByName, all :: seq⟨item⟩, plain :: bool) → seq⟨item⟩ ≜
+      if plain then all else by_name(by, all, all.size)
+
+    # The groups of the members, each of the member at its place with the visibility that it is written with
+    least predicate told(ms :: seq⟨item⟩, gs :: seq⟨group?⟩)
+      | gs.size = ms.size ∧ (∀ j ∈ 0...ms.size. gs[j] = group_of(ms[j], current(ms, j))) ⟹
+        told(ms, gs)
+
+    # Members with the group of each, which is read once for all the groups
+    data Grouped(members :: frozen Array⟨item⟩, groups :: frozen Array⟨group?⟩)
+      invariant told(members->elements, groups->elements)
+    end
+
+    let @by :: ByName
+
+    attr_reader :by
+
+    def initialize(by)
+      @by = by
+    end
+
+    def sort_decl(decl)
+      decreases decl, 1
+      return sorted_class(decl) if decl.is_a?(Declarations::Class)
+      return sorted_module(decl) if decl.is_a?(Declarations::Module)
+      return sorted_interface(decl) if decl.is_a?(Declarations::Interface)
+      decl
+    end
+
+    private def sorted_class(decl :: Declarations::Class) → Declarations::Class
+      ensures   result = sorted(by, decl)
+      decreases decl, 0
+      let members = array_of(arrange(array_of(each_sorted_of(decl.members))))
+      new Declarations::Class(
+        name: decl.name,
+        type_params: decl.type_params,
+        super_class: decl.super_class,
+        members: members,
+        annotations: decl.annotations,
+        location: decl.location,
+        comment: decl.comment
+      )
+    end
+
+    private def sorted_module(decl :: Declarations::Module) → Declarations::Module
+      ensures   result = sorted(by, decl)
+      decreases decl, 0
+      let members = array_of(arrange(array_of(each_sorted_of(decl.members))))
+      new Declarations::Module(
+        name: decl.name,
+        type_params: decl.type_params,
+        members: members,
+        self_types: decl.self_types,
+        annotations: decl.annotations,
+        location: decl.location,
+        comment: decl.comment
+      )
+    end
+
+    private def sorted_interface(decl :: Declarations::Interface) → Declarations::Interface
+      ensures result = sorted(by, decl)
+      let members = members_of(arrange(decl.members))
+      new Declarations::Interface(
+        name: decl.name,
+        type_params: decl.type_params,
+        members: members,
+        annotations: decl.annotations,
+        location: decl.location,
+        comment: decl.comment
+      )
+    end
+
+    # Each of the members, with the members of the classes in it arranged
+    private def each_sorted_of(ms :: frozen Array⟨item⟩) → Kept?
+      ensures   items(result) = each_sorted(by, ms, ms.size)
+      decreases ms, 0
+      var kept = nil :: Kept?
+      var i = 0
+      while i < ms.size
+        invariant 0 ≤ i ≤ ms.size
+        invariant items(kept) = each_sorted(by, ms, i)
+        decreases ms.size - i
+        let r = sort_decl(ms.fetch(i))
+        kept = new Kept(before: kept, last: r)
+        i += 1
+      end
+      kept
+    end
+
+    private def array_of(kept :: Kept?) → fresh Array⟨item⟩
+      ensures   result->elements = items(kept)
+      decreases kept
+      return new Array⟨item⟩ unless kept
+      let out = array_of(kept.before)
+      out << kept.last
+      out
+    end
+
+    # The members that are not declarations
+    private def members_of(kept :: Kept?) → fresh Array⟨Members::t⟩
+      ensures   result->elements = members_only(items(kept), items(kept).size)
+      decreases kept
+      return new Array⟨Members::t⟩ unless kept
+      let out = members_of(kept.before)
+      let m = kept.last
+      assert members_only(items(kept.before) + [m], items(kept.before).size) = members_only(
+        items(kept.before),
+        items(kept.before).size
+      )
+        by members_only_before(items(kept.before), m, items(kept.before).size)
+      out << m unless m.is_a?(Declarations::Base)
+      out
+    end
+
+    # The members in their groups
+    private def arrange(ms :: frozen Array⟨item⟩) → Kept?
+      ensures items(result) = arranged(by, ms->elements)
+      let gs = groups_of(ms)
+      var all = part_of(gs, :type_alias_decls)
+      all = joined(all, part_of(gs, :constant_decls))
+      all = joined(all, part_of(gs, :class_decls))
+      all = joined(all, part_of(gs, :mixin_includes))
+      all = joined(all, part_of(gs, :mixin_prepends))
+      all = joined(all, part_of(gs, :mixin_extends))
+      all = joined(all, part_of(gs, :class_variables))
+      all = joined(all, part_of(gs, :class_instance_variables))
+      all = joined(all, part_of(gs, :instance_variables))
+      all = joined(all, part_of(gs, :module_functions))
+      all = joined(all, part_of(gs, :singleton_attributes))
+      all = joined(all, part_of(gs, :singleton_new_methods))
+      all = joined(all, part_of(gs, :public_singleton_methods))
+      all = joined(all, part_of(gs, :private_singleton_methods))
+      all = joined(all, part_of(gs, :public_instance_attributes))
+      all = joined(all, part_of(gs, :instance_initialize_methods))
+      all = joined(all, part_of(gs, :public_instance_methods))
+      let attributes = part_of(gs, :private_instance_attributes)
+      let methods = part_of(gs, :private_instance_methods)
+      assert attributes = nil ⇔ part(by, ms->elements, :private_instance_attributes) = []
+      assert methods = nil ⇔ part(by, ms->elements, :private_instance_methods) = []
+      all = marked(all, !(attributes.nil? && methods.nil?))
+      all = joined(all, attributes)
+      all = joined(all, methods)
+      joined(all, part_of(gs, :other_decls))
+    end
+
+    # The members with `private` after them, where what is after it is private
+    private def marked(kept :: Kept?, mark :: bool) → Kept?
+      ensures items(result) = items(kept) + (if mark then [Members::Private(nil)] else [])
+      return kept unless mark
+      new Kept(before: kept, last: new Members::Private(location: nil))
+    end
+
+    private def joined(first :: Kept?, second :: Kept?) → Kept?
+      ensures   items(result) = items(first) + items(second)
+      decreases second
+      return first unless second
+      new Kept(before: joined(first, second.before), last: second.last)
+    end
+
+    # The members of a group, as they are written in it
+    private def groups_of(ms :: frozen Array⟨item⟩) → Grouped
+      ensures result.members = ms
+      let out = new Array⟨group?⟩
+      var v = (:public :: Members::visibility)
+      var i = 0
+      while i < ms.size
+        invariant 0 ≤ i ≤ ms.size
+        invariant out.size = i
+        invariant v = current(ms->elements, i)
+        invariant ∀ j ∈ 0...i.
+          out->elements[j] = group_of(ms->elements[j], current(ms->elements, j))
+        decreases ms.size - i
+        let m = ms.fetch(i)
+        out << group(m, v)
+        if m.is_a?(Members::Public)
+          v = :public
+        elsif m.is_a?(Members::Private)
+          v = :private
+        end
+        i += 1
+      end
+      new Grouped(members: ms, groups: out)
+    end
+
+    private def part_of(all :: Grouped, g :: group) → Kept?
+      ensures items(result) = part(by, all.members->elements, g)
+      let ms = all.members
+      let gs = all.groups
+      let plain = g == :singleton_new_methods || g == :instance_initialize_methods || g == :other_decls
+      var kept = nil :: Kept?
+      assert told(ms->elements, gs->elements)
+      var i = 0
+      while i < ms.size
+        invariant 0 ≤ i ≤ ms.size
+        invariant told(ms->elements, gs->elements)
+        invariant items(kept) = gathered(by, grouped(ms->elements, g, i), plain)
+        decreases ms.size - i
+        if gs.fetch(i) == g
+          let x = shown_of(ms.fetch(i))
+          assert grouped(ms->elements, g, i + 1) = grouped(ms->elements, g, i) + [x]
+          if plain
+            kept = new Kept(before: kept, last: x)
+          else
+            assert by_name(
+              by,
+              grouped(ms->elements, g, i) + [x],
+              grouped(ms->elements, g, i).size
+            ) = by_name(by, grouped(ms->elements, g, i), grouped(ms->elements, g, i).size)
+              by by_name_before(
+                by,
+                grouped(ms->elements, g, i),
+                x,
+                grouped(ms->elements, g, i).size
+              )
+            kept = insert(kept, x)
+            assert items(kept) = by_name(
+              by,
+              grouped(ms->elements, g, i) + [x],
+              grouped(ms->elements, g, i).size + 1
+            )
+          end
+        else
+          assert grouped(ms->elements, g, i + 1) = grouped(ms->elements, g, i)
+        end
+        i += 1
+      end
+      kept
+    end
+
+    # The members with `x` after those that are not after it
+    private def insert(kept :: Kept?, x :: item) → Kept
+      ensures   items(result) = inserted(by, items(kept), x, items(kept).size)
+      decreases kept
+      if kept && by.after?(kept.last, x)
+        assert inserted(
+          by,
+          items(kept.before) + [kept.last],
+          x,
+          items(kept.before).size
+        ) = inserted(by, items(kept.before), x, items(kept.before).size)
+          by inserted_before(by, items(kept.before), kept.last, x, items(kept.before).size)
+        return new Kept(before: insert(kept.before, x), last: kept.last)
+      end
+      new Kept(before: kept, last: x)
+    end
+
+    private def group(m :: item, v :: Members::visibility) → group?
+      ensures result = group_of(m, v)
+      return :type_alias_decls if m.is_a?(Declarations::TypeAlias)
+      return :constant_decls if m.is_a?(Declarations::Constant)
+      return :class_decls if m.is_a?(Declarations::Class)
+      return :class_decls if m.is_a?(Declarations::Module)
+      return :class_decls if m.is_a?(Declarations::Interface)
+      return :mixin_includes if m.is_a?(Members::Include)
+      return :mixin_prepends if m.is_a?(Members::Prepend)
+      return :mixin_extends if m.is_a?(Members::Extend)
+      return :class_variables if m.is_a?(Members::ClassVariable)
+      return :class_instance_variables if m.is_a?(Members::ClassInstanceVariable)
+      return :instance_variables if m.is_a?(Members::InstanceVariable)
+      return attribute_group(m.kind, m.visibility, v) if m.is_a?(Members::AttrReader)
+      return attribute_group(m.kind, m.visibility, v) if m.is_a?(Members::AttrWriter)
+      return attribute_group(m.kind, m.visibility, v) if m.is_a?(Members::AttrAccessor)
+      if m.is_a?(Members::MethodDefinition)
+        return :module_functions if m.kind == :singleton_instance
+        if m.kind == :singleton
+          return :singleton_new_methods if m.name == :new
+          return m.visibility == :private ? :private_singleton_methods : :public_singleton_methods
+        end
+        return :instance_initialize_methods if m.name == :initialize
+        return (m.visibility || v) == :public ? :public_instance_methods : :private_instance_methods
+      end
+      if m.is_a?(Members::Alias)
+        return m.kind == :singleton ? :public_singleton_methods : :public_instance_methods
+      end
+      return nil if m.is_a?(Members::Public)
+      return nil if m.is_a?(Members::Private)
+      :other_decls
+    end
+
+    private def attribute_group(
+      kind :: Members::Attribute::kind,
+      written :: Members::visibility?,
+      v :: Members::visibility
+    ) → group
+      ensures result = (if kind = :singleton
+        then :singleton_attributes
+        else if (if written = nil then v else written) = :private
+          then :private_instance_attributes
+          else :public_instance_attributes)
+      return :singleton_attributes if kind == :singleton
+      if (written || v) == :private
+        :private_instance_attributes
+      else
+        :public_instance_attributes
+      end
+    end
+
+    # A member as it is written in its group
+    private def shown_of(m :: item) → item
+      ensures result = shown(m)
+      if m.is_a?(Members::MethodDefinition)
+        return m if m.kind == :singleton
+        return new Members::MethodDefinition(
+          name: m.name,
+          kind: m.kind,
+          overloads: m.overloads,
+          annotations: m.annotations,
+          location: m.location,
+          comment: m.comment,
+          overloading: m.overloading,
+          visibility: nil
+        )
+      end
+      if m.is_a?(Members::AttrReader)
+        return m if m.kind == :singleton
+        return new Members::AttrReader(
+          name: m.name,
+          type: m.type,
+          ivar_name: m.ivar_name,
+          kind: m.kind,
+          annotations: m.annotations,
+          location: m.location,
+          comment: m.comment,
+          visibility: nil
+        )
+      end
+      if m.is_a?(Members::AttrWriter)
+        return m if m.kind == :singleton
+        return new Members::AttrWriter(
+          name: m.name,
+          type: m.type,
+          ivar_name: m.ivar_name,
+          kind: m.kind,
+          annotations: m.annotations,
+          location: m.location,
+          comment: m.comment,
+          visibility: nil
+        )
+      end
+      if m.is_a?(Members::AttrAccessor)
+        return m if m.kind == :singleton
+        return new Members::AttrAccessor(
+          name: m.name,
+          type: m.type,
+          ivar_name: m.ivar_name,
+          kind: m.kind,
+          annotations: m.annotations,
+          location: m.location,
+          comment: m.comment,
+          visibility: nil
+        )
+      end
+      m
+    end
+  end
+end

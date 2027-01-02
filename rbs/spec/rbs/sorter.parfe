@@ -1,0 +1,291 @@
+# shareable_constant_value: literal
+
+module RBS
+  # The members of each class, module, and interface of a declaration in groups, as `rbs` writes a file of signatures
+  # again: the declarations, the mixins, the variables, and then the methods and the attributes, of the class itself
+  # and of its objects, those that are public and then those that are private, each group in the order of the names
+  class Sorter
+    import AST::{Declarations, Members}
+
+    # A member of a class or a module, or a declaration in one
+    type item = Declarations::Class::member
+
+    # The groups, in the order that they are written in
+    type group =
+      :type_alias_decls
+      | :constant_decls
+      | :class_decls
+      | :mixin_includes
+      | :mixin_prepends
+      | :mixin_extends
+      | :class_variables
+      | :class_instance_variables
+      | :instance_variables
+      | :module_functions
+      | :singleton_attributes
+      | :singleton_new_methods
+      | :public_singleton_methods
+      | :private_singleton_methods
+      | :public_instance_attributes
+      | :instance_initialize_methods
+      | :public_instance_methods
+      | :private_instance_attributes
+      | :private_instance_methods
+      | :other_decls
+
+    # A member whose name is after that of another, in the order of the names
+    model data later(member :: item, other :: item)
+
+    # Whether the name of `a` is after that of `b`
+    measure after(by :: ByName, a :: item, b :: item) → bool ≜ later(a, b) ∈ by->order
+
+    # The visibility that the member after the first `n` is written with: that of the last `public` or `private` of
+    # them
+    measure current(ms :: seq⟨item⟩, n :: Integer) → Members::visibility ≜
+      if n ≤ 0 ∨ n > ms.size
+        then :public
+        else let m = ms[n - 1] in
+          if m is Members::Public
+            then :public
+            else if m is Members::Private then :private else current(ms, n - 1)
+      decreases n
+
+    # The group of a member that is written with a visibility, or nil of `public` and `private`, which the members
+    # after them are written with
+    measure group_of(m :: item, v :: Members::visibility) → group? ≜
+      if m is Declarations::TypeAlias
+        then :type_alias_decls
+        else if m is Declarations::Constant
+          then :constant_decls
+          else if m is Declarations::Class ∨
+            m is Declarations::Module ∨
+            m is Declarations::Interface
+            then :class_decls
+            else if m is Members::Include
+              then :mixin_includes
+              else if m is Members::Prepend
+                then :mixin_prepends
+                else if m is Members::Extend
+                  then :mixin_extends
+                  else if m is Members::ClassVariable
+                    then :class_variables
+                    else if m is Members::ClassInstanceVariable
+                      then :class_instance_variables
+                      else if m is Members::InstanceVariable
+                        then :instance_variables
+                        else if m is Members::AttrReader ∨
+                          m is Members::AttrWriter ∨
+                          m is Members::AttrAccessor
+                          then if m.kind = :singleton
+                            then :singleton_attributes
+                            else if (if m.visibility = nil then v else m.visibility) = :private
+                              then :private_instance_attributes
+                              else :public_instance_attributes
+                          else if m is Members::MethodDefinition
+                            then if m.kind = :singleton_instance
+                              then :module_functions
+                              else if m.kind = :singleton
+                                then if m.name = :new
+                                  then :singleton_new_methods
+                                  else if m.visibility = :private
+                                    then :private_singleton_methods
+                                    else :public_singleton_methods
+                                else if m.name = :initialize
+                                  then :instance_initialize_methods
+                                  else if (if m.visibility = nil then v else m.visibility) = :public
+                                    then :public_instance_methods
+                                    else :private_instance_methods
+                            else if m is Members::Alias
+                              then if m.kind = :singleton
+                                then :public_singleton_methods
+                                else :public_instance_methods
+                              else if m is Members::Public ∨ m is Members::Private
+                                then nil
+                                else :other_decls
+
+    # A member as it is written in its group: a method that is not of the class itself only, and an attribute of the
+    # objects, without its visibility, which its group says
+    measure shown(m :: item) → item ≜
+      if m is Members::MethodDefinition
+        then if m.kind = :singleton
+          then m
+          else Members::MethodDefinition(
+            m.name,
+            m.kind,
+            m.overloads,
+            m.annotations,
+            m.location,
+            m.comment,
+            m.overloading,
+            nil
+          )
+        else if m is Members::AttrReader
+          then if m.kind = :singleton
+            then m
+            else Members::AttrReader(
+              m.name,
+              m.type,
+              m.ivar_name,
+              m.kind,
+              m.annotations,
+              m.location,
+              m.comment,
+              nil
+            )
+          else if m is Members::AttrWriter
+            then if m.kind = :singleton
+              then m
+              else Members::AttrWriter(
+                m.name,
+                m.type,
+                m.ivar_name,
+                m.kind,
+                m.annotations,
+                m.location,
+                m.comment,
+                nil
+              )
+            else if m is Members::AttrAccessor
+              then if m.kind = :singleton
+                then m
+                else Members::AttrAccessor(
+                  m.name,
+                  m.type,
+                  m.ivar_name,
+                  m.kind,
+                  m.annotations,
+                  m.location,
+                  m.comment,
+                  nil
+                )
+              else m
+
+    # The members of a group among the first `n`, as they are written in it, in their order
+    measure grouped(ms :: seq⟨item⟩, g :: group, n :: Integer) → seq⟨item⟩ ≜
+      if n ≤ 0 ∨ n > ms.size
+        then []
+        else grouped(ms, g, n - 1) + (if group_of(ms[n - 1], current(ms, n - 1)) = g
+          then [shown(ms[n - 1])]
+          else [])
+      decreases n
+
+    # Members in the order of their names, with `x` after those that are not after it
+    measure inserted(by :: ByName, ms :: seq⟨item⟩, x :: item, n :: Integer) → seq⟨item⟩ ≜
+      if n ≤ 0 ∨ n > ms.size
+        then [x]
+        else if after(by, ms[n - 1], x)
+          then inserted(by, ms, x, n - 1) + [ms[n - 1]]
+          else ms.first(n) + [x]
+      decreases n
+
+    # The first `n` members in the order of their names, those of one name in the order that they are in
+    measure by_name(by :: ByName, ms :: seq⟨item⟩, n :: Integer) → seq⟨item⟩ ≜
+      if n ≤ 0 ∨ n > ms.size
+        then []
+        else let before = by_name(by, ms, n - 1) in inserted(by, before, ms[n - 1], before.size)
+      decreases n
+
+    # The members of a group as they are written: in the order of their names, but `new`, `initialize`, and the
+    # declarations of the last group, which are as they were
+    measure part(by :: ByName, ms :: seq⟨item⟩, g :: group) → seq⟨item⟩ ≜
+      let all = grouped(ms, g, ms.size) in
+        if g = :singleton_new_methods ∨ g = :instance_initialize_methods ∨ g = :other_decls
+          then all
+          else by_name(by, all, all.size)
+
+    # The members in their groups, with `private` before those of the objects that are private
+    measure arranged(by :: ByName, ms :: seq⟨item⟩) → seq⟨item⟩ ≜
+      part(by, ms, :type_alias_decls) + part(by, ms, :constant_decls) + part(
+        by,
+        ms,
+        :class_decls
+      ) + part(by, ms, :mixin_includes) + part(by, ms, :mixin_prepends) + part(
+        by,
+        ms,
+        :mixin_extends
+      ) + part(by, ms, :class_variables) + part(by, ms, :class_instance_variables) + part(
+        by,
+        ms,
+        :instance_variables
+      ) + part(by, ms, :module_functions) + part(by, ms, :singleton_attributes) + part(
+        by,
+        ms,
+        :singleton_new_methods
+      ) + part(by, ms, :public_singleton_methods) + part(by, ms, :private_singleton_methods) + part(
+        by,
+        ms,
+        :public_instance_attributes
+      ) + part(by, ms, :instance_initialize_methods) + part(
+        by,
+        ms,
+        :public_instance_methods
+      ) + (if part(by, ms, :private_instance_attributes) = [] ∧
+        part(by, ms, :private_instance_methods) = []
+        then []
+        else [Members::Private(nil)]) + part(by, ms, :private_instance_attributes) + part(
+        by,
+        ms,
+        :private_instance_methods
+      ) + part(by, ms, :other_decls)
+
+    # The first `n` of members that are not declarations: all the members of an interface, which has no declarations
+    measure members_only(ms :: seq⟨item⟩, n :: Integer) → seq⟨Members::t⟩ ≜
+      if n ≤ 0 ∨ n > ms.size
+        then []
+        else members_only(ms, n - 1) + (let m = ms[n - 1] in
+          if m is Declarations::Base then [] else [m])
+      decreases n
+
+    # A declaration with the members of each class, module, and interface in it arranged, and a member itself
+    measure sorted(by :: ByName, d :: item) → item ≜
+      if d is Declarations::Class
+        then Declarations::Class(
+          d.name,
+          d.type_params,
+          d.super_class,
+          arranged(by, each_sorted(by, d.members, d.members.size)),
+          d.annotations,
+          d.location,
+          d.comment
+        )
+        else if d is Declarations::Module
+          then Declarations::Module(
+            d.name,
+            d.type_params,
+            arranged(by, each_sorted(by, d.members, d.members.size)),
+            d.self_types,
+            d.annotations,
+            d.location,
+            d.comment
+          )
+          else if d is Declarations::Interface
+            then let all = arranged(by, d.members->elements) in
+              Declarations::Interface(
+                d.name,
+                d.type_params,
+                members_only(all, all.size),
+                d.annotations,
+                d.location,
+                d.comment
+              )
+            else d
+      decreases d, 0
+
+    # The first `n` members, each with the members of the classes in it arranged
+    measure each_sorted(by :: ByName, ms :: frozen Array⟨item⟩, n :: Integer) → seq⟨item⟩ ≜
+      if n ≤ 0 ∨ n > ms.size
+        then []
+        else each_sorted(by, ms, n - 1) + [sorted(by, ms->elements[n - 1])]
+      decreases ms, n
+
+    # What says the order of the names
+    def by → ByName
+
+    def initialize(by :: ByName) → void
+      ensures self.by = by
+
+    # The declaration with the members of each class, module, and interface in it in their groups
+    def sort_decl(decl :: item) → item
+      ensures result = sorted(by, decl)
+  end
+end
