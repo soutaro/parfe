@@ -1,0 +1,88 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Definition
+    import Substitution::value
+
+    module Ancestor
+      class Instance
+        def ==(other)
+          case other
+          when Instance
+            return false unless name == other.name
+            let same = args == other.args
+            same
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          Instance.hash ^ name.hash ^ args.hash
+        end
+      end
+
+      class Singleton
+        def ==(other)
+          case other
+          when Singleton then name == other.name
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          Singleton.hash ^ name.hash
+        end
+      end
+    end
+
+    class InstanceAncestors
+      def apply(args, env:, location:)
+        InvalidTypeApplicationError.check2!(
+          env: env,
+          type_name: type_name,
+          args: args,
+          location: location
+        )
+        let subst = Substitution.build(params, args)
+        let out = new Array⟨Ancestor::t⟩
+        var index = 0
+        while index < ancestors.size
+          invariant 0 ≤ index ≤ ancestors.size ∧ out.size = index
+          invariant ∀ i ∈ 0...index. applied(ancestors->elements[i], out->elements[i], value(subst))
+          decreases ancestors.size - index
+          out << applied_of(ancestors.fetch(index), subst)
+          index += 1
+        end
+        out
+      end
+
+      # An ancestor with the types of a substitution in its type arguments
+      private def applied_of(ancestor :: Ancestor::t, subst :: Substitution) → Ancestor::t
+        ensures applied(ancestor, result, value(subst))
+        case ancestor
+        when Ancestor::Instance
+          if ancestor.args.empty?
+            ancestor
+          else
+            new Ancestor::Instance(
+              name: ancestor.name,
+              args: Types::Substituting.types(ancestor.args, subst),
+              source: ancestor.source
+            )
+          end
+        when Ancestor::Singleton then ancestor
+        end
+      end
+    end
+  end
+end

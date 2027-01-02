@@ -1,0 +1,87 @@
+# shareable_constant_value: literal
+
+module RBS
+  # What a class, a module, or an interface has. Its ancestors are of the port, and the rest is of the gem.
+  class Definition
+    import Types::{subst, substituted_first}
+    import Substitution::assigned
+
+    # A class, a module, or an interface that another one inherits or mixes in
+    module Ancestor
+      type t = Instance | Singleton
+
+      # Where a class has an ancestor from: its superclass, a member that mixes a module in, or a self type of a
+      # module. It is nil of the class itself, and of what an ancestor has from its own ancestors.
+      type source =
+        :super
+        | AST::Members::Include
+        | AST::Members::Extend
+        | AST::Members::Prepend
+        | AST::Ruby::Members::IncludeMember
+        | AST::Ruby::Members::ExtendMember
+        | AST::Ruby::Members::PrependMember
+        | AST::Declarations::Module::Self
+        | nil
+
+      # The objects of a class or a module, or of the classes that have an interface, with its type arguments
+      data Instance(name :: TypeName, args :: frozen Array⟨Types::t⟩, source :: source)
+        # Two of them are equal where their names and their type arguments are, wherever they are from
+        override def ==(other :: unknown) → bool
+          ensures result ⇒ other is Instance ∧ other.name = name
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+      end
+
+      # A class or a module itself, as an object
+      data Singleton(name :: TypeName, source :: AST::Declarations::Module::SingletonSelf?)
+        # Two of them are equal where their names are
+        override def ==(other :: unknown) → bool
+          ensures result ⇔ other is Singleton ∧ other.name = name
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+      end
+    end
+
+    # Whether `r` is the ancestor `a` with the types of a substitution in its type arguments
+    measure applied(a :: Ancestor::t, r :: Ancestor::t, by :: subst) → bool ≜
+      if a is Ancestor::Instance
+        then r is Ancestor::Instance ∧
+          r.name = a.name ∧
+          r.source = a.source ∧
+          r.args.size = a.args.size ∧
+          substituted_first(a.args, r.args, a.args.size, by)
+        else r = a
+
+    # The ancestors of a class, a module, or an interface, from the one whose methods are found first, with its type
+    # parameters, which the type arguments of the ancestors are written with
+    data InstanceAncestors(
+      type_name :: TypeName,
+      params :: frozen Array⟨Symbol⟩,
+      ancestors :: frozen Array⟨Ancestor::t⟩
+    )
+      # The ancestors with the types for the type parameters, one by one. Types that are too few or too many for the
+      # type parameters of the name in the environment are an error.
+      def apply(
+        args :: view Array⟨Types::t⟩,
+        env: :: Environment,
+        location: :: Location?
+      ) → fresh Array⟨Ancestor::t⟩
+        raises  InvalidTypeApplicationError
+        ensures result.size = ancestors.size
+        ensures ∀ i ∈ 0...ancestors.size.
+          applied(
+            ancestors->elements[i],
+            result->elements[i],
+            subst(assigned(params->elements, args->elements, params.size), nil, nil, nil)
+          )
+    end
+
+    # The ancestors of a class or a module itself, as an object
+    data SingletonAncestors(type_name :: TypeName, ancestors :: frozen Array⟨Ancestor::t⟩)
+    end
+  end
+end

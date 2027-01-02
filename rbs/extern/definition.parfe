@@ -1,0 +1,48 @@
+# The classes of the gem that the ancestors of a class name
+extern
+  module RBS
+    class BaseError < StandardError
+    end
+
+    class DefinitionError < BaseError
+    end
+
+    # Type arguments that are too few or too many for the type parameters of a name
+    class InvalidTypeApplicationError < DefinitionError
+      def self.check2!(
+        env: :: Environment,
+        type_name: :: TypeName,
+        args: :: view Array⟨Types::t⟩,
+        location: :: Location?
+      ) → void
+        raises InvalidTypeApplicationError
+    end
+
+    # A class, a module, or an interface that is an ancestor of itself
+    class RecursiveAncestorError < DefinitionError
+      def initialize(
+        ancestors: :: view Array⟨Definition::Ancestor::t⟩,
+        location: :: Location?
+      ) → void
+    end
+
+    module AST
+      module Ruby
+        # The members of a file of Ruby that mix a module in
+        module Members
+          class IncludeMember
+            def location → Location
+          end
+
+          class ExtendMember
+            def location → Location
+          end
+
+          class PrependMember
+            def location → Location
+          end
+        end
+      end
+    end
+  end
+end

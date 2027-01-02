@@ -1631,6 +1631,134 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  def test_ancestors
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~'OUTPUT', run_port(<<~'RUBY'))
+      [:A, :B]
+      ::Loud (prepend)
+      ::List[A, B]
+      ::Sorted[A] (include)
+      ::Enumerable[Array[A]] (include)
+      ::Enumerable[B] (include)
+      ::Base[Array[A]] (super)
+      ::Comparable (include)
+      ::Object (super)
+      ::Kernel (include)
+      ::BasicObject (super)
+      ---
+      singleton(::List)
+      singleton(::Base)
+      ::Loud (extend)
+      singleton(::Object)
+      singleton(::BasicObject)
+      ::Class (super)
+      ::Module (super)
+      ::Object (super)
+      ::Kernel (include)
+      ::BasicObject (super)
+      ---
+      ::_Sized
+      ::_Each[Integer] (include)
+      ---
+      ::Loud
+      ::List[bool, nil]
+      ::Sorted[bool]
+      ::Enumerable[Array[bool]]
+      true
+      ::Base ::Enumerable ::Sorted ::Loud
+      RBS::RecursiveAncestorError: ::Loop < ::Loop2 < ::Loop
+      RBS::InvalidTypeApplicationError: ::Base [:T] []
+      RuntimeError: Unknown name for instance_ancestors: ::Nothing
+      true
+    OUTPUT
+      require "rbs"
+
+      env = RBS::Environment.new
+      buffer = RBS::Buffer.new(name: "a.rbs", content: <<~RBS)
+        class BasicObject
+        end
+        module Kernel : BasicObject
+        end
+        class Object < BasicObject
+          include Kernel
+        end
+        class Module
+        end
+        class Class < Module
+        end
+        interface _Each[T]
+        end
+        interface _Sized
+          include _Each[Integer]
+        end
+        module Comparable
+        end
+        module Enumerable[E] : _Each[E]
+        end
+        module Sorted[E]
+          include Enumerable[Array[E]]
+        end
+        module Loud
+        end
+        class Base[T]
+          include Comparable
+          extend Loud
+        end
+        class List[A, B] < Base[Array[A]]
+          include Enumerable[B]
+          include Sorted[A]
+          prepend Loud
+        end
+        class Loop < Loop2
+        end
+        class Loop2 < Loop
+        end
+        class Wrong < Base
+        end
+      RBS
+      _, directives, declarations = RBS::Parser.parse_signature(buffer)
+      env.add_source(RBS::Source::RBS.new(buffer, directives, declarations))
+      builder = RBS::DefinitionBuilder::AncestorBuilder.new(env: env.resolve_type_names)
+      name = ->(text) { RBS::TypeName.parse(text) }
+      show = ->(ancestors) do
+        ancestors.ancestors.map do |a|
+          source =
+            case a.source
+            when nil then ""
+            when :super then " (super)"
+            else " (#{a.source.class.name[/\w+\z/].downcase})"
+            end
+          (a.is_a?(RBS::Definition::Ancestor::Instance) ? "#{a.name}#{"[#{a.args.join(", ")}]" unless a.args.empty?}" : "singleton(#{a.name})") + source
+        end
+      end
+
+      list = builder.instance_ancestors(name.("::List"))
+      puts list.params.inspect, show.(list)
+      puts "---", show.(builder.singleton_ancestors(name.("::List")))
+      puts "---", show.(builder.interface_ancestors(name.("::_Sized")))
+      puts "---", show.(list).zip(list.apply([RBS::Types::Bases::Bool.new(location: nil), RBS::Types::Bases::Nil.new(location: nil)], env: env, location: nil).map { |a| "#{a.name}#{"[#{a.args.join(", ")}]" unless a.args.empty?}" }).map { |a, b| b }.first(4)
+      puts builder.instance_ancestors(name.("::List")).equal?(list)
+      puts builder.one_instance_ancestors(name.("::List")).each_ancestor.map { |a| a.name }.join(" ")
+      begin
+        builder.instance_ancestors(name.("::Loop"))
+      rescue RBS::RecursiveAncestorError => error
+        puts "#{error.class}: #{error.ancestors.map { |a| a.name }.join(" < ")}"
+      end
+      begin
+        builder.instance_ancestors(name.("::Wrong"))
+      rescue RBS::InvalidTypeApplicationError => error
+        puts "#{error.class}: #{error.type_name} #{error.params} #{error.args}"
+      end
+      begin
+        builder.instance_ancestors(name.("::Nothing"))
+      rescue => error
+        puts "#{error.class}: #{error.message}"
+      end
+      puts RBS::Definition::Ancestor::Instance.new(name: name.("::A"), args: [], source: :super) == RBS::Definition::Ancestor::Instance.new(name: name.("::A"), args: [], source: nil)
+    RUBY
+  end
+
   private
 
   def run_parfe(command)
