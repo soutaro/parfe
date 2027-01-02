@@ -1,0 +1,1357 @@
+# shareable_constant_value: literal
+
+module RBS
+  class DefinitionBuilder
+    class AncestorBuilder
+      class Reader
+        import Definition::Ancestor
+        import AST::{TypeParam, Declarations, Members, required_count, normalized}
+        import Environment::{Names, ClassEntry, ModuleEntry, params_of, same_names, alignment}
+        import Environment::Names::{meant, resolved}
+        import Environment::ClassEntry::{entry_params, primary}
+        import Environment::ModuleEntry::{said, self_types_of, names_of, names_in}
+        import Types::{subst, substituted}
+        import Substitution::value
+
+        # The substitution of an object, or none
+        measure by_of(align :: Substitution?) → subst? ≜ if align = nil then nil else value(align)
+
+        # What the arguments of the first `n` type parameters are, one by one
+        lemma spread: ∀ ps :: seq⟨TypeParam⟩, args, rs :: seq⟨Types::t⟩, n :: Integer.
+          normalized(ps, args, rs, n) ∧ 0 ≤ n ≤ ps.size ∧ n ≤ rs.size ⇒
+            (∀ i ∈ 0...n.
+              if i < args.size
+                then rs[i] = args[i]
+                else ps[i].default_type = nil ⇒ rs[i] = Types::Bases::Any(nil, false))
+          decreases n
+          if n > 0
+            assert ∀ i ∈ 0...n - 1.
+              if i < args.size
+                then rs[i] = args[i]
+                else ps[i].default_type = nil ⇒ rs[i] = Types::Bases::Any(nil, false)
+              by spread(ps, args, rs, n - 1)
+            show ∀ i ∈ 0...n.
+              if i < args.size
+                then rs[i] = args[i]
+                else ps[i].default_type = nil ⇒ rs[i] = Types::Bases::Any(nil, false)
+          else
+            show ∀ i ∈ 0...n.
+              if i < args.size
+                then rs[i] = args[i]
+                else ps[i].default_type = nil ⇒ rs[i] = Types::Bases::Any(nil, false)
+          end
+        end
+
+        # The same of all of them, where the arguments are as many as the type parameters take
+        lemma spread_all: ∀ ps :: seq⟨TypeParam⟩, args, rs :: seq⟨Types::t⟩.
+          ¬(rs.size = ps.size ∧ normalized(ps, args, rs, ps.size)) ∨
+            (∀ i ∈ 0...ps.size.
+              if i < args.size
+                then rs[i] = args[i]
+                else ps[i].default_type = nil ⇒ rs[i] = Types::Bases::Any(nil, false))
+          if rs.size = ps.size ∧ normalized(ps, args, rs, ps.size)
+            show ∀ i ∈ 0...ps.size.
+              if i < args.size
+                then rs[i] = args[i]
+                else ps[i].default_type = nil ⇒ rs[i] = Types::Bases::Any(nil, false)
+              by spread(ps, args, rs, ps.size)
+          else
+            show ¬(rs.size = ps.size ∧ normalized(ps, args, rs, ps.size))
+          end
+        end
+
+        # `brought` and `listed` as the proofs of the methods have them: they do not read what the two are, and have what
+        # the lemmas say
+        least predicate carrying(names :: Names, params :: seq⟨TypeParam⟩, to :: list, w :: written, r :: Ancestor::Instance)
+          | brought(names, params, to, w, r) ⟹ carrying(names, params, to, w, r)
+
+        least predicate bringing(names :: Names, params :: seq⟨TypeParam⟩, to :: list, w :: written, r :: Ancestor::Instance)
+          | carrying(names, params, to, w, r) ⟹ bringing(names, params, to, w, r)
+
+        least predicate holding(names :: Names, params :: seq⟨TypeParam⟩, to :: list, ms :: seq⟨written⟩, rs :: seq⟨Ancestor::Instance⟩)
+          | listed(names, params, to, ms, rs) ⟹ holding(names, params, to, ms, rs)
+
+        least predicate listing(names :: Names, params :: seq⟨TypeParam⟩, to :: list, ms :: seq⟨written⟩, rs :: seq⟨Ancestor::Instance⟩)
+          | holding(names, params, to, ms, rs) ⟹ listing(names, params, to, ms, rs)
+
+        lemma listing_is: ∀ names :: Names, params :: seq⟨TypeParam⟩, to :: list,
+            ms :: seq⟨written⟩, rs :: seq⟨Ancestor::Instance⟩.
+          listing(names, params, to, ms, rs) ⇒ listed(names, params, to, ms, rs)
+          assert holding(names, params, to, ms, rs)
+          show listed(names, params, to, ms, rs)
+        end
+
+        # The rules of `listed`, one by one
+        lemma listing_none: ∀ names :: Names, params :: seq⟨TypeParam⟩, to :: list.
+          listing(names, params, to, [], [])
+          assert listed(names, params, to, [], [])
+          assert holding(names, params, to, [], [])
+          show listing(names, params, to, [], [])
+        end
+
+        lemma listing_skip: ∀ names :: Names, params :: seq⟨TypeParam⟩, to :: list,
+            ms :: seq⟨written⟩, rs :: seq⟨Ancestor::Instance⟩, m :: written.
+          listing(names, params, to, ms, rs) ∧ ¬fills(m.member, to) ⇒
+            listing(names, params, to, ms + [m], rs)
+          assert holding(names, params, to, ms, rs)
+          assert listed(names, params, to, ms, rs)
+          assert listed(names, params, to, ms + [m], rs)
+          assert holding(names, params, to, ms + [m], rs)
+          show listing(names, params, to, ms + [m], rs)
+        end
+
+        lemma listing_take: ∀ names :: Names, params :: seq⟨TypeParam⟩, to :: list,
+            ms :: seq⟨written⟩, rs :: seq⟨Ancestor::Instance⟩, m :: written,
+            r :: Ancestor::Instance.
+          listing(names, params, to, ms, rs) ∧
+          fills(m.member, to) ∧
+          bringing(names, params, to, m, r) ⇒
+            listing(names, params, to, ms + [m], rs + [r])
+          assert holding(names, params, to, ms, rs)
+          assert listed(names, params, to, ms, rs)
+          assert carrying(names, params, to, m, r)
+          assert brought(names, params, to, m, r)
+          assert listed(names, params, to, ms + [m], rs + [r])
+          assert holding(names, params, to, ms + [m], rs + [r])
+          show listing(names, params, to, ms + [m], rs + [r])
+        end
+
+        # `passed` as the proofs of the methods have it
+        least predicate handing(ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩, by :: subst?, rs :: seq⟨Types::t⟩)
+          | passed(ps, args, by, rs) ⟹ handing(ps, args, by, rs)
+
+        least predicate passing(ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩, by :: subst?, rs :: seq⟨Types::t⟩)
+          | handing(ps, args, by, rs) ⟹ passing(ps, args, by, rs)
+
+        lemma passing_of: ∀ ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩, by :: subst?,
+            rs :: seq⟨Types::t⟩.
+          passed(ps, args, by, rs) ⇒ passing(ps, args, by, rs)
+          assert handing(ps, args, by, rs)
+          show passing(ps, args, by, rs)
+        end
+
+        lemma passing_is: ∀ ps :: seq⟨TypeParam⟩, args :: seq⟨Types::t⟩, by :: subst?,
+            rs :: seq⟨Types::t⟩.
+          passing(ps, args, by, rs) ⇒ passed(ps, args, by, rs)
+          assert handing(ps, args, by, rs)
+          show passed(ps, args, by, rs)
+        end
+
+        # `required` as the proofs of the methods have it, with its rules, one by one
+        least predicate needing(names :: Names, s :: Declarations::Module::self_type, a :: Ancestor::t)
+          | required(names, s, a) ⟹ needing(names, s, a)
+
+        least predicate requiring(names :: Names, s :: Declarations::Module::self_type, a :: Ancestor::t)
+          | needing(names, s, a) ⟹ requiring(names, s, a)
+
+        lemma requiring_itself: ∀ names :: Names, s :: Declarations::Module::SingletonSelf,
+            a :: Ancestor::Singleton.
+          a.source = s ∧
+          a.name ∈ names->classes ∧
+          (resolved(names) ⇒ a.name = meant(names, s.name.absolute!)) ⇒
+            requiring(names, s, a)
+          assert required(names, s, a)
+          assert needing(names, s, a)
+          show requiring(names, s, a)
+        end
+
+        lemma requiring_class: ∀ names :: Names, s :: Declarations::Module::Self,
+            a :: Ancestor::Instance.
+          s.name.class? ∧
+          a.source = s ∧
+          a.name ∈ names->classes ∧
+          (resolved(names) ⇒ a.name = meant(names, s.name.absolute!)) ∧
+          passing(class_params(names, a.name), s.args->elements, nil, a.args->elements) ⇒
+            requiring(names, s, a)
+          assert passed(class_params(names, a.name), s.args->elements, nil, a.args->elements)
+            by passing_is(class_params(names, a.name), s.args->elements, nil, a.args->elements)
+          assert required(names, s, a)
+          assert needing(names, s, a)
+          show requiring(names, s, a)
+        end
+
+        lemma requiring_interface: ∀ names :: Names, s :: Declarations::Module::Self,
+            a :: Ancestor::Instance.
+          s.name.interface? ∧
+          a.source = s ∧
+          a.name = s.name ∧
+          interface_of(names, a.name) ≠ nil ∧
+          passing(interface_params(names, a.name), s.args->elements, nil, a.args->elements) ⇒
+            requiring(names, s, a)
+          assert passed(interface_params(names, a.name), s.args->elements, nil, a.args->elements)
+            by passing_is(interface_params(names, a.name), s.args->elements, nil, a.args->elements)
+          assert required(names, s, a)
+          assert needing(names, s, a)
+          show requiring(names, s, a)
+        end
+
+        # Whether a declaration of a module says the self type, with the type parameters of the module
+        least predicate spoken(decls :: seq⟨Environment::module_declaration⟩, s :: Declarations::Module::self_type)
+          | ∃ decl ∈ decls. said(decl, params_of(decls[0]), s) ⟹ spoken(decls, s)
+
+        # The rule of `from_self`
+        lemma from_self_of: ∀ names :: Names, decls :: seq⟨Environment::module_declaration⟩,
+            s :: Declarations::Module::self_type, a :: Ancestor::t.
+          self_of(a) = s ∧ spoken(decls, s) ∧ requiring(names, s, a) ⇒ from_self(names, decls, a)
+          assert ∃ decl ∈ decls. said(decl, params_of(decls[0]), s)
+          assert needing(names, s, a)
+          assert required(names, s, a)
+          show from_self(names, decls, a)
+        end
+
+        # Self types have names
+        lemma some_named: ∀ types :: seq⟨Declarations::Module::self_type⟩.
+          types.size > 0 ⇒ names_of(types) ≠ ∅
+          assert types[types.size - 1].name ∈ names_of(types)
+          show names_of(types) ≠ ∅
+        end
+
+        # The rules of `brought`, one by one
+        lemma bringing_interface: ∀ names :: Names, params :: seq⟨TypeParam⟩, to :: list,
+            w :: written, r :: Ancestor::Instance, m :: mixin.
+          mixin_of(w.member) = m ∧
+          (to = :included_interfaces ∨ to = :extended_interfaces) ∧
+          r.source = m ∧
+          r.name = mixed_name(m) ∧
+          interface_of(names, r.name) ≠ nil ∧
+          passing(
+            target_params(names, to, r.name),
+            arguments(m),
+            renaming(to, w, params),
+            r.args->elements
+          ) ⇒
+            bringing(names, params, to, w, r)
+          assert passed(
+            target_params(names, to, r.name),
+            arguments(m),
+            renaming(to, w, params),
+            r.args->elements
+          )
+            by passing_is(
+              target_params(names, to, r.name),
+              arguments(m),
+              renaming(to, w, params),
+              r.args->elements
+            )
+          assert brought(names, params, to, w, r)
+          assert carrying(names, params, to, w, r)
+          show bringing(names, params, to, w, r)
+        end
+
+        lemma bringing_module: ∀ names :: Names, params :: seq⟨TypeParam⟩, to :: list, w :: written,
+            r :: Ancestor::Instance, m :: mixin.
+          mixin_of(w.member) = m ∧
+          to ≠ :included_interfaces ∧
+          to ≠ :extended_interfaces ∧
+          r.source = m ∧
+          module_of(names, r.name) ∧
+          (resolved(names) ⇒ r.name = meant(names, mixed_name(m).absolute!)) ∧
+          passing(
+            target_params(names, to, r.name),
+            arguments(m),
+            renaming(to, w, params),
+            r.args->elements
+          ) ⇒
+            bringing(names, params, to, w, r)
+          assert passed(
+            target_params(names, to, r.name),
+            arguments(m),
+            renaming(to, w, params),
+            r.args->elements
+          )
+            by passing_is(
+              target_params(names, to, r.name),
+              arguments(m),
+              renaming(to, w, params),
+              r.args->elements
+            )
+          assert brought(names, params, to, w, r)
+          assert carrying(names, params, to, w, r)
+          show bringing(names, params, to, w, r)
+        end
+
+        # The substitution of a declaration with the type parameters `from`, which those of Ruby have none of
+        measure aligning(from :: seq⟨TypeParam⟩, params :: seq⟨TypeParam⟩) → subst? ≜
+          if same_names(from, params) then nil else alignment(from, params)
+
+        # The ancestors that are gathered, the last of them and those before it: not in an array that changes, as the
+        # proofs do not follow what the environment has over a change of an array
+        data Gathered(before :: Gathered?, last :: Ancestor::Instance)
+        end
+
+        measure items(gathered :: Gathered?) → seq⟨Ancestor::Instance⟩ ≜
+          if gathered = nil then [] else items(gathered.before) + [gathered.last]
+          decreases gathered
+
+        let @names :: Names
+
+        attr_reader :names
+
+        def initialize(names)
+          @names = names
+        end
+
+        def interface(type_name)
+          let entry = names.interface_table.fetch(type_name)
+          let decl = entry.decl
+          raise "#{type_name} is not an interface" unless decl.is_a?(Declarations::Interface)
+          let params = decl.type_params
+          let members = decl.members
+          var gathered = nil :: Gathered?
+          assert listing(names, params->elements, :included_interfaces, [], items(gathered))
+            by listing_none(names, params->elements, :included_interfaces)
+          var k = 0
+          while k < members.size
+            invariant 0 ≤ k ≤ members.size
+            invariant listing(
+              names,
+              params->elements,
+              :included_interfaces,
+              first_members(decl, k),
+              items(gathered)
+            )
+            decreases members.size - k
+            let m = members.fetch(k)
+            let mixin = filling(m, :included_interfaces)
+            assert first_members(decl, k + 1) = first_members(decl, k) + [written(
+              m,
+              type_params_of(decl)
+            )]
+            if mixin
+              let r = brought_of(type_name, params, :included_interfaces, decl, mixin, nil)
+              assert listing(
+                names,
+                params->elements,
+                :included_interfaces,
+                first_members(decl, k) + [written(m, type_params_of(decl))],
+                items(gathered) + [r]
+              )
+                by listing_take(
+                  names,
+                  params->elements,
+                  :included_interfaces,
+                  first_members(decl, k),
+                  items(gathered),
+                  written(m, type_params_of(decl)),
+                  r
+                )
+              gathered = new Gathered(before: gathered, last: r)
+            else
+              assert listing(
+                names,
+                params->elements,
+                :included_interfaces,
+                first_members(decl, k) + [written(m, type_params_of(decl))],
+                items(gathered)
+              )
+                by listing_skip(
+                  names,
+                  params->elements,
+                  :included_interfaces,
+                  first_members(decl, k),
+                  items(gathered),
+                  written(m, type_params_of(decl))
+                )
+            end
+            k += 1
+          end
+          assert listed(
+            names,
+            params->elements,
+            :included_interfaces,
+            first_members(decl, members.size),
+            items(gathered)
+          )
+            by listing_is(
+              names,
+              params->elements,
+              :included_interfaces,
+              first_members(decl, members.size),
+              items(gathered)
+            )
+          new OneAncestors(
+            type_name: type_name,
+            params: params.map { |param| param.name },
+            super_class: nil,
+            self_types: nil,
+            included_modules: nil,
+            included_interfaces: array_of(gathered),
+            prepended_modules: nil,
+            extended_modules: nil,
+            extended_interfaces: nil
+          )
+        end
+
+        def singleton(type_name)
+          let entry = names.class_table.fetch(type_name)
+          let above = above_itself(type_name, entry)
+          let params = entry.type_params
+          let decls = entry.declarations
+          let lists = lists_of(
+            type_name,
+            params,
+            :extended_modules,
+            :extended_interfaces,
+            nil,
+            entry,
+            decls
+          )
+          assert listed(
+            names,
+            params->elements,
+            :extended_modules,
+            all_members(decls->elements, decls.size),
+            items(lists.first)
+          )
+            by listing_is(
+              names,
+              params->elements,
+              :extended_modules,
+              all_members(decls->elements, decls.size),
+              items(lists.first)
+            )
+          assert listed(
+            names,
+            params->elements,
+            :extended_interfaces,
+            all_members(decls->elements, decls.size),
+            items(lists.second)
+          )
+            by listing_is(
+              names,
+              params->elements,
+              :extended_interfaces,
+              all_members(decls->elements, decls.size),
+              items(lists.second)
+            )
+          new OneAncestors(
+            type_name: type_name,
+            params: nil,
+            super_class: above,
+            self_types: nil,
+            included_modules: nil,
+            included_interfaces: nil,
+            prepended_modules: nil,
+            extended_modules: array_of(lists.first),
+            extended_interfaces: array_of(lists.second)
+          )
+        end
+
+        def instance(type_name)
+          let entry = names.class_table.fetch(type_name)
+          return class_instance(type_name, entry) if entry.is_a?(ClassEntry)
+          module_instance(type_name, entry)
+        end
+
+        # What the objects of a class say
+        private def class_instance(type_name :: TypeName, entry :: view ClassEntry) → OneAncestors
+          raises   DefinitionError, GenericParameterMismatchError
+          requires type_name ∈ names->classes ∧ names->classes[type_name] = entry
+          ensures  result.type_name = type_name ∧
+            result.extended_modules = nil ∧
+            result.extended_interfaces = nil
+          ensures  result.params ≠ nil ∧
+            result.params->elements = [p.name | p ∈ class_params(names, type_name)]
+          ensures  result.included_modules ≠ nil ∧
+            mixed(names, type_name, :included_modules, result.included_modules->elements)
+          ensures  result.included_interfaces ≠ nil ∧
+            mixed(names, type_name, :included_interfaces, result.included_interfaces->elements)
+          ensures  result.prepended_modules ≠ nil ∧
+            mixed(names, type_name, :prepended_modules, result.prepended_modules->elements)
+          ensures  inherited(names, type_name, result.super_class)
+          ensures  result.self_types = nil
+          let params = entry.type_params
+          let above = above_instance(type_name, entry)
+          let decls = entry.declarations
+          let lists = lists_of(
+            type_name,
+            params,
+            :included_modules,
+            :included_interfaces,
+            :prepended_modules,
+            entry,
+            decls
+          )
+          assert listed(
+            names,
+            params->elements,
+            :included_modules,
+            all_members(decls->elements, decls.size),
+            items(lists.first)
+          )
+            by listing_is(
+              names,
+              params->elements,
+              :included_modules,
+              all_members(decls->elements, decls.size),
+              items(lists.first)
+            )
+          assert listed(
+            names,
+            params->elements,
+            :included_interfaces,
+            all_members(decls->elements, decls.size),
+            items(lists.second)
+          )
+            by listing_is(
+              names,
+              params->elements,
+              :included_interfaces,
+              all_members(decls->elements, decls.size),
+              items(lists.second)
+            )
+          assert listed(
+            names,
+            params->elements,
+            :prepended_modules,
+            all_members(decls->elements, decls.size),
+            items(lists.third)
+          )
+            by listing_is(
+              names,
+              params->elements,
+              :prepended_modules,
+              all_members(decls->elements, decls.size),
+              items(lists.third)
+            )
+          new OneAncestors(
+            type_name: type_name,
+            params: params.map { |param| param.name },
+            super_class: above,
+            self_types: nil,
+            included_modules: array_of(lists.first),
+            included_interfaces: array_of(lists.second),
+            prepended_modules: array_of(lists.third),
+            extended_modules: nil,
+            extended_interfaces: nil
+          )
+        end
+
+        # What the objects of a module say
+        private def module_instance(type_name :: TypeName, entry :: view ModuleEntry) → OneAncestors
+          raises   DefinitionError, GenericParameterMismatchError
+          requires type_name ∈ names->classes ∧ names->classes[type_name] = entry
+          ensures  result.type_name = type_name ∧
+            result.extended_modules = nil ∧
+            result.extended_interfaces = nil
+          ensures  result.params ≠ nil ∧
+            result.params->elements = [p.name | p ∈ class_params(names, type_name)]
+          ensures  result.included_modules ≠ nil ∧
+            mixed(names, type_name, :included_modules, result.included_modules->elements)
+          ensures  result.included_interfaces ≠ nil ∧
+            mixed(names, type_name, :included_interfaces, result.included_interfaces->elements)
+          ensures  result.prepended_modules ≠ nil ∧
+            mixed(names, type_name, :prepended_modules, result.prepended_modules->elements)
+          ensures  result.super_class = nil
+          ensures  result.self_types ≠ nil ∧
+            self_typed(names, type_name, result.self_types->elements)
+          let params = entry.type_params
+          let selfs = self_types_in(type_name, entry)
+          let decls = entry.declarations
+          let lists = lists_of(
+            type_name,
+            params,
+            :included_modules,
+            :included_interfaces,
+            :prepended_modules,
+            entry,
+            decls
+          )
+          assert listed(
+            names,
+            params->elements,
+            :included_modules,
+            all_members(decls->elements, decls.size),
+            items(lists.first)
+          )
+            by listing_is(
+              names,
+              params->elements,
+              :included_modules,
+              all_members(decls->elements, decls.size),
+              items(lists.first)
+            )
+          assert listed(
+            names,
+            params->elements,
+            :included_interfaces,
+            all_members(decls->elements, decls.size),
+            items(lists.second)
+          )
+            by listing_is(
+              names,
+              params->elements,
+              :included_interfaces,
+              all_members(decls->elements, decls.size),
+              items(lists.second)
+            )
+          assert listed(
+            names,
+            params->elements,
+            :prepended_modules,
+            all_members(decls->elements, decls.size),
+            items(lists.third)
+          )
+            by listing_is(
+              names,
+              params->elements,
+              :prepended_modules,
+              all_members(decls->elements, decls.size),
+              items(lists.third)
+            )
+          new OneAncestors(
+            type_name: type_name,
+            params: params.map { |param| param.name },
+            super_class: nil,
+            self_types: types_of(selfs),
+            included_modules: array_of(lists.first),
+            included_interfaces: array_of(lists.second),
+            prepended_modules: array_of(lists.third),
+            extended_modules: nil,
+            extended_interfaces: nil
+          )
+        end
+
+        # A class of the core
+        private def core_name(name :: Symbol) → TypeName
+          ensures result = core(name)
+          new TypeName(namespace: Namespace.root, name: name, kind: :class)
+        end
+
+        # What a class or a module itself inherits
+        private def above_itself(
+          type_name :: TypeName,
+          entry :: view ClassEntry | view ModuleEntry
+        ) → Ancestor::t
+          raises   DefinitionError, GenericParameterMismatchError
+          requires type_name ∈ names->classes ∧ names->classes[type_name] = entry
+          ensures  inherited_itself(names, type_name, result)
+          if entry.is_a?(ModuleEntry)
+            return new Ancestor::Instance(name: core_name(:Module), args: [], source: :super)
+          end
+          validate_super(type_name, entry)
+          let decl = entry.primary_decl
+          assert primary_of(entry) = decl
+          if type_name == core_name(:BasicObject)
+            return new Ancestor::Instance(name: core_name(:Class), args: [], source: :super)
+          end
+          let written = written_super(decl)
+          let normal = names.normalize_module(written)
+          let name = super_name_of(decl, written, normal)
+          new Ancestor::Singleton(name: name, source: nil)
+        end
+
+        # What the objects of a class inherit
+        private def above_instance(
+          type_name :: TypeName,
+          entry :: view ClassEntry
+        ) → Ancestor::Instance?
+          raises   DefinitionError, GenericParameterMismatchError
+          requires type_name ∈ names->classes ∧ names->classes[type_name] = entry
+          ensures  inherited(names, type_name, result)
+          ensures  result = nil ⇔ type_name = core(:BasicObject)
+          validate_super(type_name, entry)
+          return nil if type_name == core_name(:BasicObject)
+          let decl = entry.primary_decl
+          let written = written_super(decl)
+          let normal = names.normalize_module(written)
+          let name = super_name_of(decl, written, normal)
+          raise "#{written} cannot be normalized" unless normal.is_a?(TypeName)
+          let found = names.class_table[name]
+          raise "#{name} is not a class" unless found.is_a?(ClassEntry)
+          let params = found.type_params
+          let args = written_args(decl)
+          let above = super_decl(decl)
+          if above
+            InvalidTypeApplicationError.check!(
+              type_name: written,
+              args: args,
+              params: params,
+              location: above.location
+            )
+          end
+          let r = new Ancestor::Instance(
+            name: name,
+            args: passed_of(params, args, nil),
+            source: :super
+          )
+          assert primary_of(entry) = decl
+          assert class_of(names, r.name)
+          assert resolved(names) ⇒ r.name = meant(names, super_name(decl).absolute!)
+          assert class_params(names, r.name) = params->elements
+          assert passed(class_params(names, r.name), super_args(decl), nil, r.args->elements)
+            by passing_is(class_params(names, r.name), super_args(decl), nil, r.args->elements)
+          r
+        end
+
+        # Stops with an error where two declarations of a class say different superclasses, with the type parameters
+        # of the class
+        private def validate_super(type_name :: TypeName, entry :: view ClassEntry) → void
+          raises DefinitionError, GenericParameterMismatchError
+          let decls = entry.declarations.dup
+          var count = 0
+          var n = 0
+          while n < decls.size
+            invariant 0 ≤ n ≤ decls.size
+            decreases decls.size - n
+            count += 1 if super_decl(decls.fetch(n))
+            n += 1
+          end
+          return if count <= 1
+          var first = nil :: Types::ClassInstance?
+          var differ = false
+          n = 0
+          while n < decls.size
+            invariant 0 ≤ n ≤ decls.size
+            decreases decls.size - n
+            let decl = decls.fetch(n)
+            if super_decl(decl)
+              let align = entry.align_params(decl)
+              let args = written_args(decl)
+              let above = new Types::ClassInstance(
+                name: written_super(decl),
+                args: align ? substituted_of(args, align) : args,
+                location: nil
+              )
+              if first
+                differ = true if above != first
+              else
+                first = above
+              end
+            end
+            n += 1
+          end
+          raise new SuperclassMismatchError(name: type_name, entry: entry) if differ
+        end
+
+        # The superclass that a declaration says, with its name and its type arguments
+        private def super_decl(
+          decl :: Environment::class_declaration
+        ) → Declarations::Class::Super | AST::Ruby::Declarations::ClassDecl::SuperClass | nil
+          return decl.super_class if decl.is_a?(Declarations::Class)
+          decl.super_class
+        end
+
+        private def written_super(decl :: Environment::class_declaration) → TypeName
+          ensures result = super_name(decl)
+          if decl.is_a?(Declarations::Class)
+            let above = decl.super_class
+            return above ? above.name : core_name(:Object)
+          end
+          let above = decl.super_class
+          if above
+            above.name
+          else
+            core_name(:Object)
+          end
+        end
+
+        private def written_args(decl :: Environment::class_declaration) → frozen Array⟨Types::t⟩
+          ensures result->elements = super_args(decl)
+          if decl.is_a?(Declarations::Class)
+            let above = decl.super_class
+            return above ? above.args : []
+          end
+          let above = decl.super_class
+          return [] unless above
+          above.args.dup
+        end
+
+        # The name of the class that a class inherits: the class that it means, which `normal` is, or the name as it is
+        # written. One that is not declared, and a module, are errors.
+        private def super_name_of(
+          decl :: Environment::class_declaration,
+          written :: TypeName,
+          normal :: TypeName | bool | nil
+        ) → TypeName
+          raises   DefinitionError
+          requires written = super_name(decl)
+          ensures  names.module_name?(result)
+          ensures  result = (if normal is TypeName then normal else written)
+          let name = normal.is_a?(TypeName) ? normal : written
+          unless written.absolute? && names.module_name?(name)
+            raise new NoSuperclassFoundError(type_name: written, location: decl.location)
+          end
+          let above = super_decl(decl)
+          if above
+            unless names.class_table[name].is_a?(ClassEntry) || class_alias?(name)
+              raise new InheritModuleError(above)
+            end
+          end
+          name
+        end
+
+        # Whether the name is another name of a class, by a declaration of RBS
+        private def class_alias?(name :: TypeName) → bool
+          let entry = names.alias_table[name]
+          return false unless entry
+          entry.decl.is_a?(Declarations::ClassAlias)
+        end
+
+        # The self types that are gathered, the last of them and those before it
+        data Required(before :: Required?, last :: Ancestor::t)
+        end
+
+        measure types(gathered :: Required?) → seq⟨Ancestor::t⟩ ≜
+          if gathered = nil then [] else types(gathered.before) + [gathered.last]
+          decreases gathered
+
+        private def types_of(gathered :: Required?) → fresh Array⟨Ancestor::t⟩
+          ensures   result->elements′ = types(gathered)
+          decreases gathered
+          return new Array⟨Ancestor::t⟩ unless gathered
+          let out = types_of(gathered.before)
+          out << gathered.last
+          out
+        end
+
+        # The self types of a module
+        # The names of the first ancestors are those of them after another
+        lemma self_names_before: ∀ types :: seq⟨Ancestor::t⟩, a :: Ancestor::t, n :: Integer.
+          0 ≤ n ≤ types.size ⇒ self_names_in(types + [a], n) = self_names_in(types, n)
+          decreases n
+          if n > 0
+            assert self_names_in(types + [a], n - 1) = self_names_in(types, n - 1)
+              by self_names_before(types, a, n - 1)
+            assert (types + [a])[n - 1] = types[n - 1]
+            show self_names_in(types + [a], n) = self_names_in(types, n)
+          else
+            show self_names_in(types + [a], n) = self_names_in(types, n)
+          end
+        end
+
+        private def self_types_in(type_name :: TypeName, entry :: view ModuleEntry) → Required?
+          raises   DefinitionError, GenericParameterMismatchError
+          requires type_name ∈ names->classes ∧ names->classes[type_name] = entry
+          ensures  self_typed(names, type_name, types(result))
+          let saying = said_first(entry)
+          unless saying
+            let object = new Ancestor::Instance(name: core_name(:Object), args: [], source: nil)
+            let only = new Required(before: nil, last: object)
+            assert types(only) = [object]
+            assert module_declarations(entry) = entry->decls
+            assert ∀ decl ∈ entry->decls. self_types_of(decl) = []
+            assert self_typed(names, type_name, [object])
+            return only
+          end
+          let selfs = (entry.self_types :: frozen Array⟨Declarations::Module::self_type⟩)
+          assert names_of(self_types_of(saying)) ≠ ∅ by some_named(self_types_of(saying))
+          assert names_of(self_types_of(saying)) ⊆ names_of(selfs->elements)
+          assert selfs.size > 0
+          var gathered = nil :: Required?
+          var i = 0
+          while i < selfs.size
+            invariant 0 ≤ i ≤ selfs.size
+            invariant types(gathered).size = i
+            invariant self_names(types(gathered)) = names_in(selfs->elements, i)
+            invariant ∀ decl ∈ entry->decls.
+              names_of(self_types_of(decl)) ⊆ names_of(selfs->elements)
+            invariant ∀ r ∈ selfs->elements. spoken(entry->decls, r)
+            invariant ∀ a ∈ types(gathered). from_self(names, entry->decls, a)
+            decreases selfs.size - i
+            let s = selfs.fetch(i)
+            assert spoken(entry->decls, s)
+            let a = required_of(s)
+            assert from_self(names, entry->decls, a) by from_self_of(names, entry->decls, s, a)
+            let before = gathered
+            gathered = new Required(before: before, last: a)
+            assert types(gathered) = types(before) + [a]
+            assert ∀ b ∈ types(before) + [a]. from_self(names, entry->decls, b)
+            assert self_names_in(types(before) + [a], i) = self_names_in(types(before), i)
+              by self_names_before(types(before), a, i)
+            assert self_names(types(before) + [a]) = names_in(selfs->elements, i) ∪ {s.name}
+            assert names_in(selfs->elements, i + 1) = names_in(selfs->elements, i) ∪ {s.name}
+            i += 1
+          end
+          assert self_names(types(gathered)) = names_of(selfs->elements)
+          gathered
+        end
+
+        # The first declaration of a module that says a self type, or nil where none does
+        private def said_first(entry :: view ModuleEntry) → Environment::module_declaration?
+          ensures result = nil ⇒ (∀ decl ∈ entry->decls. self_types_of(decl) = [])
+          ensures result ≠ nil ⇒ result ∈ entry->decls ∧ self_types_of(result) ≠ []
+          let decls = entry.declarations
+          var n = 0
+          while n < decls.size
+            invariant 0 ≤ n ≤ decls.size
+            invariant ∀ j ∈ 0...n. self_types_of(decls->elements[j]) = []
+            decreases decls.size - n
+            let decl = decls.fetch(n)
+            return decl unless said_in(decl).empty?
+            n += 1
+          end
+          nil
+        end
+
+        private def said_in(
+          decl :: Environment::module_declaration
+        ) → frozen Array⟨Declarations::Module::self_type⟩
+          ensures result->elements = self_types_of(decl)
+          return decl.self_types if decl.is_a?(Declarations::Module)
+          decl.self_types
+        end
+
+        # What a self type of a module brings. One that is not declared is an error.
+        private def required_of(s :: Declarations::Module::self_type) → Ancestor::t
+          raises  DefinitionError, GenericParameterMismatchError
+          ensures requiring(names, s, result) ∧ self_of(result) = s
+          let name = s.name
+          let normal = names.normalize(name)
+          let full = normal.is_a?(TypeName) ? normal : name
+          let found = names.module_name?(full) || (s.is_a?(
+            Declarations::Module::Self
+          ) && names.interface_table.key?(full))
+          unless name.absolute? && found
+            raise new NoSelfTypeFoundError(type_name: name, location: s.location)
+          end
+          if s.is_a?(Declarations::Module::SingletonSelf)
+            let itself = names.normalize_module(name)
+            raise "#{name} is not declared" unless itself.is_a?(TypeName)
+            raise "#{name} is not declared" unless names.class_table[itself]
+            let r = new Ancestor::Singleton(name: itself, source: s)
+            assert requiring(names, s, r) by requiring_itself(names, s, r)
+            return r
+          end
+          if name.class?
+            let meant = names.normalize_module(name)
+            raise "#{name} is not declared" unless meant.is_a?(TypeName)
+            let entry = names.class_table[meant]
+            raise "#{name} is not declared" unless entry
+            let params = entry.type_params
+            InvalidTypeApplicationError.check!(
+              type_name: name,
+              args: s.args,
+              params: params,
+              location: s.location
+            )
+            let r = new Ancestor::Instance(
+              name: meant,
+              args: passed_of(params, s.args, nil),
+              source: s
+            )
+            assert requiring(names, s, r) by requiring_class(names, s, r)
+            return r
+          end
+          unless name.interface?
+            raise "#{name} is not the name of a class, a module, or an interface"
+          end
+          let decl = names.interface_table.fetch(name).decl
+          raise "#{name} is not an interface" unless decl.is_a?(Declarations::Interface)
+          let params = decl.type_params
+          InvalidTypeApplicationError.check!(
+            type_name: name,
+            args: s.args,
+            params: params,
+            location: s.location
+          )
+          let r = new Ancestor::Instance(
+            name: name,
+            args: passed_of(params, s.args, nil),
+            source: s
+          )
+          assert requiring(names, s, r) by requiring_interface(names, s, r)
+          r
+        end
+
+        # The ancestors that are gathered, in an array
+        private def array_of(gathered :: Gathered?) → fresh Array⟨Ancestor::Instance⟩
+          ensures   result->elements′ = items(gathered)
+          decreases gathered
+          return new Array⟨Ancestor::Instance⟩ unless gathered
+          let out = array_of(gathered.before)
+          out << gathered.last
+          out
+        end
+
+        # The ancestors that are gathered for three lists, or for two
+        data Lists(first :: Gathered?, second :: Gathered?, third :: Gathered?)
+        end
+
+        # What the members of the declarations of a class or a module bring to the lists, in their order: the members
+        # are read once, so that an error is of the first member with one
+        private def lists_of(
+          type_name :: TypeName,
+          params :: frozen Array⟨TypeParam⟩,
+          a :: list,
+          b :: list,
+          c :: list?,
+          entry :: view ClassEntry | view ModuleEntry,
+          decls :: view Array⟨Environment::declaration⟩
+        ) → Lists
+          raises   DefinitionError, GenericParameterMismatchError
+          requires entry is ClassEntry ⇒ params->elements = entry_params(entry->decls)
+          requires entry is ModuleEntry ⇒ params->elements = params_of(entry->decls[0])
+          ensures  listing(
+            names,
+            params->elements,
+            a,
+            all_members(decls->elements, decls.size),
+            items(result.first)
+          )
+          ensures  listing(
+            names,
+            params->elements,
+            b,
+            all_members(decls->elements, decls.size),
+            items(result.second)
+          )
+          ensures  c ≠ nil ⇒
+            listing(
+              names,
+              params->elements,
+              c,
+              all_members(decls->elements, decls.size),
+              items(result.third)
+            )
+          var first = nil :: Gathered?
+          var second = nil :: Gathered?
+          var third = nil :: Gathered?
+          assert listing(names, params->elements, a, [], items(first))
+            by listing_none(names, params->elements, a)
+          assert listing(names, params->elements, b, [], items(second))
+            by listing_none(names, params->elements, b)
+          if c
+            assert listing(names, params->elements, c, [], items(third))
+              by listing_none(names, params->elements, c)
+          end
+          var n = 0
+          while n < decls.size
+            invariant 0 ≤ n ≤ decls.size
+            invariant listing(
+              names,
+              params->elements,
+              a,
+              all_members(decls->elements, n),
+              items(first)
+            )
+            invariant listing(
+              names,
+              params->elements,
+              b,
+              all_members(decls->elements, n),
+              items(second)
+            )
+            invariant c ≠ nil ⇒
+              listing(names, params->elements, c, all_members(decls->elements, n), items(third))
+            decreases decls.size - n
+            let decl = decls.fetch(n)
+            let align = align_of(entry, decl, params)
+            let members = members_in(decl)
+            assert first_members(decl, 0) = []
+            assert all_members(decls->elements, n) + first_members(decl, 0) = all_members(
+              decls->elements,
+              n
+            )
+            var k = 0
+            while k < members.size
+              invariant 0 ≤ k ≤ members.size
+              invariant listing(
+                names,
+                params->elements,
+                a,
+                all_members(decls->elements, n) + first_members(decl, k),
+                items(first)
+              )
+              invariant listing(
+                names,
+                params->elements,
+                b,
+                all_members(decls->elements, n) + first_members(decl, k),
+                items(second)
+              )
+              invariant c ≠ nil ⇒
+                listing(
+                  names,
+                  params->elements,
+                  c,
+                  all_members(decls->elements, n) + first_members(decl, k),
+                  items(third)
+                )
+              decreases members.size - k
+              let m = members.fetch(k)
+              first = taken(type_name, params, a, decls, n, decl, k, m, align, first)
+              second = taken(type_name, params, b, decls, n, decl, k, m, align, second)
+              third = taken(type_name, params, c, decls, n, decl, k, m, align, third) if c
+              k += 1
+            end
+            assert all_members(decls->elements, n + 1) = all_members(
+              decls->elements,
+              n
+            ) + first_members(decl, members.size)
+            n += 1
+          end
+          new Lists(first: first, second: second, third: third)
+        end
+
+        # The ancestors that are gathered for a list, with what a member of a declaration brings to it
+        private def taken(
+          type_name :: TypeName,
+          params :: frozen Array⟨TypeParam⟩,
+          to :: list,
+          decls :: view Array⟨Environment::declaration⟩,
+          n :: Integer,
+          decl :: Environment::declaration,
+          k :: Integer,
+          m :: member,
+          align :: Substitution?,
+          gathered :: Gathered?
+        ) → Gathered?
+          raises   DefinitionError, GenericParameterMismatchError
+          requires 0 ≤ k < members_of(decl).size ∧ m = members_of(decl)[k]
+          requires by_of(align) = aligning(type_params_of(decl), params->elements)
+          requires listing(
+            names,
+            params->elements,
+            to,
+            all_members(decls->elements, n) + first_members(decl, k),
+            items(gathered)
+          )
+          ensures  listing(
+            names,
+            params->elements,
+            to,
+            all_members(decls->elements, n) + first_members(decl, k + 1),
+            items(result)
+          )
+          let mixin = filling(m, to)
+          assert first_members(decl, k + 1) = first_members(decl, k) + [written(
+            m,
+            type_params_of(decl)
+          )]
+          if mixin
+            let r = brought_of(type_name, params, to, decl, mixin, align)
+            assert listing(
+              names,
+              params->elements,
+              to,
+              all_members(decls->elements, n) + first_members(decl, k) + [written(
+                m,
+                type_params_of(decl)
+              )],
+              items(gathered) + [r]
+            )
+              by listing_take(
+                names,
+                params->elements,
+                to,
+                all_members(decls->elements, n) + first_members(decl, k),
+                items(gathered),
+                written(m, type_params_of(decl)),
+                r
+              )
+            return new Gathered(before: gathered, last: r)
+          end
+          assert listing(
+            names,
+            params->elements,
+            to,
+            all_members(decls->elements, n) + first_members(decl, k) + [written(
+              m,
+              type_params_of(decl)
+            )],
+            items(gathered)
+          )
+            by listing_skip(
+              names,
+              params->elements,
+              to,
+              all_members(decls->elements, n) + first_members(decl, k),
+              items(gathered),
+              written(m, type_params_of(decl))
+            )
+          gathered
+        end
+
+        # The substitution that writes the type arguments of the members of a declaration with the type parameters of
+        # its class or module
+        private def align_of(
+          entry :: view ClassEntry | view ModuleEntry,
+          decl :: Environment::declaration,
+          params :: frozen Array⟨TypeParam⟩
+        ) → Substitution?
+          raises   GenericParameterMismatchError
+          requires entry is ClassEntry ⇒ params->elements = entry_params(entry->decls)
+          requires entry is ModuleEntry ⇒ params->elements = params_of(entry->decls[0])
+          ensures  by_of(result)′ = aligning(type_params_of(decl), params->elements)
+          entry.align_params(decl)
+        end
+
+        # The members of a declaration
+        private def members_in(decl :: declaration) → frozen Array⟨member⟩
+          ensures result->elements = members_of(decl)
+          return decl.members if decl.is_a?(Declarations::Class)
+          return decl.members if decl.is_a?(Declarations::Module)
+          return decl.members if decl.is_a?(Declarations::Interface)
+          return decl.members.dup if decl.is_a?(AST::Ruby::Declarations::ClassDecl)
+          decl.members.dup
+        end
+
+        # The member, where it fills the list
+        private def filling(m :: member, to :: list) → mixin?
+          ensures result ≠ nil ⇔ fills(m, to)
+          ensures result ≠ nil ⇒ result = m
+          case to
+          when :included_modules
+            return m if m.is_a?(Members::Include) && m.name.class?
+            return m if m.is_a?(AST::Ruby::Members::IncludeMember)
+          when :included_interfaces then return m if m.is_a?(Members::Include) && m.name.interface?
+          when :prepended_modules
+            return m if m.is_a?(Members::Prepend)
+            return m if m.is_a?(AST::Ruby::Members::PrependMember)
+          when :extended_modules
+            return m if m.is_a?(Members::Extend) && m.name.class?
+            return m if m.is_a?(AST::Ruby::Members::ExtendMember)
+          when :extended_interfaces then return m if m.is_a?(Members::Extend) && m.name.interface?
+          end
+          nil
+        end
+
+        # What a member of a declaration brings to the list that it fills
+        private def brought_of(
+          type_name :: TypeName,
+          params :: frozen Array⟨TypeParam⟩,
+          to :: list,
+          decl :: declaration,
+          m :: mixin,
+          align :: Substitution?
+        ) → Ancestor::Instance
+          raises   DefinitionError, GenericParameterMismatchError
+          requires fills(m, to)
+          requires by_of(align) = aligning(type_params_of(decl), params->elements)
+          ensures  bringing(names, params->elements, to, written(m, type_params_of(decl)), result)
+          let name = mixed_name_of(m)
+          let args = arguments_of(m)
+          let plain = m.is_a?(
+            AST::Ruby::Members::MixinMember
+          ) || to == :extended_modules || to == :extended_interfaces
+          let by = plain ? nil : align
+          case to
+          when :included_interfaces, :extended_interfaces
+            unless names.module_name?(name) || names.interface_table.key?(name)
+              raise new NoMixinFoundError(type_name: name, member: m)
+            end
+            let found = names.interface_table.fetch(name).decl
+            raise "#{name} is not an interface" unless found.is_a?(Declarations::Interface)
+            let r = new Ancestor::Instance(
+              name: name,
+              args: passed_of(found.type_params, args, by),
+              source: m
+            )
+            assert bringing(names, params->elements, to, written(m, type_params_of(decl)), r)
+              by bringing_interface(
+                names,
+                params->elements,
+                to,
+                written(m, type_params_of(decl)),
+                r,
+                m
+              )
+            r
+          else
+            let table = names.class_table
+            if table[name].is_a?(ClassEntry)
+              raise new MixinClassError(type_name: type_name, member: m)
+            end
+            let ruby = m.is_a?(AST::Ruby::Members::MixinMember)
+            unless ruby || names.module_name?(name) || names.interface_table.key?(name)
+              raise new NoMixinFoundError(type_name: name, member: m)
+            end
+            let normal = names.normalize_module(name)
+            if normal.is_a?(TypeName)
+              let entry = table[normal]
+              if entry.is_a?(ModuleEntry)
+                let r = new Ancestor::Instance(
+                  name: normal,
+                  args: passed_of(entry.type_params, args, by),
+                  source: m
+                )
+                assert module_of(names, r.name)
+                assert resolved(names) ⇒ r.name = meant(names, mixed_name(m).absolute!)
+                assert bringing(names, params->elements, to, written(m, type_params_of(decl)), r)
+                  by bringing_module(
+                    names,
+                    params->elements,
+                    to,
+                    written(m, type_params_of(decl)),
+                    r,
+                    m
+                  )
+                return r
+              end
+            end
+            raise new NoMixinFoundError(type_name: name, member: m) if ruby
+            raise "#{name} is not a module"
+          end
+        end
+
+        private def mixed_name_of(m :: mixin) → TypeName
+          ensures result = mixed_name(m)
+          case m
+          when AST::Ruby::Members::MixinMember then m.module_name
+          when Members::Include then m.name
+          when Members::Extend then m.name
+          when Members::Prepend then m.name
+          end
+        end
+
+        private def arguments_of(m :: mixin) → frozen Array⟨Types::t⟩
+          ensures result->elements = arguments(m)
+          case m
+          when AST::Ruby::Members::MixinMember then m.type_args.dup
+          when Members::Include then m.args
+          when Members::Extend then m.args
+          when Members::Prepend then m.args
+          end
+        end
+
+        # The type arguments for the type parameters of what they are given to
+        private def passed_of(
+          params :: frozen Array⟨TypeParam⟩,
+          args :: frozen Array⟨Types::t⟩,
+          align :: Substitution?
+        ) → frozen Array⟨Types::t⟩
+          ensures passing(params->elements, args->elements, by_of(align), result->elements)
+          let types = align ? substituted_of(args, align) : args
+          if params.empty?
+            assert passing(params->elements, args->elements, by_of(align), types->elements)
+              by passing_of(params->elements, args->elements, by_of(align), types->elements)
+            return types
+          end
+          let made = (TypeParam.normalize_args(params, types).dup :: frozen Array⟨Types::t⟩)
+          assert ¬(made.size = params.size ∧
+            normalized(params->elements, types->elements, made->elements, params.size)) ∨
+            (∀ i ∈ 0...params.size.
+              if i < types.size
+                then made->elements[i] = types->elements[i]
+                else params->elements[i].default_type = nil ⇒
+                  made->elements[i] = Types::Bases::Any(nil, false))
+            by spread_all(params->elements, types->elements, made->elements)
+          assert passing(params->elements, args->elements, by_of(align), made->elements)
+            by passing_of(params->elements, args->elements, by_of(align), made->elements)
+          made
+        end
+
+        # The types with those of a substitution
+        private def substituted_of(
+          types :: frozen Array⟨Types::t⟩,
+          s :: Substitution
+        ) → frozen Array⟨Types::t⟩
+          ensures result.size = types.size
+          ensures ∀ i ∈ 0...types.size.
+            substituted(types->elements[i], result->elements[i], value(s))
+          let out = new Array⟨Types::t⟩
+          var index = 0
+          while index < types.size
+            invariant 0 ≤ index ≤ types.size ∧ out.size = index
+            invariant ∀ i ∈ 0...index. substituted(types->elements[i], out->elements[i], value(s))
+            decreases types.size - index
+            out << types.fetch(index).sub(s)
+            index += 1
+          end
+          out
+        end
+      end
+    end
+  end
+end

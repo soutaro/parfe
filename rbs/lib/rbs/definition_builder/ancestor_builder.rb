@@ -1,26 +1,21 @@
 # frozen_string_literal: true
 
 # Takes the place of `rbs/definition_builder/ancestor_builder` of the gem: the builder of the port, which puts the
-# ancestors of a class, a module, or an interface in their order, with what each of them says of itself, its type
-# parameters and the classes, the modules, and the interfaces that it inherits and mixes in, read by the builder of the
-# gem. No proof reads this file.
+# ancestors of a class, a module, or an interface in their order, and its reader, which reads what each of them says
+# itself, its type parameters and the classes, the modules, and the interfaces that it inherits and mixes in, from the
+# declarations. No proof reads this file.
 
 require_relative "../../../build/loader"
 
 module RBS
   class DefinitionBuilder
-    ported = remove_const(:AncestorBuilder)
-    require $LOAD_PATH.lazy.map { |dir| File.expand_path("rbs/definition_builder/ancestor_builder.rb", dir) }.find { |path| path != __FILE__ && File.exist?(path) }
-    ported.const_set(:Original, remove_const(:AncestorBuilder))
-    const_set(:AncestorBuilder, ported)
-
     class AncestorBuilder
       # What the declarations of an environment say of each class, module, and interface itself, which the proofs take
-      # not to change: the builder of the gem reads them
+      # not to change: the reader of the port reads them once for each name, as the gem does
       class Declared
         def initialize(env)
           @env = env
-          @builder = Original.new(env: env)
+          @reader = Reader.new(env.names)
           @instances = {}
           @singletons = {}
           @interfaces = {}
@@ -48,43 +43,87 @@ module RBS
         end
 
         def one_instance_ancestors(name)
-          @instances[name] ||= Declared.one(@builder.one_instance_ancestors(name))
+          name = @env.normalize_module_name(name)
+          @instances[name] ||= begin
+            @env.class_decls.key?(name) or raise "Unknown name for one_instance_ancestors: #{name}"
+            @reader.instance(name)
+          end
         end
 
         def one_singleton_ancestors(name)
-          @singletons[name] ||= Declared.one(@builder.one_singleton_ancestors(name))
+          name = @env.normalize_module_name(name)
+          @singletons[name] ||= begin
+            @env.class_decls.key?(name) or raise "Unknown name for one_singleton_ancestors: #{name}"
+            @reader.singleton(name)
+          end
         end
 
         def one_interface_ancestors(name)
-          @interfaces[name] ||= Declared.one(@builder.one_interface_ancestors(name))
-        end
-
-        # What the builder of the gem gives, as a value of the port, which freezes the arrays: the builder is of this
-        # object only, and does not change them once it gives them
-        def self.one(ancestors)
-          OneAncestors.new(
-            type_name: ancestors.type_name,
-            params: ancestors.params,
-            super_class: ancestors.super_class,
-            self_types: ancestors.self_types,
-            included_modules: ancestors.included_modules,
-            included_interfaces: ancestors.included_interfaces,
-            prepended_modules: ancestors.prepended_modules,
-            extended_modules: ancestors.extended_modules,
-            extended_interfaces: ancestors.extended_interfaces
-          )
+          @interfaces[name] ||= begin
+            @env.interface_decls.key?(name) or raise "Unknown name for one_interface_ancestors: #{name}"
+            @reader.interface(name)
+          end
         end
       end
 
       class OneAncestors
-        # The values that the builder of the gem makes, which tests compare with those that it gives
-        def self.class_instance(type_name:, params:, super_class:) = Declared.one(Original::OneAncestors.class_instance(type_name:, params:, super_class:))
+        # The values that the builder of the gem begins with, which tests compare with those that it gives. The port
+        # freezes the arrays, so those of the caller are copied.
+        def self.class_instance(type_name:, params:, super_class:)
+          new(
+            type_name: type_name,
+            params: params.dup,
+            super_class: super_class,
+            self_types: nil,
+            included_modules: [],
+            included_interfaces: [],
+            prepended_modules: [],
+            extended_modules: nil,
+            extended_interfaces: nil
+          )
+        end
 
-        def self.singleton(type_name:, super_class:) = Declared.one(Original::OneAncestors.singleton(type_name:, super_class:))
+        def self.singleton(type_name:, super_class:)
+          new(
+            type_name: type_name,
+            params: nil,
+            super_class: super_class,
+            self_types: nil,
+            included_modules: nil,
+            included_interfaces: nil,
+            prepended_modules: nil,
+            extended_modules: [],
+            extended_interfaces: []
+          )
+        end
 
-        def self.module_instance(type_name:, params:) = Declared.one(Original::OneAncestors.module_instance(type_name:, params:))
+        def self.module_instance(type_name:, params:)
+          new(
+            type_name: type_name,
+            params: params.dup,
+            super_class: nil,
+            self_types: [],
+            included_modules: [],
+            included_interfaces: [],
+            prepended_modules: [],
+            extended_modules: nil,
+            extended_interfaces: nil
+          )
+        end
 
-        def self.interface(type_name:, params:) = Declared.one(Original::OneAncestors.interface(type_name:, params:))
+        def self.interface(type_name:, params:)
+          new(
+            type_name: type_name,
+            params: params.dup,
+            super_class: nil,
+            self_types: nil,
+            included_modules: nil,
+            included_interfaces: [],
+            prepended_modules: nil,
+            extended_modules: nil,
+            extended_interfaces: nil
+          )
+        end
 
         # An enumerator where no block is given, as the gem
         module Enumerators
