@@ -11,10 +11,9 @@ Gem::Specification.new do |spec|
   spec.homepage      = "https://github.com/soutaro/parfe"
   spec.license       = "MIT"
 
-  spec.metadata["homepage_uri"] = spec.homepage
-  spec.metadata["source_code_uri"] = "https://github.com/soutaro/parfe"
+  spec.metadata["changelog_uri"] = "https://github.com/soutaro/parfe/blob/main/CHANGELOG.md"
 
-  spec.files         = Dir["lib/**/*.rb", "lib/**/*.parfe", "sig/**/*.rbs", "exe/*", "README.md", "LICENSE"]
+  spec.files         = Dir["lib/**/*.rb", "lib/**/*.parfe", "sig/**/*.rbs", "exe/*", "README.md", "CHANGELOG.md", "LICENSE"]
   spec.bindir        = "exe"
   spec.executables   = ["parfe"]
   spec.require_paths = ["lib"]

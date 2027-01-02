@@ -155,6 +155,7 @@ module Parfe
         end
       end
       diagnostics.each { |diagnostic| @stderr.puts diagnostic.to_s }
+      report_missing(project) unless diagnostics.empty?
       if diagnostics.empty?
         @stdout.puts "No errors"
         0
@@ -189,6 +190,7 @@ module Parfe
       let diagnostics = checked.diagnostics
       diagnostics.each { |diagnostic| @stderr.puts diagnostic.to_s }
       unless diagnostics.empty?
+        report_missing(project)
         @stdout.puts "Not proved: #{diagnostics.size} #{diagnostics.size == 1 ? "error" : "errors"}"
         @stdout.puts ""
       end
@@ -200,6 +202,19 @@ module Parfe
     rescue ::SystemCallError, ::Psych::Exception, ::Parfe::Project::Error => error
       @stderr.puts error.message
       1
+    end
+
+    # Says what else can be wrong where a check has errors: the directory of the specifications is not there, where
+    # every method of the implementations is an error, as it has no types, or Z3 does not run. A project without
+    # specifications, as a program of code at the top of a file, has no errors without the directory.
+    private def report_missing(project :: Project) → void
+      raises IOError, SystemCallError
+      unless ::File.exist?(project.spec)
+        @stderr.puts "The directory of `spec`, `#{project.relative(project.spec)}`, is not found"
+      end
+      unless ::Parfe::TypeChecker::SMT::Solver.version
+        @stderr.puts "`z3` does not run: Parfe proves the contracts with Z3, which is installed apart from Parfe, as by `pip install z3-solver`, and is found on `PATH`"
+      end
     end
 
     private def run_format(paths :: view Array⟨String⟩) → Integer

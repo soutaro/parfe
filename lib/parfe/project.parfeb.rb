@@ -6,6 +6,9 @@ module Parfe
     CORE = (::File.expand_path("prelude/core.parfe".freeze, __dir__ || ".".freeze).freeze).freeze
 
     def self.load(path)
+      unless ::File.exist?(path)
+        raise ::Parfe::Project::Error.new("#{path} is not found: it has the settings of a project, `spec` and `body`")
+      end
       settings = ::Parfe::Project::Settings.table(::YAML.safe_load(::File.read(path)))
       unless settings
         raise ::Parfe::Project::Error.new("#{path}: expected the settings")

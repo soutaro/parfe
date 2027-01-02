@@ -261,7 +261,48 @@ class CLITest < Minitest::Test
       status, _, stderr = run_cli("build", ::File.join(dir, "parfe.yml"))
 
       assert_equal 1, status
-      assert_match(/No such file or directory/, stderr)
+      assert_equal "#{::File.join(dir, "parfe.yml")} is not found: it has the settings of a project, `spec` and `body`\n", stderr
+    end
+  end
+
+  # Each method of the implementations is an error then, as it has no types
+  def test_check_without_the_directory_of_the_specifications
+    ::Dir.mktmpdir do |dir|
+      ::FileUtils.mkdir(::File.join(dir, "src"))
+      config = ::File.join(dir, "parfe.yml")
+      ::File.write(config, "spec:\n  source: specs\nbody:\n  source: src\n  output: build\n")
+      ::File.write(::File.join(dir, "src", "a.parfeb"), "module A\n  def self.twice(n)\n    n * 2\n  end\nend\n")
+      status, _, stderr = run_cli("check", config)
+
+      assert_equal 1, status
+      assert_match(/^The directory of `spec`, `specs`, is not found$/, stderr)
+      assert_match(/needs its return type/, stderr)
+
+      # A program without specifications does not need it
+      ::File.write(::File.join(dir, "src", "a.parfeb"), "let n = 1 + 2\n")
+
+      assert_equal [0, "No errors\n", ""], run_cli("check", config)
+    end
+  end
+
+  # The first check after Parfe is installed can be without Z3
+  def test_check_without_z3
+    ::Dir.mktmpdir do |dir|
+      ::FileUtils.mkdir(::File.join(dir, "spec"))
+      ::File.write(::File.join(dir, "parfe.yml"), "spec:\n  source: spec\nbody:\n  source: src\n  output: build\n")
+      ::File.write(::File.join(dir, "spec", "a.parfe"), "lemma one: 1 > 0\n")
+      path = ::ENV["PATH"]
+      begin
+        ::ENV["PATH"] = dir
+        ["check", "review"].each do |command|
+          status, _, stderr = run_cli(command, ::File.join(dir, "parfe.yml"))
+
+          assert_equal 1, status
+          assert_match(/^`z3` does not run: .*`pip install z3-solver`/, stderr)
+        end
+      ensure
+        ::ENV["PATH"] = path
+      end
     end
   end
 
