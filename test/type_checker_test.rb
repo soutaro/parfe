@@ -3548,6 +3548,337 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # An invariant reads `self`, the objects that `self` owns, and what does not change: nothing proves it again where other
+  # code changes another object
+  def test_invariants_read_what_self_owns
+    assert_errors(
+      [
+        "3:12: the invariant `@items.size > 0` reads the state of an object of `Array` that `self` does not own, which other code can change: write its type `own T` or `frozen T`",
+        "29:12: the invariant `∀ c ∈ @list->elements. c->count ≥ 0` reads the state of an object of `Counter` that `self` does not own, which other code can change: write its type `own T` or `frozen T`"
+      ],
+      <<~PARFE
+        class Box
+          let @items :: Array⟨Integer⟩
+          invariant @items.size > 0
+          def initialize(items :: Array⟨Integer⟩) → void
+            requires items.size > 0
+            @items = items
+          end
+          def count → Integer
+            ensures result > 0
+            @items.size
+          end
+        end
+        class Counter
+          var @count :: Integer
+          model count :: Integer
+          model count = @count
+          def initialize → void
+            ensures count′ = 0
+            @count = 0
+          end
+          def set(n :: Integer) → void
+            modifies count
+            @count = n
+          end
+        end
+        class Group
+          let @list :: frozen Array⟨Counter⟩
+          let @first :: Counter
+          invariant ∀ c ∈ @list->elements. c->count ≥ 0
+          def initialize → void
+            @first = new Counter()
+            @list = [] :: frozen Array⟨Counter⟩
+          end
+        end
+      PARFE
+    )
+    assert_errors([], <<~PARFE)
+      class Counter
+        var @count :: Integer
+        let @step :: Integer
+        model count :: Integer
+        model count = @count
+        attr_reader :step
+        def initialize → void
+          ensures count′ = 0
+          ensures @step′ = 1
+          @count = 0
+          @step = 1
+        end
+        def add → void
+          modifies count
+          ensures count′ = count + 1
+          @count += 1
+        end
+      end
+      class Group
+        let @items :: own Array⟨Integer⟩
+        let @names :: frozen Array⟨Symbol⟩
+        let @counter :: own Counter
+        let @shared :: Counter
+        let @counters :: own Array⟨own Counter⟩
+        invariant @items.size ≥ 0 ∧ @names.size > 0
+        invariant @counter->count ≥ 0
+        invariant @shared.step = 1
+        invariant ∀ c ∈ @counters->elements. c->count ≥ 0
+        def initialize → void
+          @items = new Array⟨Integer⟩()
+          @names = [:a]
+          @counter = new Counter()
+          @shared = new Counter()
+          @counters = new Array⟨own Counter⟩()
+        end
+        def add → void
+          modifies @counter
+          @counter.add
+        end
+      end
+    PARFE
+  end
+
+  # An object that `self` owns is changed by other code too where a method of its class gives it
+  def test_invariants_do_not_read_objects_that_give_themselves
+    assert_errors(
+      ["16:12: the invariant `@node->count > 0` reads the state of an object of `Node` that `self` owns, but whose methods give it to other objects, which can change it"],
+      <<~PARFE
+        class Node
+          var @count :: Integer
+          model count :: Integer
+          model count = @count
+          def initialize → void
+            ensures count′ = 1
+            @count = 1
+          end
+          def me → Node
+            self
+          end
+        end
+        class Box
+          let @node :: own Node
+
+          invariant @node->count > 0
+          def initialize → void
+            @node = new Node()
+          end
+        end
+      PARFE
+    )
+  end
+
+  # A measure that calls itself reads the objects that its term does, which the call of it does not show
+  def test_invariants_that_call_measures_read_what_the_measures_do
+    assert_errors(
+      [
+        "18:12: the invariant `nth(cell, 0) = total` of a `data` reads an object that can change after the value is made: write its field `frozen T`",
+        "22:12: the invariant `nth(@cell, 1) ≥ 0` reads the state of an object of `Cell` that `self` does not own, which other code can change: write its type `own T` or `frozen T`"
+      ],
+      <<~PARFE
+        class Cell
+          var @value :: Integer
+          let @next :: Cell?
+          attr_reader :next
+          model value :: Integer
+          model value = @value
+          def initialize(value :: Integer, rest :: Cell?) → void
+            ensures self->value′ = value ∧ @next′ = rest
+            @value = value
+            @next = rest
+          end
+        end
+        measure nth(c :: Cell?, n :: Integer) → Integer ≜
+          if c = nil then 0 else if n ≤ 0 then c->value else nth(c.next, n - 1)
+          decreases n
+
+        data Pair(cell :: Cell, total :: Integer)
+          invariant nth(cell, 0) = total
+        end
+        class Box
+          let @cell :: Cell?
+          invariant nth(@cell, 1) ≥ 0
+          def initialize → void
+            @cell = nil
+          end
+        end
+      PARFE
+    )
+  end
+
+  # The state of an object of `extern` does not change where no method says it does
+  def test_invariants_read_states_that_no_method_changes
+    source = <<~PARFE
+      extern "table"
+        class Table
+          model size :: Integer
+          def size → Integer
+            ensures result = size
+        %s
+        end
+      end
+      class Reader
+        let @table :: Table
+        invariant @table->size > 0
+        def initialize(table :: Table) → void
+          requires table->size > 0
+          @table = table
+        end
+      end
+    PARFE
+    assert_errors([], format(source, ""))
+    assert_errors(
+      ["12:12: the invariant `@table->size > 0` reads the state of an object of `Table` that `self` does not own, which other code can change: write its type `own T` or `frozen T`"],
+      format(source, "  def clear → void\n        modifies size")
+    )
+  end
+
+  # Other code calls the methods of `extern` that a class inherits, which do not keep the invariants of the class
+  def test_invariants_after_inherited_methods_of_extern
+    errors = check(<<~PARFE)
+      class Stack < Array⟨Integer⟩
+        var @n :: Integer?
+        invariant @n = nil ∨ size = @n
+        def note → void
+          modifies @n
+          @n = size
+        end
+      end
+    PARFE
+    assert_includes errors.join("\n"), "3:2: the invariant `@n = nil ∨ size = @n` does not hold after `<<`, which `Stack` inherits from `Array`"
+    assert(errors.all? { |error| error.include?("which `Stack` inherits from `Array`") })
+    assert_errors([], <<~PARFE)
+      class Stack < Array⟨Integer⟩
+        var @n :: Integer
+        invariant @n ≥ 0 ∧ size ≥ 0
+        def initialize → void
+          @n = 0
+          super()
+        end
+      end
+    PARFE
+  end
+
+  OWNED_BAG = <<~PARFE
+    data Name(id :: Symbol)
+    end
+    class Key
+      let @name :: Symbol
+      def initialize(name :: Symbol) → void
+        @name = name
+      end
+      override def hash → Integer
+        1
+      end
+    end
+    class Bag
+      let @items :: own Array⟨Integer⟩
+      model items :: seq⟨Integer⟩
+      model items = @items
+      def initialize → void
+        ensures items′ = []
+        @items = new Array⟨Integer⟩()
+      end
+      def add(x :: Integer) → void
+        modifies items
+        ensures  items′ = items + [x]
+        @items << x
+      end
+      def add_with(x :: Integer, &blk :: λ() → void) → void
+        modifies items
+        @items << x
+        yield
+      end
+      def size → Integer
+        ensures result = items.size
+        @items.size
+      end
+    end
+  PARFE
+
+  # A call that changes what `self` owns can run the methods of `self`, which leave it with its invariants before what the
+  # call changes, and not after it
+  def test_untracked_after_calls_that_change_what_self_owns
+    assert_errors(
+      [
+        "43:4: the invariant `@size = nil ∨ @size = @bag->items.size` does not hold when `add` returns, when @size = 0, @bag->items.size = 1",
+        "55:4: the invariant `∀ x ∈ @values->entries. @values->entries[x] ≥ 0` does not hold when `keep` returns"
+      ],
+      OWNED_BAG + <<~PARFE
+        class Owner
+          let @bag :: own Bag
+          untracked var @size :: Integer?
+          untracked let @values :: own Hash⟨Name, Integer⟩
+          invariant @size = nil ∨ @size = @bag->items.size
+          invariant ∀ x ∈ @values->entries. @values->entries[x] ≥ 0
+          def add(x :: Integer) → void
+            modifies @bag
+            @bag.add(x)
+          end
+          def initialize → void
+            @bag = new Bag()
+            @values = new Hash⟨Name, Integer⟩()
+          end
+          def good(x :: Integer) → void
+            modifies @bag
+            @bag.add(x)
+            @size = nil
+          end
+          def keep(name :: Name, value :: Integer) → void
+            @values[name] = value
+          end
+          def keep_natural(name :: Name, value :: Integer) → void
+            requires value ≥ 0
+            @values[name] = value
+          end
+        end
+      PARFE
+    )
+  end
+
+  # The block of a call that changes what `self` owns runs in the middle of the change, where the invariants that read it
+  # are not known, and the others are
+  def test_invariants_in_blocks_of_calls_that_change_what_self_owns
+    assert_errors(
+      [
+        "45:23: cannot prove `@count = @bag->items.size`, when @count = 1, @bag->items.size = 0",
+        "46:4: the invariant `@count = @bag->items.size` does not hold when `add` returns, when @count = 0, @bag->items.size = 1"
+      ],
+      OWNED_BAG + <<~PARFE
+        class Owner
+          let @bag :: own Bag
+          var @count :: Integer
+          invariant @count = @bag->items.size
+          def initialize → void
+            @bag = new Bag()
+            @count = 0
+          end
+          def add(x :: Integer) → void
+            modifies @bag, @count
+            @bag.add_with(x) { assert @count = @bag->items.size }
+            @count = 0
+          end
+        end
+        class Limited
+          let @bag :: own Bag
+          var @limit :: Integer
+          invariant @limit ≥ 0
+          def initialize → void
+            @bag = new Bag()
+            @limit = 0
+          end
+          def limit → Integer
+            ensures result ≥ 0
+            @limit
+          end
+          def add(x :: Integer) → void
+            modifies @bag, @limit
+            @bag.add_with(x) { @limit = limit }
+            assert @limit ≥ 0
+          end
+        end
+      PARFE
+    )
+  end
+
   # What another object is known of is not changed by its `untracked` instance variables
   def test_untracked_of_other_objects
     assert_errors(
