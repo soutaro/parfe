@@ -207,6 +207,7 @@ module Parfe
 
 
 
+
       # Whether a class of the program inherits the class, of those that are asked
 
 
@@ -262,6 +263,9 @@ module Parfe
 
       SET_FUNCTIONS = ["set.union".freeze, "set.inter".freeze, "set.minus".freeze, "set.subset".freeze, "map.keys".freeze, "map.without".freeze, "seq.minus".freeze].freeze
 
+      # The names of the parameters of the definitions in the queries, as `?r.replaced.1`, begin with this
+      PARAMETER = "?r.".freeze
+
       def initialize(definitions, subtyping, values, diagnostics, solver)
         @definitions = definitions
         @subtyping = subtyping
@@ -283,6 +287,8 @@ module Parfe
         @recursing = ::Array.new()
         # The terms of the groups that are read, by the groups and what they read of the states
         @recursed = ::Hash.new()
+        # The calls of the measures with comprehensions that are written by their terms, by the terms
+        @links = ::Hash.new()
         # The same of the groups of the methods whose formulas call each other
         @defining_groups = ::Array.new()
         # The functions of the group whose calls are proved to end, which the queries do not say what they are of
@@ -573,7 +579,13 @@ module Parfe
           end
           comprehension = @maps.named(term.function)
           if comprehension && object
-            found = foreign_read(comprehension.body, bound_object(objects, ::Parfe::TypeChecker::Maps::VARIABLE, represented_parts(object, objects, depth - 1)), steady, seen, depth - 1)
+            # The term of the comprehension reads its element, and the other values that it is given
+            inner = bound_object(objects, ::Parfe::TypeChecker::Maps::VARIABLE, represented_parts(object, objects, depth - 1))
+            (0...comprehension.parameters).each do |index|
+              argument = term.arguments[index + 1]
+              inner = bound_object(inner, "#{::Parfe::TypeChecker::Maps::PARAMETER}#{index}".freeze, argument ? represented(argument, objects, depth - 1) : nil)
+            end
+            found = foreign_read(comprehension.body, inner, steady, seen, depth - 1)
             if found
               return found
             end
@@ -2606,9 +2618,11 @@ module Parfe
         )
       end
 
-      # `[t | x ∈ s]`, the sequence of the term for the elements of `s`, in their order. It is a function of `s`, which
-      # a query says what it is of: the term reads no variable of a quantifier, of a sum, or of another comprehension,
-      # as a query says it before it writes them.
+      # `[t | x ∈ s]`, the sequence of the term for the elements of `s`, in their order. It is a function of `s` and of
+      # the other values that the term reads, which a query says what it is of: the term reads no variable of a
+      # quantifier, of a sum, or of another comprehension, as a query says it before it writes them. The parameters of a
+      # definition whose term is read, a measure that calls itself or a rule, are such values, which a query writes the
+      # arguments of a call for.
       private def comprehension(node, scope, labels)
 
         binder = node.binder
@@ -2640,12 +2654,61 @@ module Parfe
         names = ::Hash.new()
         ::Parfe::TypeChecker::SMT.names(sequence.term, names)
         ::Parfe::TypeChecker::SMT.names(body.term, names)
-        if names.keys.any? { |name| name.start_with?("?".freeze) && name != variable.name }
+        if names.keys.any? { |name| name.start_with?("?".freeze) && name != variable.name && !name.start_with?(::Parfe::TypeChecker::Verifier::PARAMETER) }
           error("a comprehension that reads the variable of `∀`, `∃`, `Σ`, or another comprehension is not supported yet".freeze, node.location)
           return nil
         end
-        function = @maps.function(variable, body.term, elements, body.type)
-        ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.sequence(::Parfe::TypeChecker::SMT.apply(function, [::Parfe::TypeChecker::SMT.sequence_of(sequence.term)].freeze)), type: sequence_type(body.type))
+        captured = ::Array.new()
+        captured_values(body.term, variable.name, captured)
+        ::Parfe::TypeChecker::Bound.new(
+          term: ::Parfe::TypeChecker::SMT.sequence(@maps.comprehension(variable, body.term, ::Parfe::TypeChecker::SMT.sequence_of(sequence.term), captured.dup.freeze, elements, body.type)),
+          type: sequence_type(body.type)
+        )
+      end
+
+      # The values that the term of a comprehension reads and that are not of its element, whose name is `variable`:
+      # the largest terms without it that are values and name a value of the program or a parameter of a definition.
+      # The function of the comprehension is of them, so that the comprehensions of a term are of one function
+      # whatever those values are written as, as `by` in the term of a measure and `subst(s->entries)` in a contract.
+      private def captured_values(term, variable, found)
+
+
+        names = ::Hash.new()
+        ::Parfe::TypeChecker::SMT.names(term, names)
+        unless names.keys.any? { |name| value_name?(name) }
+          return
+        end
+        if !names.key?(variable) && value_term?(term)
+          found << term
+          return
+        end
+        if term.is_a?(::Parfe::TypeChecker::SMT::Apply)
+          term.arguments.each { |argument| captured_values(argument, variable, found) }
+        end
+      end
+
+      # Whether the name is of a value of the program, or of a parameter of a definition
+      private def value_name?(name); name.freeze
+        !@values.type_of(name).nil? || name.start_with?(::Parfe::TypeChecker::Verifier::PARAMETER)
+      end
+
+      # Whether the term is of the sort `Value`, as its name or its function says: it is not known of the others
+      private def value_term?(term)
+
+        case term
+        when ::Parfe::TypeChecker::SMT::Name
+          value_name?(term.name)
+        when ::Parfe::TypeChecker::SMT::Apply
+          function = term.function
+          if function == "ite".freeze
+            return value_term?(term.arguments.fetch(1))
+          end
+          recursive = @recursions.function(function)
+          function.start_with?("v.".freeze) || function.start_with?("data.".freeze) || function.start_with?("frozen.".freeze) || !@values.version(function).nil? ||
+            !@values.family(function).nil? || (recursive ? recursive.sort == "Value".freeze : false)
+        else
+          false
+        end
       end
 
       # Two sequences are equal where their sizes are equal and their elements are, at every index: of the two values
@@ -3439,6 +3502,11 @@ module Parfe
 
       end
 
+      # The call of the function of a measure with a comprehension, of the arguments and in the state that a term of
+      # the measure is written with, and the name of the function
+      ::Parfe::TypeChecker::Verifier::Link = ::Data.define(:call, :function); class ::Parfe::TypeChecker::Verifier::Link; def initialize(call:, function:) = super(call: call, function: function.freeze)
+      end
+
       # The terms of a group of measures as they are read in a state: the names of their functions, and what the
       # reading added to the logs of the formulas, which the checker reads
       ::Parfe::TypeChecker::Verifier::Recursed = ::Data.define(:functions, :ghost_reads, :compared, :block_compared, :hash_keys, :hash_values); class ::Parfe::TypeChecker::Verifier::Recursed; def initialize(functions:, ghost_reads:, compared:, block_compared:, hash_keys:, hash_values:) = super(functions: functions.freeze, ghost_reads: ghost_reads, compared: compared.freeze, block_compared: block_compared.freeze, hash_keys: hash_keys.freeze, hash_values: hash_values.freeze)
@@ -3534,11 +3602,58 @@ module Parfe
           end
           return called
         end
+        # A measure with a comprehension is a function too, of a group of one, where a call is of the variable of a
+        # comprehension, of a quantifier, or of the term of a function: the comprehension of its term is not one in
+        # the term of another, and a query does not have its term of every value
+        mapped = ::Parfe::TypeChecker::MeasureCalls.comprehension?(definition.node.body)
+        if mapped && variables.values.any? { |bound| ::Parfe::TypeChecker::SMT.bound?(bound.term) }
+          return recursive_call(definition, [definition].freeze, argument_values(variables), scope.state)
+        end
         # The errors of the term are of the declaration, which `check_measure` reports too
         @measuring += 1
         term = measure_term(definition, variables, scope.state, true)
         @measuring -= 1
+        if mapped && term
+          link(definition, variables, scope.state, term.term)
+        end
         term
+      end
+
+      # The term of a call of a measure with a comprehension is what the function of the measure is of the arguments
+      # too, which a query that has the term and the function is told: a comprehension that calls the measure is
+      # written with the function, so `[applied(a, by) | a ∈ all + [b]]` has `applied(b, by)` as a call of it, which
+      # is the value that `assert made = applied(b, by)` writes the term of
+      private def link(definition, variables, state, term)
+
+        unless term.is_a?(::Parfe::TypeChecker::SMT::Apply)
+          return
+        end
+        called = recursive_call(definition, [definition].freeze, argument_values(variables), state)
+        unless called
+          return
+        end
+        call = called.term
+        test = call.is_a?(::Parfe::TypeChecker::SMT::Apply) && call.function == "ite".freeze ? call.arguments.fetch(0) : call
+        if test.is_a?(::Parfe::TypeChecker::SMT::Apply)
+          @links[term] = ::Parfe::TypeChecker::Verifier::Link.new(call: call, function: test.function)
+        end
+      end
+
+      # What the functions of the measures with comprehensions are of the calls that the query writes by their terms,
+      # of the functions that it has
+      private def linked_calls(survey)
+        facts = ::Array.new()
+        if @links.empty?
+          return facts
+        end
+        functions = survey.functions
+        survey.applications.each do |application|
+          found = @links[application]
+          if found && functions.key?(found.function)
+            facts << ::Parfe::TypeChecker::SMT.equality(found.call, application)
+          end
+        end
+        facts
       end
 
       # The term of the measure with the values of its parameters, those of a call where `called` is true. A measure of
@@ -3638,7 +3753,7 @@ module Parfe
         if templates.size < group.size
           return nil
         end
-        functions = @recursions.define(templates)
+        functions = defined_group(templates)
         # A reading that reports an error, or names a value, is not the same the next time
         if key && @diagnostics.size == errors && @values.count == count
           @recursed[key] = ::Parfe::TypeChecker::Verifier::Recursed.new(
@@ -3648,6 +3763,18 @@ module Parfe
           )
         end
         functions
+      end
+
+      # The names of the functions of a group with the templates, by the names of its measures. A comprehension of a
+      # template is a function of `@maps` whose term calls the measures of the group by their placeholders, so the
+      # templates are of the functions of the same terms with the names of the functions of the group.
+      private def defined_group(templates)
+
+        known = @recursions.group(templates)
+        if known
+          return (known).freeze
+        end
+        (@recursions.define(templates, @maps.renamed(@recursions.names(templates)))).freeze
       end
 
       # What the terms of the group in the state are kept by: the names of its measures, the methods whose formulas are
@@ -3771,8 +3898,8 @@ module Parfe
 
         callee = site.callee
         text = site.node.location.text
-        if site.within != :nothing
-          error("`#{definition.node.name}` calls `#{callee.node.name}` in a quantifier, a sum, or a comprehension, which is not supported yet", site.node.location)
+        if site.within != :nothing && site.within != :each
+          error("`#{definition.node.name}` calls `#{callee.node.name}` in a quantifier or a sum, which is not supported yet", site.node.location)
           return
         end
         callee_decreases = callee.node.decreases
@@ -3784,12 +3911,28 @@ module Parfe
         # A condition is of the scope with the `let`s before it, and narrows what is written after it, as the term does
         (0..site.lets.size).each do |count|
           let_binding = count > 0 ? site.lets.fetch(count - 1) : nil
-          if let_binding
+          if let_binding.is_a?(::Parfe::AST::Spec::Let)
             bound = value(let_binding.value, current, ::Parfe::Shared::Table.new())
             unless bound
               return
             end
             current = current.with(variables: current.variables.merge({ let_binding.name => bound }.freeze))
+          elsif let_binding
+            # A call in a comprehension is of an element of its sequence, any of them: the one at an index that is
+            # not known
+            binder = let_binding.binder
+            sequence = value(binder.domain, current, ::Parfe::Shared::Table.new())
+            elements = sequence ? element_type(sequence.type) : nil
+            unless sequence && elements
+              return
+            end
+            index = ::Parfe::TypeChecker::SMT.named(@values.fresh("each".freeze, ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Integer].freeze, arguments: [].freeze)))
+            place = ::Parfe::TypeChecker::SMT.number_of(index)
+            parts = ::Parfe::TypeChecker::SMT.sequence_of(sequence.term)
+            facts << ::Parfe::TypeChecker::SMT.apply("<=".freeze, [::Parfe::TypeChecker::SMT.number(0), place].freeze)
+            facts << ::Parfe::TypeChecker::SMT.apply("<".freeze, [place, ::Parfe::TypeChecker::SMT.apply("seq.len".freeze, [parts].freeze)].freeze)
+            element = ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.apply("seq.nth".freeze, [parts, place].freeze), type: binder_type(binder, elements, "elements".freeze, current))
+            current = current.with(variables: current.variables.merge({ binder.name => element }.freeze))
           end
           site.conditions.each do |condition|
             next unless condition.lets == count
@@ -4498,7 +4641,7 @@ module Parfe
           @measure_calls.sites(definition, group).dup.freeze.each do |site|
             # A derivation has one of the call for a value of `∃`, and many for `∀`. The calls of a function are premises
             # that they have values, which are written outside the quantifiers.
-            if site.within == :every || (site.within == :some && least_function?(site.callee))
+            if site.within == :every || site.within == :each || (site.within == :some && least_function?(site.callee))
               error("`#{node.name}` reads `#{site.callee.node.name}` in a quantifier, a sum, or a comprehension, which is not supported yet", site.node.location)
             end
           end
@@ -4902,7 +5045,7 @@ module Parfe
             sort: template.sort, type: template.type, decreases: [::Parfe::TypeChecker::SMT.number_of(height)].freeze, link: base.fetch(template.measure)
           )
         end
-        found = @recursions.define(prefixed)
+        found = defined_group(prefixed)
         names = ::Hash.new()
         group.each { |member| names[member.name] = found.fetch(prefix_name(member.name)) }
         names
@@ -5897,7 +6040,7 @@ module Parfe
         if templates.size < group.size
           return nil
         end
-        @recursions.define(templates)
+        defined_group(templates)
       end
 
       # The formula of a method of a group in the state, with the names of its object and its parameters in the queries
@@ -6472,7 +6615,7 @@ module Parfe
         unfolding = ::Parfe::TypeChecker::Recursions::Unfolding.new(recursions: @recursions, ending: @ending.dup, defined: recursion.defined)
         quantified = quantifiers.expand(stated + described.facts + same_sequences(@maps.equalities(stated, shallow)), recursion.left ? nil : unfolding)
         joins = ::Parfe::TypeChecker::Joins.new()
-        assertions = sums.expand(quantified + joins.facts(quantified))
+        summed = sums.expand(quantified + joins.facts(quantified))
         shown = wanted.map { |term| sums.replace(term) }.freeze
         (recursion.origins + described.origins + quantifiers.origins + joins.origins + sums.origins).each do |written, original|
           element_type = @elements[original]
@@ -6483,10 +6626,18 @@ module Parfe
         objects = ::Hash.new()
         visited = ::Hash.new()
         plain = ::Parfe::TypeChecker::SMT::Survey.new()
-        assertions.each do |assertion|
+        summed.each do |assertion|
           collect_objects(assertion, objects, visited)
           plain.add(assertion)
         end
+        # A call of a measure with a comprehension that the query writes, by its term, is the function of the measure
+        # too, where a comprehension of the query calls it
+        linked = linked_calls(plain)
+        linked.each do |assertion|
+          collect_objects(assertion, objects, visited)
+          plain.add(assertion)
+        end
+        assertions = summed + linked
         named = plain.names
         # The values shown are of the values that the query names: a lemma shows its parameters, which a goal of it can
         # leave out
@@ -6827,8 +6978,9 @@ module Parfe
           if recursive_function
             commands << "(declare-fun #{::Parfe::TypeChecker::SMT.quote(name)} (#{recursive_function.parameters.map { "Value".freeze }.join(" ".freeze)}) #{recursive_function.sort})"
           end
-          if @maps.function?(name)
-            commands << "(declare-fun #{::Parfe::TypeChecker::SMT.quote(name)} ((Seq Value)) (Seq Value))"
+          comprehension = @maps.named(name)
+          if comprehension
+            commands << "(declare-fun #{::Parfe::TypeChecker::SMT.quote(name)} ((Seq Value)#{" Value".freeze * comprehension.parameters}) (Seq Value))"
           end
           if name.start_with?("data.".freeze)
             fields = data_fields(data_path(name))
