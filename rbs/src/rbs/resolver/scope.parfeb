@@ -2,22 +2,73 @@
 
 module RBS
   module Resolver
+    import Environment::UseMap
+    import TypeNameResolver::{depends_only, more}
+
     class Scope
       let @resolver :: TypeNameResolver
-      let @uses :: Environment::UseMap
+      let @uses :: UseMap::Uses
       let @context :: Context?
+      let @within :: Dependencies?
 
-      attr_reader :resolver, :uses, :context
+      attr_reader :resolver, :uses, :context, :within
 
-      def initialize(resolver, uses, context)
+      def initialize(resolver, uses, context, within)
         @resolver = resolver
         @uses = uses
         @context = context
+        @within = within
       end
 
       def absolute(name)
-        let used = @uses.resolve(name)
-        @resolver.resolve(used, context: @context) || used
+        let used = @uses.resolve?(name) || name
+        let within = @within
+        if within
+          let found = @resolver.look_up(used, @context)
+          unless found.names.subset?(within.type_names) && starred?(within)
+            raise "The dependencies of #{name} are not recorded"
+          end
+          assert depends_only(
+            resolver->declared,
+            resolver->aliases,
+            within.type_names->elements,
+            used,
+            context
+          )
+            by more(
+              resolver->declared,
+              resolver->aliases,
+              found.names->elements,
+              within.type_names->elements,
+              used,
+              context
+            )
+          found.type_name || used
+        else
+          @resolver.resolve(used, context: @context) || used
+        end
+      end
+
+      # Whether the namespaces of the `use` directives with `*` are recorded
+      private def starred?(within :: Dependencies) → bool
+        ensures result ⇒
+          (∀ u ∈ uses.list->elements.
+            u is UseMap::Every ⇒ u.namespace ∈ within.namespaces->elements)
+        let list = uses.list
+        var index = 0
+        while index < list.size
+          invariant 0 ≤ index ≤ list.size
+          invariant ∀ i ∈ 0...index.
+            list->elements[i] is UseMap::Every ⇒
+              list->elements[i].namespace ∈ within.namespaces->elements
+          decreases list.size - index
+          let use = list.fetch(index)
+          case use
+          when UseMap::Every then return false unless within.namespaces.include?(use.namespace)
+          end
+          index += 1
+        end
+        true
       end
     end
   end

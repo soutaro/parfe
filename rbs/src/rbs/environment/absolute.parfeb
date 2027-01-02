@@ -6,6 +6,7 @@ module RBS
       import AST::{Declarations, Members}
       import Members::MethodDefinition
       import Resolver::scope_of
+      import Kept::{same, apart, same_types, declaration_kept}
       import Substitution::value
 
       # The first elements of a sequence, and the next one
@@ -15,6 +16,16 @@ module RBS
 
       lemma next_type: ∀ s :: seq⟨Declarations::Module::self_type⟩, i :: Integer.
         0 ≤ i < s.size ⇒ s.first(i + 1) = s.first(i) + [s[i]]
+      end
+
+      # What does not change is the same in the two environments
+      lemma unaffected(old, now, changes, within, all, uses, context, d, r)
+        let before = Resolver::scope(old, uses, nil, within)
+        let after = Resolver::scope(now, uses, nil, all)
+        assert same(old, now, within) by same_types(old, now, changes, within)
+        assert declaration(before, context, d, r)
+        assert apart(before, after)
+        show declaration(after, context, d, r) by declaration_kept(before, after, context, d, r)
       end
 
       def self.resolve(decl, scope)
@@ -28,7 +39,7 @@ module RBS
       ) → fresh Substitution
         ensures value(result)′ = at(scope_of(scope), context)
         let by = new Substitution
-        by.scope = new Resolver::Scope(scope.resolver, scope.uses, context)
+        by.scope = new Resolver::Scope(scope.resolver, scope.uses, context, scope.within)
         by
       end
 

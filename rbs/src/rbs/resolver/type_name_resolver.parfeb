@@ -13,12 +13,24 @@ module RBS
         @aliases = module_aliases
       end
 
+      def names
+        @all_names
+      end
+
+      def module_aliases
+        @aliases
+      end
+
       def resolve(type_name, context:)
         return type_name if type_name.namespace.absolute && @all_names.include?(type_name)
         resolve0(type_name, context).type_name
       end
 
       def resolve_with_dependencies(type_name, context:)
+        look_up(type_name, context)
+      end
+
+      def look_up(type_name, context)
         if type_name.namespace.absolute && @all_names.include?(type_name)
           let names = new Set⟨TypeName⟩
           names << type_name
@@ -465,6 +477,25 @@ module RBS
         end
       end
 
+      lemma still(d, a, d2, a2, s, name, ctx)
+        assert name.namespace.absolute ⇒ (name ∈ d ⇔ name ∈ d2)
+        if name.namespace.absolute ∧ name ∈ d
+          show depends_only(d2, a2, s, name, ctx)
+        else
+          assert means_within(d2, a2, s, name, ctx, ∅) by means_still(d, a, d2, a2, s, name, ctx, ∅)
+          show depends_only(d2, a2, s, name, ctx)
+        end
+      end
+
+      lemma more(d, a, s, t, name, ctx)
+        if name.namespace.absolute ∧ name ∈ d
+          show depends_only(d, a, t, name, ctx)
+        else
+          assert means_within(d, a, t, name, ctx, ∅) by means_more(d, a, s, t, name, ctx, ∅)
+          show depends_only(d, a, t, name, ctx)
+        end
+      end
+
       lemma found_same: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, d2 :: set⟨TypeName⟩,
           a2 :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, ctx :: Context?, x :: Symbol,
           k :: name_kind.
@@ -552,6 +583,80 @@ module RBS
             means_from(d, a, name, ctx, v)
         else
           show means_from(d2, a2, name, ctx, v) = means_from(d, a, name, ctx, v)
+        end
+      end
+
+      # The resolution looks up the same names after an edit that keeps them
+      lemma found_still: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, d2 :: set⟨TypeName⟩,
+          a2 :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, ctx :: Context?, x :: Symbol,
+          k :: name_kind.
+        found_within(d, a, s, ctx, x, k) ∧ (∀ y ∈ s. (y ∈ d ⇔ y ∈ d2) ∧ a[y] = a2[y]) ⇒
+          found_within(d2, a2, s, ctx, x, k)
+        decreases found_within(d, a, s, ctx, x, k)
+        case ctx
+        when nil
+          show found_within(d2, a2, s, ctx, x, k)
+        when Context(outer, m)
+          if m ≠ nil
+            let here = TypeName(m.to_namespace, x, k)
+            assert (here ∈ d ⇔ here ∈ d2) ∧ a[here] = a2[here]
+            if known(d, a, here)
+              show found_within(d2, a2, s, ctx, x, k)
+            else
+              assert found_within(d2, a2, s, outer, x, k)
+                by found_still(d, a, d2, a2, s, outer, x, k)
+              show found_within(d2, a2, s, ctx, x, k)
+            end
+          else
+            assert found_within(d2, a2, s, outer, x, k) by found_still(d, a, d2, a2, s, outer, x, k)
+            show found_within(d2, a2, s, ctx, x, k)
+          end
+        end
+      end
+
+      lemma placed_still: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, d2 :: set⟨TypeName⟩,
+          a2 :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?,
+          v :: set⟨TypeName⟩.
+        placed_within(d, a, s, name, ctx, v) ∧ (∀ y ∈ s. (y ∈ d ⇔ y ∈ d2) ∧ a[y] = a2[y]) ⇒
+          placed_within(d2, a2, s, name, ctx, v)
+        decreases placed_within(d, a, s, name, ctx, v)
+        let ns = module_name(name.namespace)
+        if ns ≠ nil
+          assert means_within(d2, a2, s, ns, ctx, v) by means_still(d, a, d2, a2, s, ns, ctx, v)
+          show placed_within(d2, a2, s, name, ctx, v)
+        else
+          if name.namespace.absolute
+            show placed_within(d2, a2, s, name, ctx, v)
+          else
+            assert found_within(d2, a2, s, ctx, name.name, name.kind)
+              by found_still(d, a, d2, a2, s, ctx, name.name, name.kind)
+            show placed_within(d2, a2, s, name, ctx, v)
+          end
+        end
+      end
+
+      lemma means_still: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, d2 :: set⟨TypeName⟩,
+          a2 :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?,
+          v :: set⟨TypeName⟩.
+        means_within(d, a, s, name, ctx, v) ∧ (∀ y ∈ s. (y ∈ d ⇔ y ∈ d2) ∧ a[y] = a2[y]) ⇒
+          means_within(d2, a2, s, name, ctx, v)
+        decreases means_within(d, a, s, name, ctx, v)
+        assert placed_within(d2, a2, s, name, ctx, v) by placed_still(d, a, d2, a2, s, name, ctx, v)
+        assert placed_from(d2, a2, name, ctx, v) = placed_from(d, a, name, ctx, v)
+          by placed_same(d, a, d2, a2, s, name, ctx, v)
+        let full = placed_from(d, a, name, ctx, v)
+        if full ≠ nil
+          assert full ∈ s
+          assert (full ∈ d ⇔ full ∈ d2) ∧ a[full] = a2[full]
+        end
+        if full ≠ nil ∧ full ∉ d ∧ full ∉ v ∧ full ∈ a
+          let old = a[full].old_name
+          let actx = a[full].context
+          assert means_within(d2, a2, s, old, actx, v ∪ {full})
+            by means_still(d, a, d2, a2, s, old, actx, v ∪ {full})
+          show means_within(d2, a2, s, name, ctx, v)
+        else
+          show means_within(d2, a2, s, name, ctx, v)
         end
       end
 

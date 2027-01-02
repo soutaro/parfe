@@ -1,0 +1,59 @@
+module RBS
+  module Resolver
+    # What an environment declares, as a value: the declared names and the aliases of modules, by which a type name is
+    # resolved, and the type names that `use` directives with `*` give
+    model data known(
+      declared :: set⟨TypeName⟩,
+      aliases :: map⟨TypeName, Alias⟩,
+      types :: set⟨TypeName⟩
+    )
+
+    # What is not the same in two environments: the type names that one of them declares and the other does not, or that
+    # are aliases of other modules in them, and the namespaces where only one of them has a type name
+    data Changes(type_names :: frozen Set⟨TypeName⟩, namespaces :: frozen Set⟨Namespace⟩)
+      # Whether the changes have all that is not the same in two environments
+      measure changed(old :: known, now :: known, changes :: Changes) → bool ≜
+        (∀ x ∈ old.declared. x ∈ now.declared ∨ x ∈ changes.type_names->elements) ∧
+          (∀ x ∈ now.declared. x ∈ old.declared ∨ x ∈ changes.type_names->elements) ∧
+          (∀ x ∈ old.aliases. now.aliases[x] = old.aliases[x] ∨ x ∈ changes.type_names->elements) ∧
+          (∀ x ∈ now.aliases. now.aliases[x] = old.aliases[x] ∨ x ∈ changes.type_names->elements) ∧
+          (∀ x ∈ old.types. x ∈ now.types ∨ x.namespace ∈ changes.namespaces->elements) ∧
+          (∀ x ∈ now.types. x ∈ old.types ∨ x.namespace ∈ changes.namespaces->elements)
+
+      # The changes from an environment to another one, of the resolvers and the type names of the two
+      def self.between(
+        old :: TypeNameResolver,
+        old_types :: frozen Set⟨TypeName⟩,
+        now :: TypeNameResolver,
+        now_types :: frozen Set⟨TypeName⟩
+      ) → Changes
+        ensures changed(
+          known(old->declared, old->aliases, old_types->elements),
+          known(now->declared, now->aliases, now_types->elements),
+          result
+        )
+        # And nothing that is the same
+        ensures ∀ x ∈ result.type_names->elements.
+          ¬((x ∈ old->declared ⇔ x ∈ now->declared) ∧ old->aliases[x] = now->aliases[x])
+    end
+
+    # What the absolute names of a file depend on: the type names that their resolutions look up, and the namespaces of
+    # its `use` directives with `*`. An edit of the other files that changes none of them keeps the absolute names of the
+    # file, as `Environment::Absolute.unaffected` says.
+    data Dependencies(type_names :: frozen Set⟨TypeName⟩, namespaces :: frozen Set⟨Namespace⟩)
+      # Whether the changes have nothing that the absolute names depend on
+      measure kept(within :: Dependencies, changes :: Changes) → bool ≜
+        within.type_names->elements ∩ changes.type_names->elements = ∅ ∧
+          within.namespaces->elements ∩ changes.namespaces->elements = ∅
+
+      # Whether what some absolute names depend on is a part of what others do
+      measure part_of(within :: Dependencies, all :: Dependencies) → bool ≜
+        within.type_names->elements ⊆ all.type_names->elements ∧
+          within.namespaces->elements ⊆ all.namespaces->elements
+
+      # Whether the changes of an environment change what the absolute names depend on
+      def affected?(changes :: Changes) → bool
+        ensures result ⇔ ¬kept(self, changes)
+    end
+  end
+end

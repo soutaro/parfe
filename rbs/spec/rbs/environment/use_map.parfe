@@ -4,100 +4,127 @@ module RBS
     # `use Foo::Bar`, and so to `Bar::Baz`, a name in it
     class UseMap
       import AST::Directives::Use
+      import Uses::imported
 
-      # The type names of an environment, and those in each namespace, which the clauses with `*` give
+      # What a clause gives: a type name to a name, as `::Foo::Bar` to `B` of `use Foo::Bar as B`, or each type name of a
+      # namespace to its own name, as `::Foo::Bar` to `Bar` of `use Foo::*`
+      data Single(name :: Symbol, type_name :: TypeName)
+      end
+
+      data Every(namespace :: Namespace)
+      end
+
+      type given = Single | Every
+
+      # What the clauses of a file give, one after another, where the environment has the type names `types`
+      data Uses(types :: frozen Set⟨TypeName⟩, list :: frozen Array⟨given⟩)
+        # The type name of a name in a namespace, or nil where it has none. A class, an interface, and a type alias do not
+        # have one name, as its first letter says what it names.
+        measure type_in(types :: set⟨TypeName⟩, space :: Namespace, x :: Symbol) → TypeName? ≜
+          if space.empty?
+            then nil
+            else if TypeName(space, x, :class) ∈ types
+              then TypeName(space, x, :class)
+              else if TypeName(space, x, :interface) ∈ types
+                then TypeName(space, x, :interface)
+                else if TypeName(space, x, :alias) ∈ types then TypeName(space, x, :alias) else nil
+
+        # The type name that what a clause gives has for a name, or nil
+        measure type_of(types :: set⟨TypeName⟩, u :: given, x :: Symbol) → TypeName? ≜
+          if u is Single
+            then if u.name = x then u.type_name else nil
+            else type_in(types, u.namespace, x)
+
+        # The type name that the clauses give a name: that of the last one that has it
+        least function word(types :: set⟨TypeName⟩, uses :: seq⟨given⟩, x :: Symbol) → TypeName?
+          | type_of(types, u, x) ≠ nil ⟹ word(types, uses + [u], x) = type_of(types, u, x)
+          | type_of(types, u, x) = nil ⟹ word(types, uses + [u], x) = word(types, uses, x)
+
+        # The namespace that the clauses give a relative namespace: that of the type name of its first name, with its other
+        # names in it, as `::Foo::Bar::Baz::` of `Bar::Baz::` where `Bar` is `::Foo::Bar`
+        least function expanded(types :: set⟨TypeName⟩, uses :: seq⟨given⟩, namespace :: Namespace) → Namespace?
+          | x ≠ nil ∧ word(types, uses, x) = name ∧ name ≠ nil ⟹
+            expanded(
+              types,
+              uses,
+              Namespace(Namespace(nil, nil, false), x, false)
+            ) = name.to_namespace
+          | space ≠ nil ∧ space.last ≠ nil ∧ x ≠ nil ⟹
+            expanded(types, uses, Namespace(space, x, false)) = expanded(types, uses, space).append(
+              x
+            )
+
+        # The type name that the clauses give a relative type name: that of its name, or its name in the namespace that they
+        # give its namespace
+        least function imported(types :: set⟨TypeName⟩, uses :: seq⟨given⟩, name :: TypeName) → TypeName?
+          | imported(types, uses, TypeName(Namespace(nil, nil, false), x, k)) = word(types, uses, x)
+          | expanded(types, uses, space) = e ∧ e ≠ nil ⟹
+            imported(types, uses, TypeName(space, x, k)) = TypeName(e, x, k)
+
+        # The type name that the clauses give a type name, or nil where they give none, as of an absolute one
+        def resolve?(type_name :: TypeName) → TypeName?
+          ensures result = imported(types->elements, list->elements, type_name)
+      end
+
+      # The type names of an environment, which the clauses with `*` read
       class Table
-        # The type names of a namespace, one and then the others, in no order
-        data Children(type_name :: TypeName, others :: Children?)
-        end
-
         # The type names of the environment, which its callers add
         def known_types → Set⟨TypeName⟩
 
-        # The type names in each namespace but the root, of the names that `compute_children` read
-        model children :: map⟨Namespace, Children⟩
-        invariant ∀ namespace ∈ children. ¬namespace.empty?
-        invariant ∀ namespace ∈ children.
-          ∀ name ∈ members(children[namespace]). name.namespace = namespace
+        # The type names that `compute_children` read
+        model types :: set⟨TypeName⟩
 
         def initialize → void
-          ensures known_types->elements′ = ∅ ∧ children′ = {}
+          ensures known_types->elements′ = ∅ ∧ types′ = ∅
 
         # Reads the type names again
         def compute_children → Table
-          modifies children
-          ensures  result = self
-          ensures  ∀ name ∈ known_types->elements.
-            ¬name.namespace.empty? ⇒ name ∈ members((children′)[name.namespace])
-          ensures  ∀ namespace ∈ children′.
-            ∀ name ∈ members((children′)[namespace]).
-              name ∈ known_types->elements ∧ name.namespace = namespace
+          modifies types
+          ensures  result = self ∧ types′ = known_types->elements
 
-        # The type names of a namespace of the table, or nil where it has none
-        def children_of(namespace :: Namespace) → Children?
-          ensures result = children[namespace]
-          ensures ∀ name ∈ members(result). name.namespace = namespace
+        # The type names that it read
+        def type_names → frozen Set⟨TypeName⟩
+          ensures result->elements = types
       end
 
-      # The type names of a list
-      measure members(children :: Table::Children?) → set⟨TypeName⟩ ≜
-        if children = nil then ∅ else members(children.others) ∪ {children.type_name}
-        decreases children
+      # What a clause gives
+      measure given_by(clause :: Use::clause) → given ≜
+        if clause is Use::SingleClause
+          then Single(
+            if clause.new_name ≠ nil then clause.new_name else clause.type_name.name,
+            clause.type_name.absolute!
+          )
+          else Every(clause.namespace.absolute!)
 
-      # The name that a clause gives its type name: `Bar` of `use Foo::Bar`, and `B` of `use Foo::Bar as B`
-      measure given(clause :: Use::SingleClause) → Symbol ≜
-        if clause.new_name ≠ nil then clause.new_name else clause.type_name.name
+      # What the clauses give, one after another
+      model list :: seq⟨given⟩
 
-      # The names with the name of each type name of a list for it, as `M` for `::Foo::M`, one after another
-      measure added(m :: map⟨Symbol, TypeName⟩, children :: Table::Children?) → map⟨Symbol, TypeName⟩ ≜
-        if children = nil
-          then m
-          else added(m + {children.type_name.name => children.type_name}, children.others)
-        decreases children
+      # The type names of the environment
+      def table → Table
 
-      # The namespace that the names give a relative namespace: that of the type name of its first name, with its other
-      # names in it, as `::Foo::Bar::Baz::` of `Bar::Baz::` where `Bar` is `::Foo::Bar`
-      least function expanded(m :: map⟨Symbol, TypeName⟩, namespace :: Namespace) → Namespace?
-        | x ∈ m ⟹ expanded(m, Namespace(Namespace(nil, nil, false), x, false)) = m[x].to_namespace
-        | space ≠ nil ∧ space.last ≠ nil ∧ x ≠ nil ⟹
-          expanded(m, Namespace(space, x, false)) = expanded(m, space).append(x)
-
-      # The type name that the names give a relative type name: that of its name, or its name in the namespace that they
-      # give its namespace
-      least function imported(m :: map⟨Symbol, TypeName⟩, name :: TypeName) → TypeName?
-        | x ∈ m ⟹ imported(m, TypeName(Namespace(nil, nil, false), x, k)) = m[x]
-        | expanded(m, space) = e ∧ e ≠ nil ⟹ imported(m, TypeName(space, x, k)) = TypeName(e, x, k)
-
-      # The type names of the names that the clauses give
-      model map :: map⟨Symbol, TypeName⟩
-      invariant ∀ x ∈ map. map[x].absolute?
-      # The type names of the environment, whose namespaces the clauses with `*` read
-      model types :: Table
+      # What the clauses give where the environment has the type names of the table
+      def uses → Uses
+        ensures result.types->elements = table->types ∧ result.list->elements = list
 
       def initialize(table: :: Table) → void
-        ensures map′ = {} ∧ types′ = table
+        ensures list′ = [] ∧ self.table′ = table
 
       # The directives, which the callers add: the clauses are given to `build_map`
       def use_dirs → Array⟨Use⟩
 
-      # Adds the names of a clause, which take the place of those of the clauses before it
+      # Adds what a clause gives
       def build_map(clause :: Use::clause) → UseMap
-        modifies map
-        ensures  result = self
-        ensures  clause is Use::SingleClause ⇒
-          map′ = map + {given(clause) => clause.type_name.absolute!}
-        ensures  clause is Use::WildcardClause ⇒
-          map′ = added(map, types->children[clause.namespace.absolute!])
+        modifies list
+        ensures  result = self ∧ list′ = list + [given_by(clause)]
 
       # The type name that the clauses give a type name, or nil where they give none, as of an absolute one
       def resolve?(type_name :: TypeName) → TypeName?
-        ensures result = imported(map, type_name)
-        ensures result ≠ nil ⇒ result.absolute?
+        ensures result = imported(table->types, list, type_name)
 
       # The type name that the clauses give a type name, or the type name itself
       def resolve(type_name :: TypeName) → TypeName
-        ensures result = (if imported(map, type_name) ≠ nil
-          then imported(map, type_name)
+        ensures result = (if imported(table->types, list, type_name) ≠ nil
+          then imported(table->types, list, type_name)
           else type_name)
     end
   end

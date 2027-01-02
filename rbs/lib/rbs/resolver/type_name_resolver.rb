@@ -15,6 +15,7 @@ module RBS
         def initialize(all_names, aliases)
           @contexts = {}.compare_by_identity
           @equal_contexts = {}
+          @pairs = {}.compare_by_identity
           converted = {}
           aliases.each do |name, (old_name, context)|
             raise ArgumentError, "An alias of a declared name: #{name}" if all_names.include?(name)
@@ -29,13 +30,15 @@ module RBS
           names.fetch(type_name) { names[type_name] = super(type_name, context: converted) }
         end
 
+        def look_up(type_name, context)
+          converted, _, dependencies = @contexts[context] || resolutions(context)
+          dependencies[type_name] ||= super(type_name, converted)
+        end
+
         # `[type_name, names]`, which is frozen, and is one object for a type name in a context
         def resolve_with_dependencies(type_name, context:)
-          converted, _, dependencies = @contexts[context] || resolutions(context)
-          dependencies[type_name] ||= begin
-            resolution = super(type_name, context: converted)
-            [resolution.type_name, resolution.names.to_a.freeze].freeze
-          end
+          resolution = look_up(type_name, context)
+          @pairs[resolution] ||= [resolution.type_name, resolution.names.to_a.freeze].freeze
         end
 
         def resolve_namespace(type_name, context:)

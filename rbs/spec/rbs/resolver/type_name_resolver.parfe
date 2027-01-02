@@ -77,12 +77,29 @@ module RBS
         depends_only(d, a, s, name, ctx) ∧ (∀ x ∈ s. (x ∈ d ⇔ x ∈ d2) ∧ a[x] = a2[x]) ⇒
           resolved(d2, a2, name, ctx) = resolved(d, a, name, ctx)
 
+      # After such an edit too, it depends only on the names of `s`
+      lemma still: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, d2 :: set⟨TypeName⟩,
+          a2 :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?.
+        depends_only(d, a, s, name, ctx) ∧ (∀ x ∈ s. (x ∈ d ⇔ x ∈ d2) ∧ a[x] = a2[x]) ⇒
+          depends_only(d2, a2, s, name, ctx)
+
+      # It depends only on the names of a set that has those of `s`
+      lemma more: ∀ d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, s, t :: set⟨TypeName⟩,
+          name :: TypeName, ctx :: Context?.
+        depends_only(d, a, s, name, ctx) ∧ s ⊆ t ⇒ depends_only(d, a, t, name, ctx)
+
       def initialize(
         names :: unique Set⟨TypeName⟩,
         module_aliases :: unique Hash⟨TypeName, Alias⟩
       ) → void
         requires ∀ x ∈ module_aliases->entries. x ∉ names->elements ∧ x.kind = :class
         ensures  declared′ = names->elements ∧ aliases′ = module_aliases->entries
+
+      def names → view Set⟨TypeName⟩
+        ensures result->elements = declared
+
+      def module_aliases → view Hash⟨TypeName, Alias⟩
+        ensures result->entries = aliases
 
       # What the name resolves to in the context. A module of the context that is not declared stops the program, where
       # the resolution reads it: RBS expects the modules of a context to be declared.
@@ -99,6 +116,11 @@ module RBS
 
       # What a name resolves to, with the names that it depends on, which RBS reads to resolve the name again after an
       # edit of them
+      def look_up(type_name :: TypeName, context :: Context?) → Resolution
+        ensures result.type_name = resolved(declared, aliases, type_name, context)
+        ensures depends_only(declared, aliases, result.names->elements, type_name, context)
+
+      # The same, by the name that RBS has for it
       def resolve_with_dependencies(type_name :: TypeName, context: :: Context?) → Resolution
         ensures result.type_name = resolved(declared, aliases, type_name, context)
         ensures depends_only(declared, aliases, result.names->elements, type_name, context)

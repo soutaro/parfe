@@ -9,18 +9,15 @@ module RBS
       import AST::{Declarations, Members}
       import AST::substituted_type_params
       import Members::MethodDefinition
-      import Types::{substituted, substituted_first, named}
+      import Types::{substituted, substituted_first, renamed}
       import Resolver::scope_of
+      import Resolver::Changes::changed
+      import Resolver::Dependencies::{kept, part_of}
       import Placed::full
 
       # What gives the names that are written in the modules of a context their absolute names
       measure at(names :: Resolver::scope, context :: Resolver::Context?) → Types::subst ≜
-        Types::subst(
-          {},
-          nil,
-          nil,
-          Resolver::scope(names.declared, names.aliases, names.uses, context)
-        )
+        Types::subst({}, nil, nil, Resolver::scope(names.known, names.uses, context, names.within))
 
       # The absolute name of what is declared in the modules of a context
       measure declared(context :: Resolver::Context?, name :: TypeName) → TypeName ≜
@@ -90,50 +87,50 @@ module RBS
             Members::AttrAccessor(x, ty, ivar, kind, annotations, loc, comment, visibility),
             Members::AttrAccessor(x, new_ty, ivar, kind, annotations, loc, comment, visibility)
           )
-        | types(by, args, new_args) ⟹
+        | renamed(by, name, new_name) ∧ types(by, args, new_args) ⟹
           member(
             by,
             Members::Include(name, args, annotations, loc, comment),
-            Members::Include(named(by, name), new_args, annotations, loc, comment)
+            Members::Include(new_name, new_args, annotations, loc, comment)
           )
-        | types(by, args, new_args) ⟹
+        | renamed(by, name, new_name) ∧ types(by, args, new_args) ⟹
           member(
             by,
             Members::Extend(name, args, annotations, loc, comment),
-            Members::Extend(named(by, name), new_args, annotations, loc, comment)
+            Members::Extend(new_name, new_args, annotations, loc, comment)
           )
-        | types(by, args, new_args) ⟹
+        | renamed(by, name, new_name) ∧ types(by, args, new_args) ⟹
           member(
             by,
             Members::Prepend(name, args, annotations, loc, comment),
-            Members::Prepend(named(by, name), new_args, annotations, loc, comment)
+            Members::Prepend(new_name, new_args, annotations, loc, comment)
           )
         | m is Members::Public ∨ m is Members::Private ∨ m is Members::Alias ⟹ member(by, m, m)
 
       # The same of the superclass of a class
       least predicate super_class(by :: Types::subst, s :: Declarations::Class::Super?, r :: Declarations::Class::Super?)
         | super_class(by, nil, nil)
-        | types(by, args, new_args) ⟹
+        | renamed(by, name, new_name) ∧ types(by, args, new_args) ⟹
           super_class(
             by,
             Declarations::Class::Super(name, args, loc),
-            Declarations::Class::Super(named(by, name), new_args, loc)
+            Declarations::Class::Super(new_name, new_args, loc)
           )
 
       # The same of what the objects that mix a module in are
       least predicate self_types(by :: Types::subst, ss :: seq⟨Declarations::Module::self_type⟩, rs :: seq⟨Declarations::Module::self_type⟩)
         | self_types(by, [], [])
-        | self_types(by, ss, rs) ∧ types(by, args, new_args) ⟹
+        | self_types(by, ss, rs) ∧ renamed(by, name, new_name) ∧ types(by, args, new_args) ⟹
           self_types(
             by,
             ss + [Declarations::Module::Self(name, args, loc)],
-            rs + [Declarations::Module::Self(named(by, name), new_args, loc)]
+            rs + [Declarations::Module::Self(new_name, new_args, loc)]
           )
-        | self_types(by, ss, rs) ⟹
+        | self_types(by, ss, rs) ∧ renamed(by, name, new_name) ⟹
           self_types(
             by,
             ss + [Declarations::Module::SingletonSelf(name, loc)],
-            rs + [Declarations::Module::SingletonSelf(named(by, name), loc)]
+            rs + [Declarations::Module::SingletonSelf(new_name, loc)]
           )
 
       # Whether `r` is the declaration `d` with absolute names, where it is written in the modules of a context. The type
@@ -224,32 +221,34 @@ module RBS
             Declarations::Global(g, ty, loc, comment, annotations),
             Declarations::Global(g, new_ty, loc, comment, annotations)
           )
-        | declaration(
-          names,
-          context,
-          Declarations::ClassAlias(x, old, loc, comment, annotations, unresolved),
-          Declarations::ClassAlias(
-            declared(context, x),
-            named(at(names, context), old),
-            loc,
-            comment,
-            annotations,
-            unresolved
+        | renamed(at(names, context), old, new_old) ⟹
+          declaration(
+            names,
+            context,
+            Declarations::ClassAlias(x, old, loc, comment, annotations, unresolved),
+            Declarations::ClassAlias(
+              declared(context, x),
+              new_old,
+              loc,
+              comment,
+              annotations,
+              unresolved
+            )
           )
-        )
-        | declaration(
-          names,
-          context,
-          Declarations::ModuleAlias(x, old, loc, comment, annotations, unresolved),
-          Declarations::ModuleAlias(
-            declared(context, x),
-            named(at(names, context), old),
-            loc,
-            comment,
-            annotations,
-            unresolved
+        | renamed(at(names, context), old, new_old) ⟹
+          declaration(
+            names,
+            context,
+            Declarations::ModuleAlias(x, old, loc, comment, annotations, unresolved),
+            Declarations::ModuleAlias(
+              declared(context, x),
+              new_old,
+              loc,
+              comment,
+              annotations,
+              unresolved
+            )
           )
-        )
 
       # The same of the members and the declarations that a class or a module has, whose context is that of what is in it
       least predicate members(names :: Resolver::scope, context :: Resolver::Context?, ms :: seq⟨Declarations::Class::member⟩, rs :: seq⟨Declarations::Class::member⟩)
@@ -258,6 +257,18 @@ module RBS
           members(names, context, ms + [m], rs + [r])
         | members(names, context, ms, rs) ∧ declaration(names, context, m, r) ⟹
           members(names, context, ms + [m], rs + [r])
+
+      # A declaration whose absolute names depend on nothing that changes has the same absolute names in the new
+      # environment, where they depend on the same, or on nothing else than what has it. So it does not need to be
+      # resolved again, after any number of edits.
+      lemma unaffected: ∀ old, now :: Resolver::known, changes :: Resolver::Changes,
+          within, all :: Resolver::Dependencies, uses :: seq⟨UseMap::given⟩,
+          context :: Resolver::Context?, d, r :: Declarations::Class::member.
+        changed(old, now, changes) ∧
+        kept(within, changes) ∧
+        part_of(within, all) ∧
+        declaration(Resolver::scope(old, uses, nil, within), context, d, r) ⇒
+          declaration(Resolver::scope(now, uses, nil, all), context, d, r)
 
       # A declaration that is written in a scope, with absolute names
       def self.resolve(decl :: Declarations::t, scope :: Resolver::Scope) → Declarations::t

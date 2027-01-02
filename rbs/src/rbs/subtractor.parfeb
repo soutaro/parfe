@@ -1,0 +1,463 @@
+# shareable_constant_value: literal
+
+module RBS
+  class Subtractor
+    import AST::{Declarations, Members}
+    import Environment::{Names, Placed, ClassEntry, ModuleEntry, ClassAliasEntry, ModuleAliasEntry}
+    import Environment::Placed::full
+
+    let @names :: Names
+    let @symbols :: Symbols
+
+    attr_reader :names, :symbols
+
+    def initialize(names, symbols)
+      @names = names
+      @symbols = symbols
+    end
+
+    # The declarations that are left, the first of them and then the others: they are gathered so, and not in an array
+    # that changes, as the proofs do not follow what the environment has over a change of an array
+    data Kept(first :: Declarations::t, rest :: Kept?)
+    end
+
+    measure listed(kept :: Kept?) → seq⟨Declarations::t⟩ ≜
+      if kept = nil then [] else [kept.first] + listed(kept.rest)
+      decreases kept
+
+    lemma decl_before: ∀ s :: seq⟨Declarations::t⟩, n :: Integer.
+      0 ≤ n < s.size ⇒ s.last(n + 1) = [s[s.size - n - 1]] + s.last(n)
+      assert s.last(n + 1).size = n + 1 ∧ s.last(n).size = n
+      assert s.last(n + 1)[0] = s[s.size - n - 1]
+      show s.last(n + 1) = [s[s.size - n - 1]] + s.last(n)
+    end
+
+    def subtract(decls, around)
+      var kept = nil :: Kept?
+      var index = decls.size
+      while index > 0
+        invariant 0 ≤ index ≤ decls.size
+        invariant listed(kept) = subtracted(
+          names,
+          symbols,
+          around,
+          decls->elements.last(decls.size - index)
+        )
+        decreases index
+        let decl = decls.fetch(index - 1)
+        let one = left_of(decl, around)
+        assert decls->elements.last(decls.size - index + 1) = [decl] + decls->elements.last(
+          decls.size - index
+        )
+          by decl_before(decls->elements, decls.size - index)
+        kept = new Kept(first: one, rest: kept) if one
+        index -= 1
+      end
+      array_of(kept)
+    end
+
+    private def array_of(kept :: Kept?) → frozen Array⟨Declarations::t⟩
+      ensures result->elements = listed(kept)
+      let out = new Array⟨Declarations::t⟩
+      var node = kept
+      while node
+        invariant out->elements + listed(node) = listed(kept)
+        decreases node
+        out << node.first
+        node = node.rest
+      end
+      out
+    end
+
+    # The namespace of what is written in the classes and the modules
+    private def space_of(around :: Around?) → Namespace
+      ensures   result = space(around)
+      decreases around
+      if around
+        Placed.full_name(space_of(around.outer), around.name).to_namespace
+      else
+        new Namespace(outer: nil, last: nil, absolute: true)
+      end
+    end
+
+    # What is left of a declaration, or nil where nothing is
+    private def left_of(decl :: Declarations::t, around :: Around?) → Declarations::t?
+      ensures   left(names, symbols, around, decl) = (if result = nil then [] else [result])
+      decreases decl, 2
+      case decl
+      when Declarations::Class
+        let name = Placed.full_name(space_of(around), decl.name)
+        let entry = names.class_table[name]
+        if entry.is_a?(ClassEntry)
+          let rest = children_of(decl.name, name, decl.members, around, entry.declarations)
+          return nil if rest.empty?
+          return decl.with(members: rest)
+        end
+        return nil if names.constant(name)
+        decl
+      when Declarations::Module
+        let name = Placed.full_name(space_of(around), decl.name)
+        let entry = names.class_table[name]
+        if entry.is_a?(ModuleEntry)
+          let rest = children_of(decl.name, name, decl.members, around, entry.declarations)
+          return nil if rest.empty?
+          return decl.with(members: rest)
+        end
+        return nil if names.constant(name)
+        decl
+      when Declarations::Global
+        return nil if names.global_table[decl.name]
+        decl
+      when Declarations::ClassAlias
+        let name = Placed.full_name(space_of(around), decl.new_name)
+        let other = names.alias_table[name]
+        let entry = names.class_table[name]
+        return nil if entry.is_a?(ClassEntry)
+        if other.is_a?(ClassAliasEntry)
+          let written = other.decl
+          return nil if written.is_a?(Declarations::ClassAlias)
+        end
+        decl
+      when Declarations::ModuleAlias
+        let name = Placed.full_name(space_of(around), decl.new_name)
+        let other = names.alias_table[name]
+        let entry = names.class_table[name]
+        return nil if entry.is_a?(ModuleEntry)
+        if other.is_a?(ModuleAliasEntry)
+          let written = other.decl
+          return nil if written.is_a?(Declarations::ModuleAlias)
+        end
+        decl
+      when Declarations::Interface
+        let name = Placed.full_name(space_of(around), decl.name)
+        return nil if names.interface_table[name]
+        decl
+      when Declarations::TypeAlias
+        let name = Placed.full_name(space_of(around), decl.name)
+        return nil if names.type_alias_table[name]
+        decl
+      when Declarations::Constant
+        let name = Placed.full_name(space_of(around), decl.name)
+        return nil if names.constant(name)
+        decl
+      end
+    end
+
+    # The members that are left of a class or a module that the environment has
+    private def children_of(
+      written_name :: TypeName,
+      name :: TypeName,
+      members :: frozen Array⟨item⟩,
+      around :: Around?,
+      decls :: view Array⟨Environment::declaration⟩
+    ) → frozen Array⟨item⟩
+      requires  name = full(space(around), written_name)
+      requires  written(decls->elements, decls.size) = theirs(names, name)
+      ensures   result->elements = children(names, symbols, around, written_name, members->elements)
+      decreases members, 1
+      let inside = new Around(outer: around, name: written_name)
+      let inner = inner_of(members, inside)
+      let rest = rest_of(members_of(decls), inside, members)
+      trim((inner + rest).freeze)
+    end
+
+    # The declarations that are left of those in a class or a module
+    private def inner_of(members :: frozen Array⟨item⟩, inside :: Around) → frozen Array⟨item⟩
+      ensures   result->elements = subtracted(names, symbols, inside, nested(members->elements, 0))
+      decreases members, 0
+      var kept = nil :: Kept?
+      var index = members.size
+      while index > 0
+        invariant 0 ≤ index ≤ members.size
+        invariant listed(kept) = subtracted(
+          names,
+          symbols,
+          inside,
+          nested(members->elements, index)
+        )
+        decreases index
+        let member = members.fetch(index - 1)
+        case member
+        when Declarations::Class, Declarations::Module, Declarations::Interface, Declarations::Constant, Declarations::Global, Declarations::TypeAlias, Declarations::ClassAlias, Declarations::ModuleAlias
+          let one = left_of(member, inside)
+          kept = new Kept(first: one, rest: kept) if one
+        end
+        index -= 1
+      end
+      array_of(kept)
+    end
+
+    # The members that the environment does not have, of those of a class or a module
+    private def rest_of(
+      theirs :: frozen Array⟨item⟩,
+      inside :: Around,
+      members :: frozen Array⟨item⟩
+    ) → frozen Array⟨item⟩
+      ensures result->elements = remaining(
+        symbols,
+        theirs->elements,
+        inside,
+        members->elements,
+        members.size
+      )
+      let out = new Array⟨item⟩
+      var index = 0
+      while index < members.size
+        invariant 0 ≤ index ≤ members.size
+        invariant out->elements = remaining(
+          symbols,
+          theirs->elements,
+          inside,
+          members->elements,
+          index
+        )
+        decreases members.size - index
+        let member = members.fetch(index)
+        let stay = stays?(theirs, inside, member)
+        out << member if stay
+        index += 1
+      end
+      out
+    end
+
+    # Whether a member is one that is left: not a declaration, and not one that the environment has
+    private def stays?(theirs :: frozen Array⟨item⟩, inside :: Around, member :: item) → bool
+      ensures result ⇔
+        ¬(member is Declarations::Class ∨
+          member is Declarations::Module ∨
+          member is Declarations::Interface ∨
+          member is Declarations::Constant ∨
+          member is Declarations::Global ∨
+          member is Declarations::TypeAlias ∨
+          member is Declarations::ClassAlias ∨
+          member is Declarations::ModuleAlias ∨
+          taken(symbols, theirs->elements, inside, member))
+      case member
+      when Declarations::Class, Declarations::Module, Declarations::Interface, Declarations::Constant, Declarations::Global, Declarations::TypeAlias, Declarations::ClassAlias, Declarations::ModuleAlias
+        false
+      else
+        !taken?(theirs, inside, member)
+      end
+    end
+
+    # The members of the declarations of a class or a module, but those of a file of Ruby
+    private def members_of(decls :: view Array⟨Environment::declaration⟩) → frozen Array⟨item⟩
+      ensures result->elements = written(decls->elements, decls.size)
+      var out = [] :: frozen Array⟨item⟩
+      var index = 0
+      while index < decls.size
+        invariant 0 ≤ index ≤ decls.size
+        invariant out->elements = written(decls->elements, index)
+        decreases decls.size - index
+        let decl = decls.fetch(index)
+        case decl
+        when Declarations::Class then out = (out + decl.members).freeze
+        when Declarations::Module then out = (out + decl.members).freeze
+        end
+        index += 1
+      end
+      out
+    end
+
+    # The members without the `public` and `private` that say nothing
+    private def trim(members :: view Array⟨item⟩) → fresh Array⟨item⟩
+      ensures result->elements = trimmed(members->elements, members.size)
+      let out = new Array⟨item⟩
+      var index = 0
+      while index < members.size
+        invariant 0 ≤ index ≤ members.size
+        invariant out->elements = trimmed(members->elements, index)
+        decreases members.size - index
+        let member = members.fetch(index)
+        if modifier?(member) && (index + 1 == members.size || modifier?(members.fetch(index + 1)))
+        else
+          out << member
+        end
+        index += 1
+      end
+      out
+    end
+
+    private def modifier?(member :: item) → bool
+      ensures result ⇔ modifier(member)
+      member.is_a?(Members::Public) || member.is_a?(Members::Private)
+    end
+
+    private def taken?(all :: frozen Array⟨item⟩, around :: Around?, member :: Members::t) → bool
+      ensures result ⇔ taken(symbols, all->elements, around, member)
+      case member
+      when Members::MethodDefinition then method?(all, member.name, member.kind)
+      when Members::Alias then method?(all, member.new_name, member.kind)
+      when Members::AttrReader then method?(all, member.name, member.kind)
+      when Members::AttrWriter then method?(all, symbols.writer(member.name), member.kind)
+      when Members::AttrAccessor
+        method?(all, member.name, member.kind) || method?(
+          all,
+          symbols.writer(member.name),
+          member.kind
+        )
+      when Members::InstanceVariable then variable?(all, member.name, :instance)
+      when Members::ClassInstanceVariable then variable?(all, member.name, :singleton)
+      when Members::ClassVariable then class_variable?(all, member.name)
+      when Members::Include then included?(all, candidates_of(around, member.name))
+      when Members::Extend then extended?(all, candidates_of(around, member.name))
+      when Members::Prepend then prepended?(all, candidates_of(around, member.name))
+      when Members::Public, Members::Private then false
+      end
+    end
+
+    private def candidates_of(around :: Around?, name :: TypeName) → frozen Set⟨TypeName⟩
+      ensures   result->elements = candidates(around, name)
+      decreases around
+      let first = new Set⟨TypeName⟩
+      first << name.absolute!
+      if around
+        first | candidates_of(around.outer, Placed.full_name(around.name.to_namespace, name))
+      else
+        first
+      end
+    end
+
+    private def defines?(
+      member :: item,
+      name :: Symbol,
+      kind :: Members::MethodDefinition::kind
+    ) → bool
+      ensures result ⇔ defines(symbols, member, name, kind)
+      case member
+      when Members::MethodDefinition then member.name == name && member.kind == kind
+      when Members::Alias then member.new_name == name && member.kind == kind
+      when Members::AttrReader then member.name == name && member.kind == kind
+      when Members::AttrWriter then symbols.writer(member.name) == name && member.kind == kind
+      when Members::AttrAccessor
+        (member.name == name || symbols.writer(member.name) == name) && member.kind == kind
+      else
+        false
+      end
+    end
+
+    private def method?(
+      all :: frozen Array⟨item⟩,
+      name :: Symbol,
+      kind :: Members::MethodDefinition::kind
+    ) → bool
+      ensures result ⇔ (∃ x ∈ all->elements. defines(symbols, x, name, kind))
+      var index = 0
+      while index < all.size
+        invariant 0 ≤ index ≤ all.size
+        invariant ∀ i ∈ 0...index. ¬defines(symbols, all->elements[i], name, kind)
+        decreases all.size - index
+        return true if defines?(all.fetch(index), name, kind)
+        index += 1
+      end
+      false
+    end
+
+    private def keeps?(member :: item, name :: Symbol, kind :: Members::Attribute::kind) → bool
+      ensures result ⇔ keeps(symbols, member, name, kind)
+      case member
+      when Members::InstanceVariable then member.name == name && kind == :instance
+      when Members::ClassInstanceVariable then member.name == name && kind == :singleton
+      when Members::AttrReader, Members::AttrWriter, Members::AttrAccessor
+        let variable = member.ivar_name
+        if variable.nil?
+          member.kind == kind && symbols.variable(member.name) == name
+        else
+          member.kind == kind && variable == name
+        end
+      else
+        false
+      end
+    end
+
+    private def variable?(
+      all :: frozen Array⟨item⟩,
+      name :: Symbol,
+      kind :: Members::Attribute::kind
+    ) → bool
+      ensures result ⇔ (∃ x ∈ all->elements. keeps(symbols, x, name, kind))
+      var index = 0
+      while index < all.size
+        invariant 0 ≤ index ≤ all.size
+        invariant ∀ i ∈ 0...index. ¬keeps(symbols, all->elements[i], name, kind)
+        decreases all.size - index
+        return true if keeps?(all.fetch(index), name, kind)
+        index += 1
+      end
+      false
+    end
+
+    private def class_variable?(all :: frozen Array⟨item⟩, name :: Symbol) → bool
+      ensures result ⇔ (∃ x ∈ all->elements. x is Members::ClassVariable ∧ x.name = name)
+      var index = 0
+      while index < all.size
+        invariant 0 ≤ index ≤ all.size
+        invariant ∀ i ∈ 0...index.
+          ¬(all->elements[i] is Members::ClassVariable ∧ all->elements[i].name = name)
+        decreases all.size - index
+        let member = all.fetch(index)
+        case member
+        when Members::ClassVariable then return true if member.name == name
+        end
+        index += 1
+      end
+      false
+    end
+
+    private def included?(all :: frozen Array⟨item⟩, names :: frozen Set⟨TypeName⟩) → bool
+      ensures result ⇔
+        (∃ x ∈ all->elements. x is Members::Include ∧ x.name.absolute! ∈ names->elements)
+      var index = 0
+      while index < all.size
+        invariant 0 ≤ index ≤ all.size
+        invariant ∀ i ∈ 0...index.
+          ¬(all->elements[i] is Members::Include ∧
+            all->elements[i].name.absolute! ∈ names->elements)
+        decreases all.size - index
+        let member = all.fetch(index)
+        case member
+        when Members::Include then return true if names.include?(member.name.absolute!)
+        end
+        index += 1
+      end
+      false
+    end
+
+    private def extended?(all :: frozen Array⟨item⟩, names :: frozen Set⟨TypeName⟩) → bool
+      ensures result ⇔
+        (∃ x ∈ all->elements. x is Members::Extend ∧ x.name.absolute! ∈ names->elements)
+      var index = 0
+      while index < all.size
+        invariant 0 ≤ index ≤ all.size
+        invariant ∀ i ∈ 0...index.
+          ¬(all->elements[i] is Members::Extend ∧ all->elements[i].name.absolute! ∈ names->elements)
+        decreases all.size - index
+        let member = all.fetch(index)
+        case member
+        when Members::Extend then return true if names.include?(member.name.absolute!)
+        end
+        index += 1
+      end
+      false
+    end
+
+    private def prepended?(all :: frozen Array⟨item⟩, names :: frozen Set⟨TypeName⟩) → bool
+      ensures result ⇔
+        (∃ x ∈ all->elements. x is Members::Prepend ∧ x.name.absolute! ∈ names->elements)
+      var index = 0
+      while index < all.size
+        invariant 0 ≤ index ≤ all.size
+        invariant ∀ i ∈ 0...index.
+          ¬(all->elements[i] is Members::Prepend ∧
+            all->elements[i].name.absolute! ∈ names->elements)
+        decreases all.size - index
+        let member = all.fetch(index)
+        case member
+        when Members::Prepend then return true if names.include?(member.name.absolute!)
+        end
+        index += 1
+      end
+      false
+    end
+  end
+end

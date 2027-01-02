@@ -1351,6 +1351,88 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  # What the absolute names of the files depend on, and the files that an edit of another one affects
+  def test_type_name_dependencies
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~'OUTPUT', run_port(<<~'RUBY'))
+      a.rbs: ::A ::A::B ::B
+      b.rbs: ::C ::C::Item ::Item
+      d.rbs: ::B
+      b.rbs: ::Lib::
+      changed: ::A::B ::Lib::Item ::Lib::Other
+      affected: a.rbs b.rbs
+      as the whole: true
+      records as the whole: true
+        def f: () -> ::A::B
+        def g: () -> ::Lib::Item
+      changes: ::A::B ::Lib::Item ::Lib::Other; ::A:: ::Lib::
+      a.rbs true, b.rbs true, d.rbs false
+      The dependencies of ::B are not recorded
+      ::B
+    OUTPUT
+      require "rbs"
+      require "stringio"
+
+      source = lambda do |name, content|
+        buffer = RBS::Buffer.new(name: Pathname(name), content: content)
+        RBS::Source::RBS.new(*RBS::Parser.parse_signature(buffer))
+      end
+      environment = lambda do |sources|
+        RBS::Environment.new.tap { |env| sources.each { |s| env.add_source(s) } }
+      end
+      show = ->(names) { names.map(&:to_s).sort.join(" ") }
+      written = ->(env) { env.each_rbs_source.map { |s| out = StringIO.new; RBS::Writer.new(out: out).write(s.declarations); out.string }.join }
+
+      a = source.("a.rbs", "class A\n  def f: () -> B\nend\n")
+      b = source.("b.rbs", "use Lib::*\nclass C\n  def g: () -> Item\nend\n")
+      c = source.("c.rbs", "module Lib\n  class Other\n  end\nend\nclass B\nend\n")
+      d = source.("d.rbs", "class D < ::B\nend\n")
+      old = environment.([a, b, c, d])
+      dependencies = RBS::Environment::TypeNameDependencies.new
+      resolved = old.resolve_type_names(dependencies: dependencies)
+      dependencies.type_names.each { |path, names| puts "#{path}: #{show[names]}" }
+      dependencies.namespaces.each { |path, spaces| puts "#{path}: #{show[spaces]}" }
+
+      # `Lib::Item` and `A::B` are new, and `::B` is as it was
+      c2 = source.("c.rbs", "module Lib\n  class Item\n  end\nend\nclass B\nend\nclass A::B\nend\n")
+      now = environment.([a, b, c2, d])
+      puts "changed: #{show[dependencies.changed_type_names(old, now)]}"
+      affected = dependencies.affected_paths(old, now, except: Set[Pathname("c.rbs")])
+      puts "affected: #{show[affected]}"
+
+      # The files that are not affected are as they were resolved, and the others are resolved again
+      again = [a, b, c2, d].select { |s| affected.include?(s.buffer.name) || s.equal?(c2) }
+      before = resolved.each_rbs_source.to_h { |s| [s.buffer.name, s] }
+      mixed = environment.([a, b, c2, d].map { |s| again.include?(s) ? s : before.fetch(s.buffer.name) })
+      only = Set.new.compare_by_identity.merge(again.flat_map(&:declarations))
+      updated = mixed.resolve_type_names(only: only, dependencies: dependencies)
+      whole = RBS::Environment::TypeNameDependencies.new
+      puts "as the whole: #{written[updated] == written[now.resolve_type_names(dependencies: whole)]}"
+      puts "records as the whole: #{dependencies.type_names == whole.type_names && dependencies.namespaces == whole.namespaces}"
+      puts written[updated].lines.grep(/def/)
+
+      # The port: what changes, and whether it is of what the names of a file depend on
+      unresolved = ->(env) { dependencies.resolver(env) }
+      types = ->(resolver) { (resolver.names | resolver.module_aliases.keys).freeze }
+      o, n = unresolved[old], unresolved[now]
+      changes = RBS::Resolver::Changes.between(o, types[o], n, types[n])
+      puts "changes: #{show[changes.type_names]}; #{show[changes.namespaces]}"
+      puts dependencies.files.map { |path, within| "#{path} #{within.affected?(changes)}" }.join(", ")
+
+      # A name whose dependencies are not recorded stops the program
+      uses = RBS::Environment::UseMap.new(table: RBS::Environment::UseMap::Table.new).uses
+      nothing = RBS::Resolver::Dependencies.new(type_names: Set[].freeze, namespaces: Set[].freeze)
+      scope = RBS::Resolver::Scope.new(n, uses, nil, nothing)
+      begin
+        RBS::Environment::Absolute.resolve(d.declarations[0], scope)
+      rescue RuntimeError => error
+        puts error.message
+      end
+      puts RBS::Environment::Absolute.resolve(d.declarations[0], RBS::Resolver::Scope.new(n, uses, nil, dependencies.files.fetch(Pathname("d.rbs")))).super_class.name
+    RUBY
+  end
+
   def test_ancestor_graph
     _, status = run_parfe("build")
     assert_predicate(status, :success?)
@@ -1415,6 +1497,137 @@ class RBSPortTest < Minitest::Test
       singleton = RBS::AncestorGraph::SingletonNode.new(type_name: RBS::TypeName.parse("::B"))
       puts "singleton of ::B: #{names[graph.each_ancestor(singleton)]}"
       puts names[graph.each_child(node["::M"])]
+    RUBY
+  end
+
+  # What is left of declarations without those of an environment
+  def test_subtractor
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~'OUTPUT', run_port(<<~'RUBY'))
+      class A
+        class Inner
+          def kept: () -> void
+        end
+
+        class Empty = Inner
+
+        public
+
+        def self.foo: () -> void
+
+        attr_reader size: Integer
+
+        @other: Integer
+
+        extend M
+
+        private
+
+        def last: () -> void
+      end
+
+      class New = A
+      module A = Helper
+
+      type t = Integer
+
+      $new: Integer
+      ---
+      class Inner
+        def kept: () -> void
+      end
+      ---
+      unknown decl: Integer
+      true false
+    OUTPUT
+      require "rbs"
+      require "stringio"
+
+      parse = ->(content) { RBS::Parser.parse_signature(RBS::Buffer.new(name: "a.rbs", content: content)) }
+      theirs = RBS::Environment.new
+      buffer, directives, declarations = parse.(<<~RBS)
+        class A
+          class Inner
+            def gone: () -> void
+          end
+
+          def foo: () -> void
+          alias baz foo
+          attr_accessor bar: Integer
+          attr_writer count (@size): Integer
+          @@all: Integer
+          include ::A::M
+          prepend N
+        end
+        module Helper
+        end
+        class Old = A
+        interface _Each
+        end
+        type u = Integer
+        $old: Integer
+        A::VERSION: String
+      RBS
+      theirs.add_source(RBS::Source::RBS.new(buffer, directives, declarations))
+
+      _, _, ours = parse.(<<~RBS)
+        class A
+          class Inner
+            def gone: () -> void
+            def kept: () -> void
+          end
+
+          class Empty = Inner
+
+          public
+          def foo: () -> void
+          def self.foo: () -> void
+          def baz: () -> void
+          attr_reader bar: Integer
+          attr_reader size: Integer
+          @bar: Integer
+          @size: Integer
+          @other: Integer
+          @@all: Integer
+          include M
+          extend M
+          prepend ::N
+          private
+          def bar=: (Integer) -> Integer
+          def last: () -> void
+          public
+        end
+        class Helper
+        end
+        module Helper
+        end
+        class Old = A
+        class New = A
+        module A = Helper
+        interface _Each
+        end
+        type u = Integer
+        type t = Integer
+        $old: Integer
+        $new: Integer
+        A::VERSION: String
+        Helper: Integer
+      RBS
+      written = ->(decls) { out = StringIO.new; RBS::Writer.new(out: out).write(decls); out.string }
+      subtractor = RBS::Subtractor.new(ours, theirs)
+      left = subtractor.call
+      puts written[left]
+      puts "---"
+      inner = ours[0].members.grep(RBS::AST::Declarations::Class)
+      puts written[subtractor.call(inner, context: [nil, RBS::TypeName.parse("A")])]
+      puts "---"
+      begin
+        RBS::Subtractor.new([1], theirs).call
+      rescue RuntimeError => error
+        puts error.message
+      end
+      puts "#{ours.size == 13 && !ours.frozen?} #{left.frozen?}"
     RUBY
   end
 

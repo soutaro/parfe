@@ -1,0 +1,19 @@
+# The class of the layer that the subtraction of declarations names
+extern
+  module RBS
+    class Subtractor
+      # The names that Ruby makes of the name of an attribute: the method that writes it, `foo=` of `foo`, and its
+      # instance variable, `@foo`. The proofs know only that each is of the name, and does not change.
+      class Symbols
+        model writers :: map⟨Symbol, Symbol⟩
+        model variables :: map⟨Symbol, Symbol⟩
+
+        def writer(name :: Symbol) → Symbol
+          ensures writers[name] = result
+
+        def variable(name :: Symbol) → Symbol
+          ensures variables[name] = result
+      end
+    end
+  end
+end

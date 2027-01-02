@@ -9,23 +9,9 @@ module RBS
   class Environment
     class UseMap
       class Table
-        class Children
-          include Enumerable
-
-          def each
-            return enum_for(:each) unless block_given?
-
-            children = self
-            while children
-              yield children.type_name
-              children = children.others
-            end
-          end
-        end
-
-        # The type names of each namespace as sets, which the gem has
+        # The type names of each namespace but the root, as sets, which the gem has
         def children
-          @children.transform_values(&:to_set)
+          type_names.reject { |name| name.namespace.empty? }.group_by(&:namespace).transform_values(&:to_set)
         end
       end
     end
