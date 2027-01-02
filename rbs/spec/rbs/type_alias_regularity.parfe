@@ -71,13 +71,9 @@ module RBS
       ) + aliases_in_param(f.rest_positionals) + aliases_in_params(
         f.trailing_positionals,
         f.trailing_positionals.size
-      ) + aliases_in_keywords(
-        f.required_keywords,
-        f.required_keywords->keys.size
-      ) + aliases_in_keywords(
-        f.optional_keywords,
-        f.optional_keywords->keys.size
-      ) + aliases_in_param(f.rest_keywords)
+      ) + aliases_in_keywords(f.keyword_list, f.keyword_list.size) + aliases_in_param(
+        f.rest_keywords
+      )
       decreases f, 0
 
     measure aliases_in_param(param :: Types::Function::Param?) → seq⟨Types::Alias⟩ ≜
@@ -90,15 +86,11 @@ module RBS
         else aliases_in_params(params, n - 1) + aliases_in(params->elements[n - 1].type)
       decreases params, n
 
-    measure aliases_in_keywords(params :: frozen Hash⟨Symbol, Types::Function::Param⟩, n :: Integer) → seq⟨Types::Alias⟩ ≜
-      if n ≤ 0 ∨ n > params->keys.size
+    measure aliases_in_keywords(keywords :: frozen Array⟨Types::Function::Keyword⟩, n :: Integer) → seq⟨Types::Alias⟩ ≜
+      if n ≤ 0 ∨ n > keywords.size
         then []
-        else aliases_in_keywords(params, n - 1) + aliases_in_keyword(params, params->keys[n - 1])
-      decreases params, n
-
-    measure aliases_in_keyword(params :: frozen Hash⟨Symbol, Types::Function::Param⟩, k :: Symbol) → seq⟨Types::Alias⟩ ≜
-      if k ∈ params->entries then aliases_in(params->entries[k].type) else []
-      decreases params, 0
+        else aliases_in_keywords(keywords, n - 1) + aliases_in(keywords->elements[n - 1].param.type)
+      decreases keywords, n
 
     measure aliases_in_block(block :: Types::Block?) → seq⟨Types::Alias⟩ ≜
       if block = nil

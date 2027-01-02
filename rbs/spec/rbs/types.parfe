@@ -166,20 +166,8 @@ module RBS
               f.trailing_positionals.size,
               by
             ) ∧
-            g.required_keywords->keys = f.required_keywords->keys ∧
-            substituted_keywords(
-              f.required_keywords,
-              g.required_keywords,
-              f.required_keywords->keys.size,
-              by
-            ) ∧
-            g.optional_keywords->keys = f.optional_keywords->keys ∧
-            substituted_keywords(
-              f.optional_keywords,
-              g.optional_keywords,
-              f.optional_keywords->keys.size,
-              by
-            ) ∧
+            g.keyword_list.size = f.keyword_list.size ∧
+            substituted_keywords(f.keyword_list, g.keyword_list, f.keyword_list.size, by) ∧
             substituted_param?(f.rest_keywords, g.rest_keywords, by) ∧
             substituted(f.return_type, g.return_type, by))
       decreases f, 0
@@ -202,19 +190,18 @@ module RBS
           substituted_param(ps->elements[n - 1], qs->elements[n - 1], by)
       decreases ps, n
 
-    # The same of the parameters of the first `n` keywords of `ps`, which `qs` has too
-    measure substituted_keywords(ps :: frozen Hash⟨Symbol, Function::Param⟩, qs :: frozen Hash⟨Symbol, Function::Param⟩, n :: Integer, by :: subst) → bool ≜
-      if n ≤ 0 ∨ n > ps->keys.size
+    # The same of the first `n` keywords of two functions, which have the same names
+    measure substituted_keywords(ks :: frozen Array⟨Function::Keyword⟩, ls :: frozen Array⟨Function::Keyword⟩, n :: Integer, by :: subst) → bool ≜
+      if n ≤ 0 ∨ n > ks.size ∨ n > ls.size
         then n ≤ 0
-        else substituted_keywords(ps, qs, n - 1, by) ∧
-          substituted_keyword(ps, qs, ps->keys[n - 1], by)
-      decreases ps, n
+        else substituted_keywords(ks, ls, n - 1, by) ∧
+          substituted_keyword(ks->elements[n - 1], ls->elements[n - 1], by)
+      decreases ks, n
 
-    # The same of the parameter of a keyword of `ps`, which `qs` has too
-    measure substituted_keyword(ps :: frozen Hash⟨Symbol, Function::Param⟩, qs :: frozen Hash⟨Symbol, Function::Param⟩, k :: Symbol, by :: subst) → bool ≜
-      (k ∉ ps->entries ⇒ k ∉ qs->entries) ∧
-        (k ∈ ps->entries ⇒ k ∈ qs->entries ∧ substituted_param(ps->entries[k], qs->entries[k], by))
-      decreases ps, 0
+    # Whether `l` is the keyword `k` with the types of a substitution in the type of its parameter
+    measure substituted_keyword(k :: Function::Keyword, l :: Function::Keyword, by :: subst) → bool ≜
+      l.name = k.name ∧ l.required = k.required ∧ substituted_param(k.param, l.param, by)
+      decreases k, 0
 
     # Whether `c` is the block `b` with the types of a substitution, or both are nil
     measure substituted_block(b :: Block?, c :: Block?, by :: subst) → bool ≜
@@ -717,8 +704,7 @@ module RBS
       optional_positionals :: frozen Array⟨Function::Param⟩,
       rest_positionals :: Function::Param?,
       trailing_positionals :: frozen Array⟨Function::Param⟩,
-      required_keywords :: frozen Hash⟨Symbol, Function::Param⟩,
-      optional_keywords :: frozen Hash⟨Symbol, Function::Param⟩,
+      keyword_list :: frozen Array⟨Function::Keyword⟩,
       rest_keywords :: Function::Param?,
       return_type :: t,
       forwarding :: Function::ForwardingParam?
@@ -736,6 +722,11 @@ module RBS
           blk takes self.type
 
         override def to_s → view String
+      end
+
+      # A keyword with its parameter, which a call has to give where it is required. No two keywords of a function
+      # that are both required, or both optional, have one name.
+      data Keyword(name :: Symbol, param :: Param, required :: bool)
       end
 
       # The parameters `...`
@@ -779,18 +770,35 @@ module RBS
             self.rest_positionals′ = nil ∧
             self.rest_keywords′ = nil
 
-        # The function of the parameters, which those that the builder takes after it do not change
+        # The function of the parameters, which those that the builder takes after it do not change: its keywords are
+        # the required ones and then the optional ones, each in the order that the builder was given them
         def to_function → Function
           ensures result.required_positionals->elements = required_positionals->elements
           ensures result.optional_positionals->elements = optional_positionals->elements
           ensures result.rest_positionals = rest_positionals
           ensures result.trailing_positionals->elements = trailing_positionals->elements
-          ensures result.required_keywords->entries = required_keywords->entries
-          ensures result.optional_keywords->entries = optional_keywords->entries
+          ensures result.keyword_list.size = required_keywords->keys.size + optional_keywords->keys.size
+          ensures ∀ i ∈ 0...required_keywords->keys.size.
+            let k = result.keyword_list->elements[i] in
+              k.name = required_keywords->keys[i] ∧
+              k.required ∧
+              k.param = required_keywords->entries[k.name]
+          ensures ∀ i ∈ 0...optional_keywords->keys.size.
+            let k = result.keyword_list->elements[required_keywords->keys.size + i] in
+              k.name = optional_keywords->keys[i] ∧
+              ¬k.required ∧
+              k.param = optional_keywords->entries[k.name]
           ensures result.rest_keywords = rest_keywords
           ensures result.return_type = return_type ∧ result.forwarding = nil
       end
 
+      # The parameters of the required keywords, by their names, in their order
+      def required_keywords → Hash⟨Symbol, Param⟩
+
+      # The parameters of the optional keywords, by their names, in their order
+      def optional_keywords → Hash⟨Symbol, Param⟩
+
+      # Whether the other value is a function with the same parameters and result, and the same keywords, in any order
       override def ==(other :: unknown) → bool
 
       override def eql?(other :: unknown) → bool
