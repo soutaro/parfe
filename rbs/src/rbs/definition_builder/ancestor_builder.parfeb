@@ -505,9 +505,7 @@ module RBS
         when AST::Members::Include then source.location
         when AST::Members::Extend then source.location
         when AST::Members::Prepend then source.location
-        when AST::Ruby::Members::IncludeMember then source.location
-        when AST::Ruby::Members::ExtendMember then source.location
-        when AST::Ruby::Members::PrependMember then source.location
+        when AST::Ruby::Members::MixinMember then source.location
         when AST::Declarations::Module::Self then source.location
         else
           nil

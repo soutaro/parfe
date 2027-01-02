@@ -17,9 +17,7 @@ module RBS
         | AST::Members::Include
         | AST::Members::Extend
         | AST::Members::Prepend
-        | AST::Ruby::Members::IncludeMember
-        | AST::Ruby::Members::ExtendMember
-        | AST::Ruby::Members::PrependMember
+        | AST::Ruby::Members::MixinMember
         | AST::Declarations::Module::Self
         | nil
 
