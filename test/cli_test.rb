@@ -265,20 +265,23 @@ class CLITest < Minitest::Test
     end
   end
 
-  def test_build_without_the_directory_of_the_specifications
+  # Each method of the implementations is an error then, as it has no types
+  def test_check_without_the_directory_of_the_specifications
     ::Dir.mktmpdir do |dir|
+      ::FileUtils.mkdir(::File.join(dir, "src"))
       config = ::File.join(dir, "parfe.yml")
       ::File.write(config, "spec:\n  source: specs\nbody:\n  source: src\n  output: build\n")
-      status, _, stderr = run_cli("build", config)
+      ::File.write(::File.join(dir, "src", "a.parfeb"), "module A\n  def self.twice(n)\n    n * 2\n  end\nend\n")
+      status, _, stderr = run_cli("check", config)
 
       assert_equal 1, status
-      assert_equal "#{config}: the directory of `spec`, `specs`, is not found\n", stderr
+      assert_match(/^The directory of `spec`, `specs`, is not found$/, stderr)
+      assert_match(/needs its return type/, stderr)
 
-      # That of the implementations can be written later
-      ::FileUtils.mkdir(::File.join(dir, "specs"))
-      status, = run_cli("build", config)
+      # A program without specifications does not need it
+      ::File.write(::File.join(dir, "src", "a.parfeb"), "let n = 1 + 2\n")
 
-      assert_equal 0, status
+      assert_equal [0, "No errors\n", ""], run_cli("check", config)
     end
   end
 

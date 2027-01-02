@@ -36,15 +36,9 @@ module Parfe
       unless extern_directories
         raise ::Parfe::Project::Error.new("#{path}: `extern` is a list of the names of directories")
       end
-      # Without it every method of the implementations would be reported. The directory of the implementations can be
-      # missing, as in a project whose specifications are written first.
-      specifications = ::File.expand_path(spec, root)
-      unless ::File.exist?(specifications)
-        raise ::Parfe::Project::Error.new("#{path}: the directory of `spec`, `#{spec}`, is not found")
-      end
       ::Parfe::Project.new(
         root: root,
-        spec: specifications,
+        spec: ::File.expand_path(spec, root),
         body: ::File.expand_path(body, root),
         output: ::File.expand_path(output, root),
         extern: extern_directories.map { |directory| ::File.expand_path(directory, root) },
