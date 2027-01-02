@@ -536,6 +536,13 @@ module Parfe
           if numbers && numbers.size > 0
             return ::Parfe::TypeChecker::SMT.number(numbers.size == 1 ? -numbers.fetch(0) : numbers.drop(1).inject(numbers.fetch(0)) { |difference, value| difference - value })
           end
+        when "div".freeze, "mod".freeze
+          # As Ruby divides, and as SMT-LIB does by a number that is positive
+          if numbers && numbers.size == 2 && numbers.fetch(1) > 0
+            left = numbers.fetch(0)
+            right = numbers.fetch(1)
+            return ::Parfe::TypeChecker::SMT.number(subject.function == "div".freeze ? left / right : left % right)
+          end
         when "<".freeze, "<=".freeze, ">".freeze, ">=".freeze
           if numbers && numbers.size == 2
             left = numbers.fetch(0)
@@ -597,6 +604,11 @@ module Parfe
           inner = arguments.fetch(0)
           if inner.is_a?(::Parfe::TypeChecker::SMT::Characters)
             return ::Parfe::TypeChecker::SMT.number(inner.value.size)
+          end
+        when "str.to_code".freeze
+          inner = arguments.fetch(0)
+          if inner.is_a?(::Parfe::TypeChecker::SMT::Characters)
+            return ::Parfe::TypeChecker::SMT.number(inner.value.size == 1 ? inner.value.ord : -1)
           end
         when "str.at".freeze
           inner = arguments.fetch(0)

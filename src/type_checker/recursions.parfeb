@@ -536,6 +536,13 @@ module Parfe
           if numbers && numbers.size > 0
             return SMT.number(numbers.size == 1 ? -numbers.fetch(0) : numbers.drop(1).inject(numbers.fetch(0)) { |difference, value| difference - value })
           end
+        when "div", "mod"
+          # As Ruby divides, and as SMT-LIB does by a number that is positive
+          if numbers && numbers.size == 2 && numbers.fetch(1) > 0
+            let left = numbers.fetch(0)
+            let right = numbers.fetch(1)
+            return SMT.number(subject.function == "div" ? left / right : left % right)
+          end
         when "<", "<=", ">", ">="
           if numbers && numbers.size == 2
             let left = numbers.fetch(0)
@@ -597,6 +604,11 @@ module Parfe
           let inner = arguments.fetch(0)
           if inner.is_a?(SMT::Characters)
             return SMT.number(inner.value.size)
+          end
+        when "str.to_code"
+          let inner = arguments.fetch(0)
+          if inner.is_a?(SMT::Characters)
+            return SMT.number(inner.value.size == 1 ? inner.value.ord : -1)
           end
         when "str.at"
           let inner = arguments.fetch(0)

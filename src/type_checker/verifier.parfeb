@@ -3103,8 +3103,8 @@ module Parfe
       end
 
       # `t.size`, and the parts of a text, which are texts: `t[i]`, the character at `i`, or `""` where `i` is not
-      # within the size, and the first and the last characters, `t.first(n)` and `t.last(n)` of an `n` that is not
-      # negative
+      # within the size, the first and the last characters, `t.first(n)` and `t.last(n)` of an `n` that is not
+      # negative, and the number of the first character, `t.ord`
       private def text_call(node :: AST::Spec::Call, object :: Bound, scope :: SpecScope, labels :: Shared::Table⟨frozen String, SMT::term⟩) → Bound?
         modifies self
         @ghost_reads += 1
@@ -3117,6 +3117,14 @@ module Parfe
             return nil
           end
           new Bound(term: SMT.integer(size), type: new Types::ClassInstance(name: [:Integer], arguments: []))
+        when :ord
+          unless node.arguments.empty?
+            error("`ord` of a text takes no arguments", node.name_location)
+            return nil
+          end
+          # The number of the first character, or -1 of an empty text
+          let first = SMT.apply("str.at", [characters, SMT.number(0)])
+          new Bound(term: SMT.integer(SMT.apply("str.to_code", [first])), type: new Types::ClassInstance(name: [:Integer], arguments: []))
         when :[]
           let index = node.arguments[0]
           let position = index ? number(index, scope, labels) : nil
@@ -3139,7 +3147,7 @@ module Parfe
           let start = node.name == :first ? SMT.number(0) : SMT.condition(SMT.apply(">=", [rest, SMT.number(0)]), rest, SMT.number(0))
           new Bound(term: SMT.text(SMT.apply("str.substr", [characters, start, count])), type: text_type)
         else
-          error("`#{node.name}` is not of a text, which has `size`, `[i]`, `first(n)`, and `last(n)`", node.name_location)
+          error("`#{node.name}` is not of a text, which has `size`, `[i]`, `first(n)`, `last(n)`, and `ord`", node.name_location)
           nil
         end
       end

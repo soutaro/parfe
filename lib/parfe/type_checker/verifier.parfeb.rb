@@ -3103,8 +3103,8 @@ module Parfe
       end
 
       # `t.size`, and the parts of a text, which are texts: `t[i]`, the character at `i`, or `""` where `i` is not
-      # within the size, and the first and the last characters, `t.first(n)` and `t.last(n)` of an `n` that is not
-      # negative
+      # within the size, the first and the last characters, `t.first(n)` and `t.last(n)` of an `n` that is not
+      # negative, and the number of the first character, `t.ord`
       private def text_call(node, object, scope, labels)
 
         @ghost_reads += 1
@@ -3117,6 +3117,14 @@ module Parfe
             return nil
           end
           ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.integer(size), type: ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Integer].freeze, arguments: [].freeze))
+        when :ord
+          unless node.arguments.empty?
+            error("`ord` of a text takes no arguments".freeze, node.name_location)
+            return nil
+          end
+          # The number of the first character, or -1 of an empty text
+          first = ::Parfe::TypeChecker::SMT.apply("str.at".freeze, [characters, ::Parfe::TypeChecker::SMT.number(0)].freeze)
+          ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.integer(::Parfe::TypeChecker::SMT.apply("str.to_code".freeze, [first].freeze)), type: ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Integer].freeze, arguments: [].freeze))
         when :[]
           index = node.arguments[0]
           position = index ? number(index, scope, labels) : nil
@@ -3139,7 +3147,7 @@ module Parfe
           start = node.name == :first ? ::Parfe::TypeChecker::SMT.number(0) : ::Parfe::TypeChecker::SMT.condition(::Parfe::TypeChecker::SMT.apply(">=".freeze, [rest, ::Parfe::TypeChecker::SMT.number(0)].freeze), rest, ::Parfe::TypeChecker::SMT.number(0))
           ::Parfe::TypeChecker::Bound.new(term: ::Parfe::TypeChecker::SMT.text(::Parfe::TypeChecker::SMT.apply("str.substr".freeze, [characters, start, count].freeze)), type: text_type)
         else
-          error("`#{node.name}` is not of a text, which has `size`, `[i]`, `first(n)`, and `last(n)`", node.name_location)
+          error("`#{node.name}` is not of a text, which has `size`, `[i]`, `first(n)`, `last(n)`, and `ord`", node.name_location)
           nil
         end
       end

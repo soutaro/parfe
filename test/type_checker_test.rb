@@ -23619,6 +23619,34 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # `t.ord`, the number of the first character, and -1 of a text without one
+  def test_numbers_of_characters
+    assert_errors([], <<~'PARFE')
+      measure sum(t :: text) → Integer ≜
+        if t.size = 0 then 0 else (sum(t.first(t.size - 1)) + t[t.size - 1].ord) % 256 / 2
+        decreases t.size
+
+      lemma ord_of_literals: "a".ord = 97 ∧ "ab".ord = 97 ∧ "".ord = -1 ∧ "\n".ord = 10
+      end
+      lemma ord_of_a_character: ∀ t :: text. t.size > 0 ⇒ t.ord ≥ 0 ∧ t.ord = t[0].ord
+      end
+      lemma ord_computed: sum("ab") = 73
+      end
+    PARFE
+    assert_errors(
+      [
+        "1:34: `ord` of a text takes no arguments",
+        "3:6: the proof of `wrong` does not show `\"a\".ord = 98`, when \"a\".ord = 97"
+      ],
+      <<~'PARFE'
+        lemma arguments: ∀ t :: text. t.ord(1) = 1
+        end
+        lemma wrong: "a".ord = 98
+        end
+      PARFE
+    )
+  end
+
   def test_texts_that_are_not_written
     assert_errors(
       [
@@ -23627,7 +23655,7 @@ class TypeCheckerTest < Minitest::Test
         "6:12: `memo` is `String`, which is not a text: write `memo->text`",
         "7:33: `n` is `Integer`, which is not a text: write `n.to_s`",
         "8:31: `n + 1` is `Integer`, which is not a text: write `(n + 1).to_s`",
-        "9:22: `upcase` is not of a text, which has `size`, `[i]`, `first(n)`, and `last(n)`",
+        "9:22: `upcase` is not of a text, which has `size`, `[i]`, `first(n)`, `last(n)`, and `ord`",
         "10:22: `size` of a text takes no arguments",
         "11:11: `memo->text` is `text`, which is not an integer",
         "11:24: `\"b\"` is `text`, which is not an integer",
