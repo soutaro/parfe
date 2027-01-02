@@ -1,0 +1,18 @@
+# The class of the layer that the order of the members names
+extern
+  module RBS
+    class Sorter
+      # The order of the names of the members, as texts, which the specifications do not say. The proofs know only that
+      # whether a member is after another is of the two, and does not change.
+      class ByName
+        model order :: set⟨Sorter::later⟩
+
+        def initialize → void
+
+        # Whether the name of `member` is after that of `other`
+        def after?(member :: Sorter::item, other :: Sorter::item) → bool
+          ensures result ⇔ Sorter::later(member, other) ∈ order
+      end
+    end
+  end
+end
