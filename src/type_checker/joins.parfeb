@@ -13,10 +13,10 @@ module Parfe
     class Joins
       # The sequences joined that a value is equal to in the assertions, `(= v (v.seq (seq.++ s t)))`, by the value
       let @joined :: own Hash⟨SMT::term, own Array⟨SMT::Apply⟩⟩
-      # The elements of the assertions, and those that are written, by their texts
-      let @elements :: own Hash⟨frozen String, SMT::Apply⟩
+      # The elements of the assertions, and those that are written
+      let @elements :: own Hash⟨SMT::Apply, bool⟩
       let @visited :: own Hash⟨SMT::term, bool⟩
-      let @origins :: own Array⟨[frozen String, frozen String]⟩
+      let @origins :: own Array⟨[SMT::term, SMT::term]⟩
 
       ROUNDS = 2 :: Integer
 
@@ -30,8 +30,8 @@ module Parfe
         @origins = new Array()
       end
 
-      # The elements `(seq.nth s i)` that were written for others, as pairs of the two terms in SMT-LIB: the new one and
-      # the one it is written for
+      # The elements `(seq.nth s i)` that were written for others, as pairs of the two terms: the new one and the one it is
+      # written for
       attr_reader :origins
 
       # What the elements of the assertions are, of the sequences that are written as others joined
@@ -39,7 +39,7 @@ module Parfe
         modifies @elements, @origins, @visited, @joined
         assertions.dup.freeze.each { |assertion| collect(assertion) }
         let facts = new Array⟨SMT::term⟩()
-        var pending = @elements.values.freeze :: frozen Array⟨SMT::Apply⟩
+        var pending = @elements.keys.freeze :: frozen Array⟨SMT::Apply⟩
         var round = 0
         let rounds = ROUNDS
         while !pending.empty? && round < rounds
@@ -50,12 +50,11 @@ module Parfe
           found.each do |part|
             let written = part.element
             if written && @elements.size < LIMIT
-              let key = written.to_s.freeze
-              unless @elements.key?(key)
-                @elements[key] = written
+              unless @elements.key?(written)
+                @elements[written] = true
                 added << written
               end
-              @origins << [key, part.origin]
+              @origins << [written, part.origin]
             end
           end
           pending = added.dup.freeze
@@ -65,8 +64,8 @@ module Parfe
       end
 
       # What an element is of one of the sequences joined, with the element of it, which is nil of a sequence that is
-      # written with the value of its element, and the text of the element that the fact is of
-      data Part(fact :: SMT::term, element :: SMT::Apply?, origin :: frozen String)
+      # written with the value of its element, and the element that the fact is of
+      data Part(fact :: SMT::term, element :: SMT::Apply?, origin :: SMT::Apply)
       end
 
       private def parts(element :: SMT::Apply) → fresh Array⟨Part⟩
@@ -89,18 +88,17 @@ module Parfe
       private def parts_of(element :: SMT::Apply, index :: SMT::term, written :: SMT::Apply, condition :: SMT::term) → fresh Array⟨Part⟩
         let parts = new Array⟨Part⟩()
         let sizes = new Array⟨SMT::term⟩()
-        let origin = element.to_s.freeze
         written.arguments.each do |sequence|
           let place = sizes.empty? ? index : SMT.apply("-", [index] + sizes)
           if sequence.is_a?(SMT::Apply) && sequence.function == "seq.unit"
             let fact = SMT.implication(SMT.conjunction([condition, SMT.equality(place, SMT.number(0))]), SMT.equality(element, sequence.arguments.fetch(0)))
-            parts << new Part(fact: fact, element: nil, origin: origin)
+            parts << new Part(fact: fact, element: nil, origin: element)
             sizes << SMT.number(1)
           else
             let size = SMT.apply("seq.len", [sequence])
             let part = SMT.apply("seq.nth", [sequence, place])
             let within = SMT.conjunction([condition, SMT.apply("<=", [SMT.number(0), place]), SMT.apply("<", [place, size])])
-            parts << new Part(fact: SMT.implication(within, SMT.equality(element, part)), element: part, origin: origin)
+            parts << new Part(fact: SMT.implication(within, SMT.equality(element, part)), element: part, origin: element)
             sizes << size
           end
         end
@@ -118,7 +116,7 @@ module Parfe
         end
         @visited[subject] = true
         if subject.function == "seq.nth" && @elements.size < LIMIT
-          @elements[subject.to_s.freeze] = subject
+          @elements[subject] = true
         elsif subject.function == "="
           keep_joined(subject.arguments[0], subject.arguments[1])
           keep_joined(subject.arguments[1], subject.arguments[0])
