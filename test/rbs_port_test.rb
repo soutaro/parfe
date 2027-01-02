@@ -1500,6 +1500,137 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  # What is left of declarations without those of an environment
+  def test_subtractor
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~'OUTPUT', run_port(<<~'RUBY'))
+      class A
+        class Inner
+          def kept: () -> void
+        end
+
+        class Empty = Inner
+
+        public
+
+        def self.foo: () -> void
+
+        attr_reader size: Integer
+
+        @other: Integer
+
+        extend M
+
+        private
+
+        def last: () -> void
+      end
+
+      class New = A
+      module A = Helper
+
+      type t = Integer
+
+      $new: Integer
+      ---
+      class Inner
+        def kept: () -> void
+      end
+      ---
+      unknown decl: Integer
+      true false
+    OUTPUT
+      require "rbs"
+      require "stringio"
+
+      parse = ->(content) { RBS::Parser.parse_signature(RBS::Buffer.new(name: "a.rbs", content: content)) }
+      theirs = RBS::Environment.new
+      buffer, directives, declarations = parse.(<<~RBS)
+        class A
+          class Inner
+            def gone: () -> void
+          end
+
+          def foo: () -> void
+          alias baz foo
+          attr_accessor bar: Integer
+          attr_writer count (@size): Integer
+          @@all: Integer
+          include ::A::M
+          prepend N
+        end
+        module Helper
+        end
+        class Old = A
+        interface _Each
+        end
+        type u = Integer
+        $old: Integer
+        A::VERSION: String
+      RBS
+      theirs.add_source(RBS::Source::RBS.new(buffer, directives, declarations))
+
+      _, _, ours = parse.(<<~RBS)
+        class A
+          class Inner
+            def gone: () -> void
+            def kept: () -> void
+          end
+
+          class Empty = Inner
+
+          public
+          def foo: () -> void
+          def self.foo: () -> void
+          def baz: () -> void
+          attr_reader bar: Integer
+          attr_reader size: Integer
+          @bar: Integer
+          @size: Integer
+          @other: Integer
+          @@all: Integer
+          include M
+          extend M
+          prepend ::N
+          private
+          def bar=: (Integer) -> Integer
+          def last: () -> void
+          public
+        end
+        class Helper
+        end
+        module Helper
+        end
+        class Old = A
+        class New = A
+        module A = Helper
+        interface _Each
+        end
+        type u = Integer
+        type t = Integer
+        $old: Integer
+        $new: Integer
+        A::VERSION: String
+        Helper: Integer
+      RBS
+      written = ->(decls) { out = StringIO.new; RBS::Writer.new(out: out).write(decls); out.string }
+      subtractor = RBS::Subtractor.new(ours, theirs)
+      left = subtractor.call
+      puts written[left]
+      puts "---"
+      inner = ours[0].members.grep(RBS::AST::Declarations::Class)
+      puts written[subtractor.call(inner, context: [nil, RBS::TypeName.parse("A")])]
+      puts "---"
+      begin
+        RBS::Subtractor.new([1], theirs).call
+      rescue RuntimeError => error
+        puts error.message
+      end
+      puts "#{ours.size == 13 && !ours.frozen?} #{left.frozen?}"
+    RUBY
+  end
+
   private
 
   def run_parfe(command)

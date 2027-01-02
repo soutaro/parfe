@@ -1,0 +1,253 @@
+# shareable_constant_value: literal
+
+module RBS
+  # What is left of declarations when those that an environment has are taken away, as `rbs subtract` does: a
+  # declaration that the environment has is not left, and of a class or a module that it has, the members that it does
+  # not have are
+  class Subtractor
+    import AST::{Declarations, Members}
+    import Environment::{Names, ClassEntry, ModuleEntry, ClassAliasEntry, ModuleAliasEntry}
+    import Environment::Placed::full
+
+    # A member of a class or a module, or a declaration in one
+    type item = Declarations::Class::member
+
+    # The classes and the modules that a declaration is written in, by their names as they are written
+    data Around(outer :: Around?, name :: TypeName)
+    end
+
+    # The namespace of what is written in the classes and the modules
+    measure space(around :: Around?) → Namespace ≜
+      if around = nil
+        then Namespace(nil, nil, true)
+        else full(space(around.outer), around.name).to_namespace
+      decreases around
+
+    # The names that a name can be of, from the root: the name itself, and the name in each of the classes and the
+    # modules around it. A mixin is taken to be one of the environment where the name of that is one of them.
+    measure candidates(around :: Around?, name :: TypeName) → set⟨TypeName⟩ ≜
+      {name.absolute!} ∪ (if around = nil
+        then ∅
+        else candidates(around.outer, full(around.name.to_namespace, name)))
+      decreases around
+
+    # The members of the first `n` declarations of a class or a module, but those of a file of Ruby
+    measure written(decls :: seq⟨Environment::declaration⟩, n :: Integer) → seq⟨item⟩ ≜
+      if n ≤ 0 ∨ n > decls.size
+        then []
+        else let decl = decls[n - 1] in
+          written(decls, n - 1) + (if decl is Declarations::Class
+            then decl.members->elements
+            else []) + (if decl is Declarations::Module then decl.members->elements else [])
+      decreases n
+
+    # The members of the declarations of a class or a module of an environment
+    measure members_of(entry :: view ClassEntry | view ModuleEntry | nil) → seq⟨item⟩ ≜
+      if entry is ClassEntry
+        then written(entry->decls, entry->decls.size)
+        else if entry is ModuleEntry then written(entry->decls, entry->decls.size) else []
+
+    # The members that the environment has of a class or a module
+    measure theirs(names :: Names, owner :: TypeName) → seq⟨item⟩ ≜
+      members_of(names->classes[owner])
+
+    # Whether a member defines the method of a name
+    measure defines(symbols :: Symbols, m :: item, name :: Symbol?, kind :: Members::MethodDefinition::kind) → bool ≜
+      if m is Members::MethodDefinition
+        then m.name = name ∧ m.kind = kind
+        else if m is Members::Alias
+          then m.new_name = name ∧ m.kind = kind
+          else if m is Members::AttrReader
+            then m.name = name ∧ m.kind = kind
+            else if m is Members::AttrWriter
+              then symbols->writers[m.name] = name ∧ m.kind = kind
+              else if m is Members::AttrAccessor
+                then (m.name = name ∨ symbols->writers[m.name] = name) ∧ m.kind = kind
+                else false
+
+    # Whether a member declares the instance variable of a name, of the objects or of the class: an attribute declares
+    # the one that it says, or that of its name
+    measure keeps(symbols :: Symbols, m :: item, name :: Symbol, kind :: Members::Attribute::kind) → bool ≜
+      if m is Members::InstanceVariable
+        then m.name = name ∧ kind = :instance
+        else if m is Members::ClassInstanceVariable
+          then m.name = name ∧ kind = :singleton
+          else if m is Members::AttrReader ∨ m is Members::AttrWriter ∨ m is Members::AttrAccessor
+            then m.kind = kind ∧
+              (if m.ivar_name = nil then symbols->variables[m.name] = name else m.ivar_name = name)
+            else false
+
+    # Whether the environment has what a member defines, in the members `all` of its class or module: a method of its
+    # name and kind, by `def`, `alias`, or an attribute, an instance variable or a class variable of its name, or a
+    # mixin of the same kind whose name can be its name. An `attr_accessor` is one that it has where it has either of
+    # its methods. `public` and `private` are not.
+    least predicate taken(symbols :: Symbols, all :: seq⟨item⟩, around :: Around?, m :: item)
+      | m is Members::MethodDefinition ∧ (∃ x ∈ all. defines(symbols, x, m.name, m.kind)) ⟹
+        taken(symbols, all, around, m)
+      | m is Members::Alias ∧ (∃ x ∈ all. defines(symbols, x, m.new_name, m.kind)) ⟹
+        taken(symbols, all, around, m)
+      | m is Members::AttrReader ∧ (∃ x ∈ all. defines(symbols, x, m.name, m.kind)) ⟹
+        taken(symbols, all, around, m)
+      | m is Members::AttrWriter ∧
+          (∃ x ∈ all. defines(symbols, x, symbols->writers[m.name], m.kind)) ⟹
+        taken(symbols, all, around, m)
+      | m is Members::AttrAccessor ∧ (∃ x ∈ all. defines(symbols, x, m.name, m.kind)) ⟹
+        taken(symbols, all, around, m)
+      | m is Members::AttrAccessor ∧
+          (∃ x ∈ all. defines(symbols, x, symbols->writers[m.name], m.kind)) ⟹
+        taken(symbols, all, around, m)
+      | m is Members::InstanceVariable ∧ (∃ x ∈ all. keeps(symbols, x, m.name, :instance)) ⟹
+        taken(symbols, all, around, m)
+      | m is Members::ClassInstanceVariable ∧ (∃ x ∈ all. keeps(symbols, x, m.name, :singleton)) ⟹
+        taken(symbols, all, around, m)
+      | m is Members::ClassVariable ∧ (∃ x ∈ all. x is Members::ClassVariable ∧ x.name = m.name) ⟹
+        taken(symbols, all, around, m)
+      | m is Members::Include ∧
+          (∃ x ∈ all. x is Members::Include ∧ x.name.absolute! ∈ candidates(around, m.name)) ⟹
+        taken(symbols, all, around, m)
+      | m is Members::Extend ∧
+          (∃ x ∈ all. x is Members::Extend ∧ x.name.absolute! ∈ candidates(around, m.name)) ⟹
+        taken(symbols, all, around, m)
+      | m is Members::Prepend ∧
+          (∃ x ∈ all. x is Members::Prepend ∧ x.name.absolute! ∈ candidates(around, m.name)) ⟹
+        taken(symbols, all, around, m)
+
+    # The declarations of the members from the `n`th: a member is of `Members::Base`, and a declaration is not
+    measure nested(members :: seq⟨item⟩, n :: Integer) → seq⟨Declarations::t⟩ ≜
+      if n < 0 ∨ n ≥ members.size
+        then []
+        else let m = members[n] in (if m is Members::Base then [] else [m]) + nested(members, n + 1)
+      decreases members.size - n
+
+    # Those of the first `n` of the members that are not declarations, and that the environment does not have
+    measure remaining(symbols :: Symbols, all :: seq⟨item⟩, around :: Around?, members :: seq⟨item⟩, n :: Integer) → seq⟨item⟩ ≜
+      if n ≤ 0 ∨ n > members.size
+        then []
+        else let m = members[n - 1] in
+          remaining(symbols, all, around, members, n - 1) + (if m is Declarations::Base ∨
+            taken(symbols, all, around, m)
+            then []
+            else [m])
+      decreases n
+
+    measure modifier(m :: item) → bool ≜ m is Members::Public ∨ m is Members::Private
+
+    # The first `n` of the members without the `public` and `private` that say nothing: one is left where a member that
+    # is not one of them is right after it
+    measure trimmed(members :: seq⟨item⟩, n :: Integer) → seq⟨item⟩ ≜
+      if n ≤ 0 ∨ n > members.size
+        then []
+        else trimmed(members, n - 1) + (if modifier(members[n - 1]) ∧
+          (n = members.size ∨ modifier(members[n]))
+          then []
+          else [members[n - 1]])
+      decreases n
+
+    # Whether the environment has the class or the module of a declaration of one, so that its members are compared
+    measure opened(names :: Names, around :: Around?, d :: Declarations::t) → bool ≜
+      d is Declarations::Class ∧ names->classes[full(space(around), d.name)] is ClassEntry ∨
+        d is Declarations::Module ∧ names->classes[full(space(around), d.name)] is ModuleEntry
+
+    # Whether an entry is of an alias of a class, or of a module, that a file of RBS declares: the gem does not count
+    # one of a file of Ruby
+    measure class_alias(entry :: view ClassAliasEntry | view ModuleAliasEntry | nil) → bool ≜
+      entry is ClassAliasEntry ∧ entry->decl is Declarations::ClassAlias
+
+    measure module_alias(entry :: view ClassAliasEntry | view ModuleAliasEntry | nil) → bool ≜
+      entry is ModuleAliasEntry ∧ entry->decl is Declarations::ModuleAlias
+
+    # Whether the environment has what a declaration declares: a constant, as a class, a module, and an alias of one
+    # are too, an interface, a global variable, or a type alias of its name, and of an alias of a class or of a module
+    # an alias of one or the one itself. A class or a module is one that it has where it has a constant of its name
+    # that is not a class, or a module.
+    measure declared(names :: Names, around :: Around?, d :: Declarations::t) → bool ≜
+      if d is Declarations::Global
+        then d.name ∈ names->globals
+        else if d is Declarations::ClassAlias
+          then let name = full(space(around), d.new_name) in
+            class_alias(names->aliases[name]) ∨ names->classes[name] is ClassEntry
+          else if d is Declarations::ModuleAlias
+            then let name = full(space(around), d.new_name) in
+              module_alias(names->aliases[name]) ∨ names->classes[name] is ModuleEntry
+            else let name = full(space(around), d.name) in
+              if d is Declarations::Interface
+                then name ∈ names->interfaces
+                else if d is Declarations::TypeAlias
+                  then name ∈ names->type_aliases
+                  else names.constant(name) ≠ nil
+
+    # What is left of declarations that are written in the classes and the modules `around`
+    least function subtracted(names :: Names, symbols :: Symbols, around :: Around?, ds :: seq⟨Declarations::t⟩) → seq⟨Declarations::t⟩?
+      | subtracted(names, symbols, around, []) = []
+      | subtracted(names, symbols, around, [d] + ds) = left(names, symbols, around, d) + subtracted(
+        names,
+        symbols,
+        around,
+        ds
+      )
+
+    # What is left of a declaration: nothing of one that the environment has, and the declaration of one that it does
+    # not have. Of a class or a module that it has, it is the class or the module with the members that are left, or
+    # nothing where none is.
+    least function left(names :: Names, symbols :: Symbols, around :: Around?, d :: Declarations::t) → seq⟨Declarations::t⟩?
+      | ¬opened(names, around, d) ∧ declared(names, around, d) ⟹
+        left(names, symbols, around, d) = []
+      | ¬opened(names, around, d) ∧ ¬declared(names, around, d) ⟹
+        left(names, symbols, around, d) = [d]
+      | opened(
+          names,
+          around,
+          Declarations::Class(name, params, super_class, members, annotations, loc, comment)
+        ) ∧
+          children(names, symbols, around, name, members->elements) = rest ⟹
+        left(
+          names,
+          symbols,
+          around,
+          Declarations::Class(name, params, super_class, members, annotations, loc, comment)
+        ) = (if rest = []
+          then []
+          else [Declarations::Class(name, params, super_class, rest, annotations, loc, comment)])
+      | opened(
+          names,
+          around,
+          Declarations::Module(name, params, members, self_types, annotations, loc, comment)
+        ) ∧
+          children(names, symbols, around, name, members->elements) = rest ⟹
+        left(
+          names,
+          symbols,
+          around,
+          Declarations::Module(name, params, members, self_types, annotations, loc, comment)
+        ) = (if rest = []
+          then []
+          else [Declarations::Module(name, params, rest, self_types, annotations, loc, comment)])
+
+    # The members that are left of a class or a module that the environment has: what is left of the declarations in
+    # it, and then its other members that the environment does not have
+    least function children(names :: Names, symbols :: Symbols, around :: Around?, name :: TypeName, members :: seq⟨item⟩) → seq⟨item⟩?
+      | subtracted(names, symbols, Around(around, name), nested(members, 0)) = inner ⟹
+        children(names, symbols, around, name, members) = (let all = inner + remaining(
+            symbols,
+            theirs(names, full(space(around), name)),
+            Around(around, name),
+            members,
+            members.size
+          ) in
+          trimmed(all, all.size))
+
+    def names → Names
+
+    def symbols → Symbols
+
+    def initialize(names :: Names, symbols :: Symbols) → void
+      ensures self.names′ = names ∧ self.symbols′ = symbols
+
+    # What is left of the declarations, which are written in the classes and the modules `around`
+    def subtract(
+      decls :: frozen Array⟨Declarations::t⟩,
+      around :: Around?
+    ) → frozen Array⟨Declarations::t⟩
+      ensures result->elements = subtracted(names, symbols, around, decls->elements)
+  end
+end
