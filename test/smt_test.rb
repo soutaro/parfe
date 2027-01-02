@@ -52,6 +52,29 @@ class SMTTest < Minitest::Test
     end
   end
 
+  # Two terms that are made apart are the same where they are written the same, and are compared, hashed, and read by
+  # their applications, each once, where the places of them are too many to walk
+  def test_shared_terms
+    smt = ::Parfe::TypeChecker::SMT
+    deep = ->(name) { 200.times.inject(smt.apply("f", [smt.named(name)])) { |term, _| smt.apply("g", [term, term]) } }
+    Timeout.timeout(20) do
+      first = deep.("x")
+      assert first == deep.("x")
+      assert first.eql?(deep.("x"))
+      refute first == deep.("y")
+      assert_equal 1, { first => true, deep.("x") => true }.size
+      refute smt.bound?(first)
+      assert smt.bound?(deep.("?x"))
+      origins = []
+      assert smt.substitute(deep.("?x"), "?x", smt.named("x"), origins) == first
+      assert_same first, smt.substitute(first, "?x", smt.named("y"), origins)
+      survey = smt::Survey.new
+      survey.add(first)
+      assert_equal 201, survey.applications.size
+      assert_equal 199, smt.shared_text(first).scan("(let ").size
+    end
+  end
+
   # Z3 reads each name as one symbol, and writes it as it is written here
   def test_names
     names = (0..127).map { |byte| "n#{byte.chr}" } + (0..127).map { |byte| "#{byte.chr}.1" } + ["é", "日本語", "v.:😀", "a|b", "a%7Cb", "\\|", "|\\"]

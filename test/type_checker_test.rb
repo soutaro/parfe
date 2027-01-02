@@ -14663,6 +14663,38 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A measure reads its argument in several places, so the text of a call in a call, and the places of its terms, double
+  # at each level or more: the terms are read by the objects, each once
+  def test_measures_of_measures
+    levels = 20
+    call = levels.times.inject("n") { |inner, _| "bounced(#{inner})" }
+    steps = levels.times.map { |level| "let v#{level} = bounce(#{level == 0 ? "n" : "v#{level - 1}"})" }
+    source = ->(formula) do
+      <<~PARFE
+        module Chain
+          measure bounced(n :: Integer) → Integer ≜ if n > 10 then n - 3 else n + n + 1
+
+          def self.bounce(n :: Integer) → Integer
+            ensures result = bounced(n)
+            n > 10 ? n - 3 : n + n + 1
+          end
+
+          def self.run(n :: Integer) → Integer
+            ensures #{formula}
+            #{steps.join("\n    ")}
+            v#{levels - 1}
+          end
+        end
+      PARFE
+    end
+    Timeout.timeout(60) do
+      assert_empty check(source.("result = #{call}"))
+      messages = check(source.("result = #{call} + 1"))
+      assert_equal 1, messages.size, messages.join("\n")
+      assert_includes messages[0], "does not hold"
+    end
+  end
+
   def test_measures_that_call_each_other
     assert_errors(
       [

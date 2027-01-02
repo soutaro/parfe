@@ -28,7 +28,7 @@ module Parfe
     # measure is of a call that the terms of the calls do not reach in `ROUNDS`, or that a sum or a comprehension of the
     # query writes for an element, after this.
     class Recursions
-      let @groups :: own Hash⟨frozen String, frozen Hash⟨frozen Array⟨Symbol⟩, frozen String⟩⟩
+      let @groups :: own Hash⟨frozen Array⟨Template⟩, frozen Hash⟨frozen Array⟨Symbol⟩, frozen String⟩⟩
       let @functions :: own Hash⟨frozen String, Function⟩
 
       ROUNDS = 2 :: Integer
@@ -72,32 +72,37 @@ module Parfe
       end
 
       # The assertions with what the functions are of their calls, and the elements `(seq.nth s i)` that were written
-      # for the ones of the terms, as pairs of the two terms in SMT-LIB: the new one and the one it is written for.
-      # `defined` has the calls whose terms are written, by their texts, `whole` is whether no call is left without its
+      # for the ones of the terms, as pairs of the two terms: the new one and the one it is written for. `defined` has
+      # the calls whose terms are written, `whole` is whether no call is left without its
       # term because of the rounds, and `left` is whether the assertions have calls that the goal does not have, which
       # are left without their terms.
       data Expanded(
         assertions :: frozen Array⟨SMT::term⟩,
-        origins :: frozen Array⟨[frozen String, frozen String]⟩,
-        defined :: frozen Hash⟨frozen String, bool⟩,
+        origins :: frozen Array⟨[SMT::term, SMT::term]⟩,
+        defined :: frozen Hash⟨SMT::Apply, bool⟩,
         whole :: bool,
         left :: bool
       )
       end
 
-      # What `unfold` writes of a term: the facts, the calls whose terms they have, by their texts, and the elements
-      # that they write, as `Expanded` has them
+      # A term with the arguments for the parameters, with the elements `(seq.nth s i)` that are written so, as
+      # `SMT.substitute` gives them
+      data Substituted(term :: SMT::term, origins :: frozen Array⟨[SMT::term, SMT::term]⟩)
+      end
+
+      # What `unfold` writes of a term: the facts, the calls whose terms they have, and the elements that they
+      # write, as `Expanded` has them
       data Unfolded(
         facts :: frozen Array⟨SMT::term⟩,
-        defined :: frozen Array⟨frozen String⟩,
-        origins :: frozen Array⟨[frozen String, frozen String]⟩
+        defined :: frozen Array⟨SMT::Apply⟩,
+        origins :: frozen Array⟨[SMT::term, SMT::term]⟩
       )
       end
 
       # What a quantifier writes for an element has what the measures that call themselves are of its calls:
       # `Quantifiers#expand` is given one, with the calls that a query has written, `defined` of `Recursions#expand`,
       # which it adds to
-      data Unfolding(recursions :: view Recursions, ending :: frozen Array⟨frozen String⟩, defined :: frozen Hash⟨frozen String, bool⟩)
+      data Unfolding(recursions :: view Recursions, ending :: frozen Array⟨frozen String⟩, defined :: frozen Hash⟨SMT::Apply, bool⟩)
       end
 
       def initialize → void
@@ -113,7 +118,7 @@ module Parfe
 
       # The names of the functions of the measures of a group that is defined, by the names of the measures
       def group(templates :: view Array⟨Template⟩) → frozen Hash⟨frozen Array⟨Symbol⟩, frozen String⟩?
-        @groups[Recursions.key(templates)]
+        @groups[templates.dup.freeze]
       end
 
       # The names that the functions of the measures of the group that is defined next have, by their placeholders
@@ -132,7 +137,7 @@ module Parfe
       # names of the group for the functions of the comprehensions, which the terms of the functions are written with.
       def define(templates :: view Array⟨Template⟩, renamed :: view Hash⟨frozen String, frozen String⟩) → frozen Hash⟨frozen Array⟨Symbol⟩, frozen String⟩
         modifies @functions, @groups
-        let key = Recursions.key(templates)
+        let key = templates.dup.freeze
         let found = @groups[key]
         if found
           return found
@@ -152,13 +157,6 @@ module Parfe
         defined
       end
 
-      # The templates of a group as a text, which names the group
-      def self.key(templates :: view Array⟨Template⟩) → frozen String
-        templates.map do |template|
-          "#{template.measure.join("::")} #{template.parameters.join(" ")} #{template.body} #{(template.decreases || ([] :: frozen Array⟨SMT::term⟩)).join(" ")} #{template.link}"
-        end.join("\n").freeze
-      end
-
       def function(name :: view String) → Function?
         @functions[name]
       end
@@ -167,12 +165,12 @@ module Parfe
       # and of the calls whose numbers of `decreases` are known and smaller until they end, except the functions of
       # `ending`. Where there is a `goal`, one of the assertions, the calls are those of it only.
       def expand(assertions :: view Array⟨SMT::term⟩, ending :: view Array⟨frozen String⟩, rounds = ROUNDS :: Integer, goal = nil :: SMT::term?) → Expanded
-        let origins = new Array⟨[frozen String, frozen String]⟩()
+        let origins = new Array⟨[SMT::term, SMT::term]⟩()
         let written = new Array⟨SMT::term⟩()
         written.concat(assertions)
         let subjects = (goal ? [goal] : assertions.dup.freeze) :: frozen Array⟨SMT::term⟩
         var pending = subjects.map { |subject| new Pending(term: subject, numbers: nil) }.freeze :: frozen Array⟨Pending⟩
-        let defined = new Hash⟨frozen String, bool⟩()
+        let defined = new Hash⟨SMT::Apply, bool⟩()
         var round = 0
         var whole = true
         # Each round but the last defines a call, and there are `LIMIT` of them at most
@@ -183,8 +181,7 @@ module Parfe
           let unfolded = new Array⟨Pending⟩()
           pending.each do |entry|
             calls_of(entry.term).each do |call|
-              let key = call.to_s.freeze
-              if defined.key?(key) || defined.size >= LIMIT || ending.include?(call.function)
+              if defined.key?(call) || defined.size >= LIMIT || ending.include?(call.function)
                 next
               end
               let numbers = numbers(call) :: frozen Array⟨Integer⟩?
@@ -194,7 +191,7 @@ module Parfe
                 whole = false
                 next
               end
-              defined[key] = true
+              defined[call] = true
               let definition = definition(call)
               origins.concat(definition.origins)
               unfolded << new Pending(term: definition.term, numbers: computed)
@@ -209,7 +206,7 @@ module Parfe
           pending = unfolded.dup.freeze
           round += 1
         end
-        let left = !goal.nil? && assertions.any? { |assertion| calls_of(assertion).any? { |call| !defined.key?(call.to_s) && !ending.include?(call.function) } }
+        let left = !goal.nil? && assertions.any? { |assertion| calls_of(assertion).any? { |call| !defined.key?(call) && !ending.include?(call.function) } }
         new Expanded(assertions: written + taller(written), origins: origins.dup, defined: defined.dup, whole: whole && !left, left: left)
       end
 
@@ -219,16 +216,15 @@ module Parfe
       # A term with `∃ y :: node. φ` gives a new value where the call holds, whose calls would give others: so a query is
       # given that the call holds where the term does, and not what the term is where the call holds. Of a term that a
       # quantifier of every value writes, `chosen`, it is given neither, as each value would ask for all the others.
-      def unfold(term :: SMT::term, ending :: view Array⟨frozen String⟩, defined :: view Hash⟨frozen String, bool⟩, chosen :: bool) → Unfolded
+      def unfold(term :: SMT::term, ending :: view Array⟨frozen String⟩, defined :: view Hash⟨SMT::Apply, bool⟩, chosen :: bool) → Unfolded
         let facts = new Array⟨SMT::term⟩()
-        let added = new Hash⟨frozen String, bool⟩()
-        let origins = new Array⟨[frozen String, frozen String]⟩()
+        let added = new Hash⟨SMT::Apply, bool⟩()
+        let origins = new Array⟨[SMT::term, SMT::term]⟩()
         calls_of(term).each do |call|
-          let key = call.to_s.freeze
-          if defined.key?(key) || added.key?(key) || defined.size + added.size >= LIMIT || ending.include?(call.function)
+          if defined.key?(call) || added.key?(call) || defined.size + added.size >= LIMIT || ending.include?(call.function)
             next
           end
-          added[key] = true
+          added[call] = true
           let function = @functions.fetch(call.function)
           unless function.choosing && chosen
             let definition = definition(call)
@@ -264,15 +260,7 @@ module Parfe
       private def taller(assertions :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         let calls = new Array⟨SMT::Apply⟩()
         assertions.each { |assertion| calls.concat(calls_of(assertion)) }
-        let seen = new Hash⟨frozen String, bool⟩()
-        let derivations = new Array⟨SMT::Apply⟩()
-        calls.each do |call|
-          let key = call.to_s.freeze
-          if !seen.key?(key) && @functions.fetch(call.function).link
-            seen[key] = true
-            derivations << call
-          end
-        end
+        let derivations = calls.uniq.select { |call| !@functions.fetch(call.function).link.nil? }
         let facts = new Array⟨SMT::term⟩()
         derivations.each do |lower|
           derivations.each do |higher|
@@ -314,7 +302,7 @@ module Parfe
         let values = new Array⟨Integer⟩()
         var all = true
         decreasing.each do |term|
-          let computed = compute(Recursions.substituted(term, found.parameters, call.arguments).term)
+          let computed = compute(Recursions.substituted(term, found.parameters, call.arguments).term, new Hash())
           if computed.is_a?(SMT::Number)
             values << computed.value
           else
@@ -339,26 +327,24 @@ module Parfe
         false
       end
 
-      # The term with the arguments for the parameters, one after another, as `SMT.substituted` writes each
-      def self.substituted(body :: SMT::term, parameters :: view Array⟨frozen String⟩, arguments :: view Array⟨SMT::term⟩) → SMT::Substituted
+      # The term with the arguments for the parameters, one after another, as `SMT.substitute` writes each
+      def self.substituted(body :: SMT::term, parameters :: view Array⟨frozen String⟩, arguments :: view Array⟨SMT::term⟩) → Substituted
         var term = body
-        let origins = new Array⟨[frozen String, frozen String]⟩()
+        let origins = new Array⟨[SMT::term, SMT::term]⟩()
         var index = 0
         while index < parameters.size && index < arguments.size
           decreases parameters.size - index
-          let written = SMT.substituted(term, parameters.fetch(index), arguments.fetch(index))
-          origins.concat(written.origins)
-          term = written.term
+          term = SMT.substitute(term, parameters.fetch(index), arguments.fetch(index), origins)
           index += 1
         end
-        new SMT::Substituted(term: term, origins: origins)
+        new Substituted(term: term, origins: origins.dup)
       end
 
       # What the function is of the arguments of the call: its term, with what it computes of the literals
-      private def definition(call :: SMT::Apply) → SMT::Substituted
+      private def definition(call :: SMT::Apply) → Substituted
         let found = @functions.fetch(call.function)
         let written = Recursions.substituted(found.body, found.parameters, call.arguments)
-        new SMT::Substituted(term: SMT.equality(call, compute(written.term)), origins: written.origins)
+        new Substituted(term: SMT.equality(call, compute(written.term, new Hash())), origins: written.origins)
       end
 
       # The constants that are distinct values, with those of the symbols, whose names begin with `v.:`
@@ -508,13 +494,25 @@ module Parfe
       # The term with what it computes of the literals: the numbers of the integers, `+`, `-`, `*`, and the comparisons
       # of numbers, `=` of literals, `¬`, `∧`, `∨`, the branch of `ite` whose condition is a literal, the size, the
       # elements, the parts, and the joining of sequences that are written with their elements, and the joining, the
-      # size, and the digits of texts
-      private def compute(subject :: SMT::term) → SMT::term
+      # size, and the digits of texts. `computed` has the terms that are computed.
+      private def compute(subject :: SMT::term, computed :: Hash⟨SMT::Apply, SMT::term⟩) → SMT::term
+        modifies computed
         decreases subject
         unless subject.is_a?(SMT::Apply)
           return subject
         end
-        let arguments = subject.arguments.map { |argument| compute(argument) }
+        let found = computed[subject]
+        if found
+          return found
+        end
+        let arguments = subject.arguments.map { |argument| compute(argument, computed) }
+        let made = compute_applied(subject, arguments)
+        computed[subject] = made
+        made
+      end
+
+      # The application with the arguments, which are computed
+      private def compute_applied(subject :: SMT::Apply, arguments :: frozen Array⟨SMT::term⟩) → SMT::term
         let numbers = numbers_of(arguments)
         case subject.function
         when "ite"
@@ -625,17 +623,28 @@ module Parfe
         when "or"
           return SMT.disjunction(arguments)
         end
-        SMT.apply(subject.function, arguments)
+        SMT.same_terms?(arguments, subject.arguments) ? subject : SMT.apply(subject.function, arguments)
       end
 
-      # The calls of the functions in the term, without those of the variables of a quantifier or a sum, each after
-      # the calls in its arguments
+      # The calls of the functions in the term, each once, without those of the variables of a quantifier or a sum, each
+      # after the calls in its arguments
       private def calls_of(subject :: SMT::term) → fresh Array⟨SMT::Apply⟩
-        decreases subject
         let calls = new Array⟨SMT::Apply⟩()
+        collect_calls(subject, calls, new Hash())
+        calls.dup
+      end
+
+      # `read` has the applications that are read
+      private def collect_calls(subject :: SMT::term, calls :: Array⟨SMT::Apply⟩, read :: Hash⟨SMT::Apply, bool⟩) → void
+        modifies calls, read
+        decreases subject
         case subject
         when SMT::Apply
-          subject.arguments.each { |argument| calls.concat(calls_of(argument)) }
+          if read.key?(subject)
+            return
+          end
+          read[subject] = true
+          subject.arguments.each { |argument| collect_calls(argument, calls, read) }
           if @functions.key?(subject.function) && !bound?(subject)
             calls << subject
           end
@@ -644,20 +653,19 @@ module Parfe
           let high = subject.high
           let set = subject.set
           if low
-            calls.concat(calls_of(low))
+            collect_calls(low, calls, read)
           end
           if high
-            calls.concat(calls_of(high))
+            collect_calls(high, calls, read)
           end
           if set
-            calls.concat(calls_of(set))
+            collect_calls(set, calls, read)
           end
-          calls.concat(calls_of(subject.body))
+          collect_calls(subject.body, calls, read)
         when SMT::Sum
-          calls.concat(calls_of(subject.sequence))
-          calls.concat(calls_of(subject.body))
+          collect_calls(subject.sequence, calls, read)
+          collect_calls(subject.body, calls, read)
         end
-        calls
       end
 
       # Whether the term has a variable of a quantifier, of a sum, or of the terms of the functions, whose names begin
@@ -669,22 +677,34 @@ module Parfe
       # The term with the calls of the functions made calls of the ones that `names` has for them, of the height and the
       # same arguments
       def self.lowered(subject :: SMT::term, names :: view Hash⟨frozen String, frozen String⟩, height :: SMT::term) → SMT::term
+        lowered_in(subject, names, height, new Hash())
+      end
+
+      # `written` has the terms that are written so, by the terms
+      private def self.lowered_in(subject :: SMT::term, names :: view Hash⟨frozen String, frozen String⟩, height :: SMT::term, written :: Hash⟨SMT::Apply, SMT::term⟩) → SMT::term
+        modifies written
         decreases subject
         case subject
         when SMT::Apply
-          let arguments = subject.arguments.map { |argument| lowered(argument, names, height) }
+          let found = written[subject]
+          if found
+            return found
+          end
+          let arguments = subject.arguments.map { |argument| lowered_in(argument, names, height, written) }
           let name = names[subject.function]
-          name ? SMT.apply(name, [height] + arguments) : SMT.apply(subject.function, arguments)
+          let made = name ? SMT.apply(name, [height] + arguments) : SMT.apply(subject.function, arguments)
+          written[subject] = made
+          made
         when SMT::Quantifier
           let low = subject.low
           let high = subject.high
           let set = subject.set
           subject.with(
-            low: low ? lowered(low, names, height) : nil, high: high ? lowered(high, names, height) : nil,
-            set: set ? lowered(set, names, height) : nil, body: lowered(subject.body, names, height)
+            low: low ? lowered_in(low, names, height, written) : nil, high: high ? lowered_in(high, names, height, written) : nil,
+            set: set ? lowered_in(set, names, height, written) : nil, body: lowered_in(subject.body, names, height, written)
           )
         when SMT::Sum
-          subject.with(sequence: lowered(subject.sequence, names, height), body: lowered(subject.body, names, height))
+          subject.with(sequence: lowered_in(subject.sequence, names, height, written), body: lowered_in(subject.body, names, height, written))
         else
           subject
         end
@@ -692,20 +712,32 @@ module Parfe
 
       # The term with the names of the functions for the placeholders
       def self.rename(subject :: SMT::term, names :: view Hash⟨frozen String, frozen String⟩) → SMT::term
+        rename_in(subject, names, new Hash())
+      end
+
+      # `written` has the terms that are written so, by the terms
+      private def self.rename_in(subject :: SMT::term, names :: view Hash⟨frozen String, frozen String⟩, written :: Hash⟨SMT::Apply, SMT::term⟩) → SMT::term
+        modifies written
         decreases subject
         case subject
         when SMT::Apply
-          SMT.apply(names[subject.function] || subject.function, subject.arguments.map { |argument| rename(argument, names) })
+          let found = written[subject]
+          if found
+            return found
+          end
+          let made = SMT.apply(names[subject.function] || subject.function, subject.arguments.map { |argument| rename_in(argument, names, written) })
+          written[subject] = made
+          made
         when SMT::Quantifier
           let low = subject.low
           let high = subject.high
           let set = subject.set
           subject.with(
-            low: low ? rename(low, names) : nil, high: high ? rename(high, names) : nil, set: set ? rename(set, names) : nil,
-            body: rename(subject.body, names)
+            low: low ? rename_in(low, names, written) : nil, high: high ? rename_in(high, names, written) : nil, set: set ? rename_in(set, names, written) : nil,
+            body: rename_in(subject.body, names, written)
           )
         when SMT::Sum
-          subject.with(sequence: rename(subject.sequence, names), body: rename(subject.body, names))
+          subject.with(sequence: rename_in(subject.sequence, names, written), body: rename_in(subject.body, names, written))
         else
           subject
         end

@@ -26,31 +26,32 @@ module Parfe
       def self.facts(assertions)
         removals = ::Hash.new
         sequences = ::Hash.new
-        assertions.each { |assertion| collect(assertion, removals, sequences) }
+        # The terms that they are read of
+        read = ::Hash.new
+        assertions.each { |assertion| collect(assertion, removals, sequences, read) }
         return ::Array.new if removals.empty?
         facts = ::Array.new
-        sequences[::Parfe::TypeChecker::SMT.empty_sequence.to_s.freeze] = ::Parfe::TypeChecker::SMT.empty_sequence
+        sequences[::Parfe::TypeChecker::SMT.empty_sequence] = true
         defined = ::Hash.new
         rounds = ::Parfe::TypeChecker::Removals::ROUNDS
         round = 0
         while round < rounds
 
-          sets = removals.values.map { |removal| removal.arguments.fetch(1) }.uniq.freeze
-          written = sequences.values.freeze
+          sets = removals.keys.map { |removal| removal.arguments.fetch(1) }.uniq.freeze
+          written = sequences.keys.freeze
           sets.each do |set|
             written.each do |sequence|
               removal = ::Parfe::TypeChecker::SMT.apply(::Parfe::TypeChecker::Removals::FUNCTION, [sequence, set].freeze)
-              key = removal.to_s.freeze
-              next if defined.key?(key) || defined.size >= ::Parfe::TypeChecker::Removals::LIMIT
-              defined[key] = true
+              next if defined.key?(removal) || defined.size >= ::Parfe::TypeChecker::Removals::LIMIT
+              defined[removal] = true
               fact = ::Parfe::TypeChecker::SMT.equality(removal, definition(sequence, set))
               facts << fact
-              collect(fact, removals, sequences)
+              collect(fact, removals, sequences, read)
             end
           end
           round += 1
         end
-        removals.each_value do |removal|
+        removals.each_key do |removal|
           facts << ::Parfe::TypeChecker::SMT.apply(
             "<=".freeze,
             [::Parfe::TypeChecker::SMT.apply("seq.len".freeze, [removal].freeze), ::Parfe::TypeChecker::SMT.apply("seq.len".freeze, [removal.arguments.fetch(0)].freeze)].freeze
@@ -71,37 +72,40 @@ module Parfe
         ::Parfe::TypeChecker::SMT.apply("seq.++".freeze, sequence.arguments.map { |part| ::Parfe::TypeChecker::SMT.apply(::Parfe::TypeChecker::Removals::FUNCTION, [part, set].freeze) })
       end
 
-      # The removals in the term, and its sequences that are written with their elements or their parts, by their terms,
-      # without those that have the variable of a quantifier or of a sum
+      # The removals in the term, and its sequences that are written with their elements or their parts, without
+      # those that have the variable of a quantifier or of a sum. `read` has the terms that are read.
       private_class_method def self.collect(
         subject,
         removals,
-        sequences
+        sequences,
+        read
       )
 
 
         case subject
         when ::Parfe::TypeChecker::SMT::Apply
+          return if read.key?(subject)
+          read[subject] = true
           joined = subject.function == "seq.unit".freeze || (subject.function == "seq.++".freeze && subject.arguments.size > 1)
           if (joined || subject.function == ::Parfe::TypeChecker::Removals::FUNCTION) && !::Parfe::TypeChecker::SMT.bound?(subject)
             if joined
-              sequences[subject.to_s.freeze] = subject
+              sequences[subject] = true
             else
-              removals[subject.to_s.freeze] = subject
+              removals[subject] = true
             end
           end
-          subject.arguments.each { |argument| collect(argument, removals, sequences) }
+          subject.arguments.each { |argument| collect(argument, removals, sequences, read) }
         when ::Parfe::TypeChecker::SMT::Quantifier
           low = subject.low
           high = subject.high
           set = subject.set
-          collect(low, removals, sequences) if low
-          collect(high, removals, sequences) if high
-          collect(set, removals, sequences) if set
-          collect(subject.body, removals, sequences)
+          collect(low, removals, sequences, read) if low
+          collect(high, removals, sequences, read) if high
+          collect(set, removals, sequences, read) if set
+          collect(subject.body, removals, sequences, read)
         when ::Parfe::TypeChecker::SMT::Sum
-          collect(subject.sequence, removals, sequences)
-          collect(subject.body, removals, sequences)
+          collect(subject.sequence, removals, sequences, read)
+          collect(subject.body, removals, sequences, read)
         end
       end
     end
