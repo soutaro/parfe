@@ -68,24 +68,20 @@ module RBS
       end
     end
 
-    # The parameters of the first keywords of a hash are those of another with the types of a substitution, where each
-    # is
-    lemma substituted_keywords_each: ∀ ps, qs :: frozen Hash⟨Symbol, Function::Param⟩, n :: Integer,
+    lemma substituted_keywords_each: ∀ ks, ls :: frozen Array⟨Function::Keyword⟩, n :: Integer,
         by :: subst.
-      0 ≤ n ≤ ps->keys.size ∧
-      (∀ i ∈ 0...n.
-        ps->keys[i] ∈ ps->entries ∧
-          ps->keys[i] ∈ qs->entries ∧
-          substituted_param(ps->entries[ps->keys[i]], qs->entries[ps->keys[i]], by)) ⇒
-        substituted_keywords(ps, qs, n, by)
+      0 ≤ n ≤ ks.size ∧
+      n ≤ ls.size ∧
+      (∀ i ∈ 0...n. substituted_keyword(ks->elements[i], ls->elements[i], by)) ⇒
+        substituted_keywords(ks, ls, n, by)
       decreases n
       if n > 0
-        assert substituted_keywords(ps, qs, n - 1, by)
-          by substituted_keywords_each(ps, qs, n - 1, by)
-        assert substituted_keyword(ps, qs, ps->keys[n - 1], by)
-        show substituted_keywords(ps, qs, n, by)
+        assert substituted_keywords(ks, ls, n - 1, by)
+          by substituted_keywords_each(ks, ls, n - 1, by)
+        assert substituted_keyword(ks->elements[n - 1], ls->elements[n - 1], by)
+        show substituted_keywords(ks, ls, n, by)
       else
-        show substituted_keywords(ps, qs, n, by)
+        show substituted_keywords(ks, ls, n, by)
       end
     end
 
@@ -125,23 +121,31 @@ module RBS
       end
     end
 
-    lemma same_keywords: ∀ ps :: frozen Hash⟨Symbol, Function::Param⟩, n :: Integer,
-        m :: map⟨Symbol, t⟩.
-      m = {} ∧ 0 ≤ n ≤ ps->keys.size ⇒ substituted_keywords(ps, ps, n, subst(m, nil, nil, nil))
-      decreases ps, n
+    lemma same_keywords: ∀ ks :: frozen Array⟨Function::Keyword⟩, n :: Integer, m :: map⟨Symbol, t⟩.
+      m = {} ∧ 0 ≤ n ≤ ks.size ⇒ substituted_keywords(ks, ks, n, subst(m, nil, nil, nil))
+      decreases ks, n
       if n > 0
-        assert substituted_keywords(ps, ps, n - 1, subst(m, nil, nil, nil))
-          by same_keywords(ps, n - 1, m)
-        let p = ps->entries[ps->keys[n - 1]]
-        if p ≠ nil
-          assert substituted(p.type, p.type, subst(m, nil, nil, nil)) by substituted_same(p.type, m)
-          assert substituted_keyword(ps, ps, ps->keys[n - 1], subst(m, nil, nil, nil))
-        else
-          assert substituted_keyword(ps, ps, ps->keys[n - 1], subst(m, nil, nil, nil))
-        end
-        show substituted_keywords(ps, ps, n, subst(m, nil, nil, nil))
+        assert substituted_keywords(ks, ks, n - 1, subst(m, nil, nil, nil))
+          by same_keywords(ks, n - 1, m)
+        assert substituted(
+          ks->elements[n - 1].param.type,
+          ks->elements[n - 1].param.type,
+          subst(m, nil, nil, nil)
+        )
+          by substituted_same(ks->elements[n - 1].param.type, m)
+        assert substituted_param(
+          ks->elements[n - 1].param,
+          ks->elements[n - 1].param,
+          subst(m, nil, nil, nil)
+        )
+        assert substituted_keyword(
+          ks->elements[n - 1],
+          ks->elements[n - 1],
+          subst(m, nil, nil, nil)
+        )
+        show substituted_keywords(ks, ks, n, subst(m, nil, nil, nil))
       else
-        show substituted_keywords(ps, ps, n, subst(m, nil, nil, nil))
+        show substituted_keywords(ks, ks, n, subst(m, nil, nil, nil))
       end
     end
 
@@ -195,19 +199,12 @@ module RBS
         )
           by same_params(f.trailing_positionals, f.trailing_positionals.size, m)
         assert substituted_keywords(
-          f.required_keywords,
-          f.required_keywords,
-          f.required_keywords->keys.size,
+          f.keyword_list,
+          f.keyword_list,
+          f.keyword_list.size,
           subst(m, nil, nil, nil)
         )
-          by same_keywords(f.required_keywords, f.required_keywords->keys.size, m)
-        assert substituted_keywords(
-          f.optional_keywords,
-          f.optional_keywords,
-          f.optional_keywords->keys.size,
-          subst(m, nil, nil, nil)
-        )
-          by same_keywords(f.optional_keywords, f.optional_keywords->keys.size, m)
+          by same_keywords(f.keyword_list, f.keyword_list.size, m)
         assert substituted_param?(f.rest_keywords, f.rest_keywords, subst(m, nil, nil, nil))
           by same_param?(f.rest_keywords, m)
         assert substituted(f.return_type, f.return_type, subst(m, nil, nil, nil))
@@ -368,61 +365,35 @@ module RBS
         made
       end
 
-      # The parameters of the keywords of a hash with the types of a substitution, in the order of the hash, or the
-      # hash itself where it is empty
+      # The keywords of a function with the types of a substitution in the types of their parameters, or the array
+      # itself where it is empty
       def self.keywords(
-        params :: frozen Hash⟨Symbol, Function::Param⟩,
+        keywords :: frozen Array⟨Function::Keyword⟩,
         s :: Substitution
-      ) → frozen Hash⟨Symbol, Function::Param⟩
-        decreases params
-        ensures   result->keys = params->keys
-        ensures   substituted_keywords(params, result, params->keys.size, value(s))
-        return params if params.empty?
-        let keys = (params.keys :: frozen Array⟨Symbol⟩)
-        let out = new Array⟨Function::Param⟩
+      ) → frozen Array⟨Function::Keyword⟩
+        decreases keywords
+        ensures   result.size = keywords.size
+        ensures   substituted_keywords(keywords, result, keywords.size, value(s))
+        return keywords if keywords.empty?
+        let out = new Array⟨Function::Keyword⟩
         var index = 0
-        while index < keys.size
-          invariant 0 ≤ index ≤ keys.size ∧ out.size = index
+        while index < keywords.size
+          invariant 0 ≤ index ≤ keywords.size ∧ out.size = index
           invariant ∀ i ∈ 0...index.
-            params->keys[i] ∈ params->entries ∧
-              substituted_param(params->entries[params->keys[i]], out->elements[i], value(s))
-          decreases keys.size - index
-          out << Substituting.param(params.fetch(keys.fetch(index)), s)
+            substituted_keyword(keywords->elements[i], out->elements[i], value(s))
+          decreases keywords.size - index
+          let keyword = keywords.fetch(index)
+          out << new Function::Keyword(
+            name: keyword.name,
+            param: Substituting.param(keyword.param, s),
+            required: keyword.required
+          )
           index += 1
         end
-        let made = keyed(keys, out)
-        assert substituted_keywords(params, made, params->keys.size, value(s))
-          by substituted_keywords_each(params, made, params->keys.size, value(s))
+        let made = (out :: frozen Array⟨Function::Keyword⟩)
+        assert substituted_keywords(keywords, made, keywords.size, value(s))
+          by substituted_keywords_each(keywords, made, keywords.size, value(s))
         made
-      end
-
-      # The hash of the keys and their values, one by one. A proof does not know that a hash has a key once, so the
-      # program stops where one is there twice.
-      private def self.keyed(
-        keys :: frozen Array⟨Symbol⟩,
-        values :: view Array⟨Function::Param⟩
-      ) → frozen Hash⟨Symbol, Function::Param⟩
-        requires keys.size = values.size
-        ensures  result->keys = keys->elements
-        ensures  ∀ i ∈ 0...keys.size.
-          keys->elements[i] ∈ result->entries ∧
-            result->entries[keys->elements[i]] = values->elements[i]
-        let out = new Hash⟨Symbol, Function::Param⟩
-        var index = 0
-        while index < keys.size
-          invariant 0 ≤ index ≤ keys.size ∧ out->keys = keys->elements.first(index)
-          invariant ∀ i ∈ 0...index.
-            keys->elements[i] ∈ out->entries ∧ out->entries[keys->elements[i]] = values->elements[i]
-          decreases keys.size - index
-          let key = keys.fetch(index)
-          raise "a hash has the key #{key} twice" if out.key?(key)
-          out[key] = values.fetch(index)
-          assert keys->elements.first(index + 1) = keys->elements.first(
-            index
-          ) + [keys->elements[index]]
-          index += 1
-        end
-        out
       end
     end
 
@@ -1362,13 +1333,54 @@ module RBS
         end
 
         def to_function
+          let keywords = new Array⟨Keyword⟩
+          let required = @required_keywords.keys
+          var index = 0
+          while index < required.size
+            invariant 0 ≤ index ≤ required.size ∧ keywords.size = index
+            invariant ∀ i ∈ 0...index.
+              let k = keywords->elements[i] in
+                k.name = required->elements[i] ∧
+                k.required ∧
+                k.param = @required_keywords->entries[k.name]
+            decreases required.size - index
+            let name = required.fetch(index)
+            keywords << new Keyword(
+              name: name,
+              param: @required_keywords.fetch(name),
+              required: true
+            )
+            index += 1
+          end
+          let optional = @optional_keywords.keys
+          index = 0
+          while index < optional.size
+            invariant 0 ≤ index ≤ optional.size ∧ keywords.size = required.size + index
+            invariant ∀ i ∈ 0...required.size.
+              let k = keywords->elements[i] in
+                k.name = required->elements[i] ∧
+                k.required ∧
+                k.param = @required_keywords->entries[k.name]
+            invariant ∀ i ∈ 0...index.
+              let k = keywords->elements[required.size + i] in
+                k.name = optional->elements[i] ∧
+                ¬k.required ∧
+                k.param = @optional_keywords->entries[k.name]
+            decreases optional.size - index
+            let name = optional.fetch(index)
+            keywords << new Keyword(
+              name: name,
+              param: @optional_keywords.fetch(name),
+              required: false
+            )
+            index += 1
+          end
           new Function(
             required_positionals: @required_positionals.dup,
             optional_positionals: @optional_positionals.dup,
             rest_positionals: @rest_positionals,
             trailing_positionals: @trailing_positionals.dup,
-            required_keywords: @required_keywords.dup,
-            optional_keywords: @optional_keywords.dup,
+            keyword_list: keywords,
             rest_keywords: @rest_keywords,
             return_type: @return_type,
             forwarding: nil
@@ -1376,11 +1388,27 @@ module RBS
         end
       end
 
+      def required_keywords
+        let params = new Hash⟨Symbol, Param⟩
+        keyword_list.each { |keyword| params[keyword.name] = keyword.param if keyword.required }
+        params
+      end
+
+      def optional_keywords
+        let params = new Hash⟨Symbol, Param⟩
+        keyword_list.each { |keyword| params[keyword.name] = keyword.param unless keyword.required }
+        params
+      end
+
       def ==(other)
         decreases self
         case other
         when Function
-          required_positionals == other.required_positionals && optional_positionals == other.optional_positionals && rest_positionals == other.rest_positionals && trailing_positionals == other.trailing_positionals && required_keywords == other.required_keywords && optional_keywords == other.optional_keywords && rest_keywords == other.rest_keywords && forwarding == other.forwarding && return_type == other.return_type
+          required_positionals == other.required_positionals && optional_positionals == other.optional_positionals && rest_positionals == other.rest_positionals && trailing_positionals == other.trailing_positionals && rest_keywords == other.rest_keywords && forwarding == other.forwarding && return_type == other.return_type && keyword_list.size == other.keyword_list.size && keyword_list.all? do |keyword|
+            other.keyword_list.any? do |found|
+              keyword.name == found.name && keyword.required == found.required && keyword.param == found.param
+            end
+          end
         else
           false
         end
@@ -1392,7 +1420,9 @@ module RBS
 
       def hash
         decreases self
-        Function.hash ^ required_positionals.hash ^ optional_positionals.hash ^ rest_positionals.hash ^ trailing_positionals.hash ^ required_keywords.hash ^ optional_keywords.hash ^ rest_keywords.hash ^ forwarding.hash ^ return_type.hash
+        var hash = Function.hash ^ required_positionals.hash ^ optional_positionals.hash ^ rest_positionals.hash ^ trailing_positionals.hash ^ rest_keywords.hash ^ forwarding.hash ^ return_type.hash
+        keyword_list.each { |keyword| hash ^= keyword.hash }
+        hash
       end
 
       def free_variables(set)
@@ -1402,8 +1432,7 @@ module RBS
         let rest_positionals = self.rest_positionals
         rest_positionals.type.free_variables(set) if rest_positionals
         trailing_positionals.each { |param| param.type.free_variables(set) }
-        required_keywords.each_value { |param| param.type.free_variables(set) }
-        optional_keywords.each_value { |param| param.type.free_variables(set) }
+        keyword_list.each { |keyword| keyword.param.type.free_variables(set) }
         let rest_keywords = self.rest_keywords
         rest_keywords.type.free_variables(set) if rest_keywords
         return_type.free_variables(set)
@@ -1418,8 +1447,9 @@ module RBS
           optional_positionals: amap(optional_positionals) { |param| param.map_type(&blk) },
           rest_positionals: rest_positionals ? rest_positionals.map_type(&blk) : nil,
           trailing_positionals: amap(trailing_positionals) { |param| param.map_type(&blk) },
-          required_keywords: hmapv(required_keywords) { |param| param.map_type(&blk) },
-          optional_keywords: hmapv(optional_keywords) { |param| param.map_type(&blk) },
+          keyword_list: kmap(keyword_list) do |keyword|
+            keyword.with(param: keyword.param.map_type(&blk))
+          end,
           rest_keywords: rest_keywords ? rest_keywords.map_type(&blk) : nil,
           forwarding: forwarding,
           return_type: yield(return_type)
@@ -1442,6 +1472,19 @@ module RBS
         end
       end
 
+      # The keywords with what the block gives for each, or the keywords themselves where there is none
+      private def kmap(
+        keywords :: frozen Array⟨Keyword⟩,
+        &blk :: λ(Keyword) → Keyword
+      ) → frozen Array⟨Keyword⟩
+        blk takes keywords->elements
+        if keywords.empty?
+          keywords
+        else
+          keywords.map { |keyword| yield keyword }
+        end
+      end
+
       def map_type_name(&blk)
         decreases self
         let rest_positionals = self.rest_positionals
@@ -1461,11 +1504,8 @@ module RBS
           trailing_positionals: amap(trailing_positionals) do |param|
             param.map_type { |ty| ty.map_type_name(&blk) }
           end,
-          required_keywords: hmapv(required_keywords) do |param|
-            param.map_type { |ty| ty.map_type_name(&blk) }
-          end,
-          optional_keywords: hmapv(optional_keywords) do |param|
-            param.map_type { |ty| ty.map_type_name(&blk) }
+          keyword_list: kmap(keyword_list) do |keyword|
+            keyword.with(param: keyword.param.map_type { |ty| ty.map_type_name(&blk) })
           end,
           rest_keywords: if rest_keywords
             rest_keywords.map_type { |ty| ty.map_type_name(&blk) }
@@ -1483,8 +1523,7 @@ module RBS
         let rest_positionals = self.rest_positionals
         yield rest_positionals.type if rest_positionals
         trailing_positionals.each { |param| yield param.type }
-        required_keywords.each_value { |param| yield param.type }
-        optional_keywords.each_value { |param| yield param.type }
+        keyword_list.each { |keyword| yield keyword.param.type }
         let rest_keywords = self.rest_keywords
         yield rest_keywords.type if rest_keywords
         yield return_type
@@ -1496,8 +1535,7 @@ module RBS
         let rest_positionals = self.rest_positionals
         yield rest_positionals if rest_positionals
         trailing_positionals.each { |param| yield param }
-        required_keywords.each_value { |param| yield param }
-        optional_keywords.each_value { |param| yield param }
+        keyword_list.each { |keyword| yield keyword.param }
         let rest_keywords = self.rest_keywords
         yield rest_keywords if rest_keywords
       end
@@ -1519,8 +1557,7 @@ module RBS
           optional_positionals: Substituting.params(optional_positionals, s),
           rest_positionals: rest,
           trailing_positionals: Substituting.params(trailing_positionals, s),
-          required_keywords: Substituting.keywords(required_keywords, s),
-          optional_keywords: Substituting.keywords(optional_keywords, s),
+          keyword_list: Substituting.keywords(keyword_list, s),
           rest_keywords: keywords,
           forwarding: forwarding,
           return_type: return_type.sub(s)
@@ -1533,8 +1570,7 @@ module RBS
           optional_positionals: [],
           rest_positionals: nil,
           trailing_positionals: [],
-          required_keywords: {},
-          optional_keywords: {},
+          keyword_list: [],
           rest_keywords: nil,
           forwarding: nil,
           return_type: return_type
@@ -1546,7 +1582,7 @@ module RBS
       end
 
       def empty?
-        required_positionals.empty? && optional_positionals.empty? && rest_positionals.nil? && trailing_positionals.empty? && required_keywords.empty? && optional_keywords.empty? && !forwarding? && rest_keywords.nil?
+        required_positionals.empty? && optional_positionals.empty? && rest_positionals.nil? && trailing_positionals.empty? && keyword_list.empty? && !forwarding? && rest_keywords.nil?
       end
 
       def param_to_s
@@ -1559,8 +1595,13 @@ module RBS
         let rest_positionals = self.rest_positionals
         params << "*#{rest_positionals}" if rest_positionals
         trailing_positionals.each { |param| params << param.to_s }
-        required_keywords.each { |name, param| params << "#{name}: #{param}" }
-        optional_keywords.each { |name, param| params << "?#{name}: #{param}" }
+        keyword_list.each do |keyword|
+          if keyword.required
+            params << "#{keyword.name}: #{keyword.param}"
+          else
+            params << "?#{keyword.name}: #{keyword.param}"
+          end
+        end
         let rest_keywords = self.rest_keywords
         params << "**#{rest_keywords}" if rest_keywords
         params.join(", ")
@@ -1598,7 +1639,7 @@ module RBS
       end
 
       def has_keyword?
-        !required_keywords.empty? || !optional_keywords.empty? || !rest_keywords.nil?
+        !keyword_list.empty? || !rest_keywords.nil?
       end
 
       def has_self_type?
@@ -1608,8 +1649,7 @@ module RBS
         let rest_positionals = self.rest_positionals
         return true if rest_positionals && rest_positionals.type.has_self_type?
         return true if trailing_positionals.any? { |param| param.type.has_self_type? }
-        return true if required_keywords.any? { |name, param| param.type.has_self_type? }
-        return true if optional_keywords.any? { |name, param| param.type.has_self_type? }
+        return true if keyword_list.any? { |keyword| keyword.param.type.has_self_type? }
         let rest_keywords = self.rest_keywords
         return true if rest_keywords && rest_keywords.type.has_self_type?
         return_type.has_self_type?
@@ -1622,8 +1662,7 @@ module RBS
         let rest_positionals = self.rest_positionals
         return true if rest_positionals && rest_positionals.type.has_classish_type?
         return true if trailing_positionals.any? { |param| param.type.has_classish_type? }
-        return true if required_keywords.any? { |name, param| param.type.has_classish_type? }
-        return true if optional_keywords.any? { |name, param| param.type.has_classish_type? }
+        return true if keyword_list.any? { |keyword| keyword.param.type.has_classish_type? }
         let rest_keywords = self.rest_keywords
         return true if rest_keywords && rest_keywords.type.has_classish_type?
         return_type.has_classish_type?
@@ -1636,8 +1675,7 @@ module RBS
         let rest_positionals = self.rest_positionals
         return true if rest_positionals && rest_positionals.type.with_nonreturn_void?
         return true if trailing_positionals.any? { |param| param.type.with_nonreturn_void? }
-        return true if required_keywords.any? { |name, param| param.type.with_nonreturn_void? }
-        return true if optional_keywords.any? { |name, param| param.type.with_nonreturn_void? }
+        return true if keyword_list.any? { |keyword| keyword.param.type.with_nonreturn_void? }
         let rest_keywords = self.rest_keywords
         return true if rest_keywords && rest_keywords.type.with_nonreturn_void?
         let return_type = self.return_type

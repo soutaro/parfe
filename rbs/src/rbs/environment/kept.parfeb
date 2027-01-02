@@ -240,26 +240,26 @@ module RBS
         end
       end
 
-      lemma keywords_kept: ∀ ps, qs :: frozen Hash⟨Symbol, Types::Function::Param⟩, n :: Integer,
+      lemma substituted_keyword_kept: ∀ k, l :: Types::Function::Keyword, by, to :: Types::subst.
+        moved(by, to) ∧ substituted_keyword(k, l, by) ⇒ substituted_keyword(k, l, to)
+        decreases k, 0
+        assert substituted_param(k.param, l.param, to)
+          by substituted_param_kept(k.param, l.param, by, to)
+        show substituted_keyword(k, l, to)
+      end
+
+      lemma keywords_kept: ∀ ks, ls :: frozen Array⟨Types::Function::Keyword⟩, n :: Integer,
           by, to :: Types::subst.
-        moved(by, to) ∧ 0 ≤ n ≤ ps->keys.size ∧ substituted_keywords(ps, qs, n, by) ⇒
-          substituted_keywords(ps, qs, n, to)
-        decreases ps, n
+        moved(by, to) ∧ 0 ≤ n ≤ ks.size ∧ ls.size = ks.size ∧ substituted_keywords(ks, ls, n, by) ⇒
+          substituted_keywords(ks, ls, n, to)
+        decreases ks, n
         if n > 0
-          assert substituted_keywords(ps, qs, n - 1, to) by keywords_kept(ps, qs, n - 1, by, to)
-          let k = ps->keys[n - 1]
-          let p = ps->entries[k]
-          let q = qs->entries[k]
-          assert substituted_keyword(ps, qs, k, by)
-          if p ≠ nil ∧ q ≠ nil
-            assert substituted_param(p, q, to) by substituted_param_kept(p, q, by, to)
-            assert substituted_keyword(ps, qs, k, to)
-          else
-            assert substituted_keyword(ps, qs, k, to)
-          end
-          show substituted_keywords(ps, qs, n, to)
+          assert substituted_keywords(ks, ls, n - 1, to) by keywords_kept(ks, ls, n - 1, by, to)
+          assert substituted_keyword(ks->elements[n - 1], ls->elements[n - 1], to)
+            by substituted_keyword_kept(ks->elements[n - 1], ls->elements[n - 1], by, to)
+          show substituted_keywords(ks, ls, n, to)
         else
-          show substituted_keywords(ps, qs, n, to)
+          show substituted_keywords(ks, ls, n, to)
         end
       end
 
@@ -310,32 +310,8 @@ module RBS
               by,
               to
             )
-          assert substituted_keywords(
-            f.required_keywords,
-            g.required_keywords,
-            f.required_keywords->keys.size,
-            to
-          )
-            by keywords_kept(
-              f.required_keywords,
-              g.required_keywords,
-              f.required_keywords->keys.size,
-              by,
-              to
-            )
-          assert substituted_keywords(
-            f.optional_keywords,
-            g.optional_keywords,
-            f.optional_keywords->keys.size,
-            to
-          )
-            by keywords_kept(
-              f.optional_keywords,
-              g.optional_keywords,
-              f.optional_keywords->keys.size,
-              by,
-              to
-            )
+          assert substituted_keywords(f.keyword_list, g.keyword_list, f.keyword_list.size, to)
+            by keywords_kept(f.keyword_list, g.keyword_list, f.keyword_list.size, by, to)
           assert substituted_param?(f.rest_keywords, g.rest_keywords, to)
             by param_kept(f.rest_keywords, g.rest_keywords, by, to)
           show substituted_function(f, g, to)

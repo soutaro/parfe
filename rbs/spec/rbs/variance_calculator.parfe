@@ -117,10 +117,7 @@ module RBS
           )
         ) in
         let keywords = joined(
-          joined(
-            variance_of_keywords(ps, x, f.required_keywords, f.required_keywords->keys.size),
-            variance_of_keywords(ps, x, f.optional_keywords, f.optional_keywords->keys.size)
-          ),
+          variance_of_keywords(ps, x, f.keyword_list, f.keyword_list.size),
           variance_of_param(ps, x, f.rest_keywords)
         ) in
         joined(positionals, keywords)
@@ -141,20 +138,15 @@ module RBS
         )
       decreases params, n
 
-    # The same of the parameters of the first `n` keywords of a hash
-    measure variance_of_keywords(ps :: map⟨TypeName, seq⟨place⟩⟩, x :: Symbol, params :: frozen Hash⟨Symbol, Types::Function::Param⟩, n :: Integer) → variance ≜
-      if n ≤ 0 ∨ n > params->keys.size
+    # The same of the parameters of the first `n` keywords of a function
+    measure variance_of_keywords(ps :: map⟨TypeName, seq⟨place⟩⟩, x :: Symbol, keywords :: frozen Array⟨Types::Function::Keyword⟩, n :: Integer) → variance ≜
+      if n ≤ 0 ∨ n > keywords.size
         then :unused
         else joined(
-          variance_of_keywords(ps, x, params, n - 1),
-          variance_of_keyword(ps, x, params, params->keys[n - 1])
+          variance_of_keywords(ps, x, keywords, n - 1),
+          variance_of(ps, x, keywords->elements[n - 1].param.type)
         )
-      decreases params, n
-
-    # The same of the parameter of a keyword of a hash
-    measure variance_of_keyword(ps :: map⟨TypeName, seq⟨place⟩⟩, x :: Symbol, params :: frozen Hash⟨Symbol, Types::Function::Param⟩, k :: Symbol) → variance ≜
-      if k ∈ params->entries then variance_of(ps, x, params->entries[k].type) else :unused
-      decreases params, 0
+      decreases keywords, n
 
     # How the type variable occurs in a block, which takes `self`
     measure variance_of_block(ps :: map⟨TypeName, seq⟨place⟩⟩, x :: Symbol, block :: Types::Block?) → variance ≜

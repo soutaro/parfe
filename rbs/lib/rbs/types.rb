@@ -175,6 +175,30 @@ module RBS
         end
       end
 
+      # `Function.new` of the gem takes the parameters of the required keywords and those of the optional keywords as
+      # two hashes, and so do `update` and `with`, which make the function with `new`: the keywords of the function
+      # are those of the first hash and then those of the second. The parser calls `initialize` without `new`.
+      module Keywords
+        def initialize(keyword_list: nil, required_keywords: nil, optional_keywords: nil, **fields)
+          if required_keywords || optional_keywords
+            required_keywords ||= Keywords.params(keyword_list || [], true)
+            optional_keywords ||= Keywords.params(keyword_list || [], false)
+            keyword_list =
+              required_keywords.map { |name, param| Keyword.new(name: name, param: param, required: true) } +
+              optional_keywords.map { |name, param| Keyword.new(name: name, param: param, required: false) }
+          end
+          raise ArgumentError, "missing keywords: :required_keywords, :optional_keywords" unless keyword_list
+
+          super(keyword_list: keyword_list, **fields)
+        end
+
+        def self.params(keyword_list, required)
+          keyword_list.select { |keyword| keyword.required == required }.to_h { |keyword| [keyword.name, keyword.param] }
+        end
+      end
+
+      prepend Keywords
+
       # The function with other values of the fields that are given
       def update(**fields)
         with(**fields)
