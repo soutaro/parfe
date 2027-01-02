@@ -222,6 +222,9 @@ class RBSPortTest < Minitest::Test
       Integer x, ?String, key: bool, void, Integer x
       (Integer x) -> void, (Integer x, *untyped rest, key: bool) -> void
       FrozenError
+      Integer x, ?String, *untyped, key: bool, ?size: Integer, ?at: String | Integer x, ?String, *untyped, key: bool, ?at: String, ?size: Integer | [:key] [:size, :at]
+      true true false true
+      key size? at?
     OUTPUT
       require "json"
       require "rbs/types"
@@ -297,6 +300,14 @@ class RBSPortTest < Minitest::Test
       rescue => error
         puts error.class
       end
+
+      # The keywords of a function are one list, which the hashes of the gem are made of and made from, and two
+      # functions are equal with their keywords in any order
+      keywords = function.update(optional_keywords: { size: param.(instance.("Integer")), at: param.(instance.("String")) })
+      swapped = keywords.update(optional_keywords: keywords.optional_keywords.to_a.reverse.to_h)
+      puts "#{keywords.param_to_s} | #{swapped.param_to_s} | #{keywords.required_keywords.keys} #{keywords.optional_keywords.keys}"
+      puts "#{keywords == swapped} #{keywords.hash == swapped.hash} #{keywords == function} #{keywords.sub(subst) == swapped.sub(subst)}"
+      puts keywords.keyword_list.map { |keyword| "#{keyword.name}#{keyword.required ? "" : "?"}" }.join(" ")
     RUBY
   end
 
