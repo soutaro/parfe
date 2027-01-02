@@ -1,0 +1,54 @@
+# The class of the layer that the ancestors of the classes are read from
+extern
+  module RBS
+    class DefinitionBuilder
+      class AncestorBuilder
+        # What the declarations of an environment say of each class, module, and interface itself, as the gem reads
+        # them. The proofs take them not to change.
+        class Declared
+          # The type parameters of the classes and the modules, and of the interfaces
+          model classes :: map⟨TypeName, seq⟨AST::TypeParam⟩⟩
+          model interfaces :: map⟨TypeName, seq⟨AST::TypeParam⟩⟩
+
+          # What each says that it inherits and mixes in: the objects of a class or a module, a class or a module
+          # itself, and an interface
+          model one_instance :: map⟨TypeName, OneAncestors⟩
+          model one_singleton :: map⟨TypeName, OneAncestors⟩
+          model one_interface :: map⟨TypeName, OneAncestors⟩
+
+          # The type parameters of a class or a module, or nil where none is declared with the name
+          def class_params(name :: TypeName) → frozen Array⟨AST::TypeParam⟩?
+            raises  GenericParameterMismatchError
+            ensures result = nil ⇔ name ∉ classes
+            ensures result ≠ nil ⇒ result->elements = classes[name]
+
+          # Whether a class or a module is declared with the name
+          def class?(name :: TypeName) → bool
+            ensures result ⇔ name ∈ classes
+
+          # The same of an interface
+          def interface_params(name :: TypeName) → frozen Array⟨AST::TypeParam⟩?
+            ensures result = nil ⇔ name ∉ interfaces
+            ensures result ≠ nil ⇒ result->elements = interfaces[name]
+
+          # Where a class, a module, or an interface is declared, and where a class says its superclass
+          def location(name :: TypeName) → Location?
+
+          def super_location(name :: TypeName) → Location?
+
+          def one_instance_ancestors(name :: TypeName) → OneAncestors
+            raises  DefinitionError, GenericParameterMismatchError
+            ensures one_instance[name] = result
+
+          def one_singleton_ancestors(name :: TypeName) → OneAncestors
+            raises  DefinitionError, GenericParameterMismatchError
+            ensures one_singleton[name] = result
+
+          def one_interface_ancestors(name :: TypeName) → OneAncestors
+            raises  DefinitionError, GenericParameterMismatchError
+            ensures one_interface[name] = result
+        end
+      end
+    end
+  end
+end

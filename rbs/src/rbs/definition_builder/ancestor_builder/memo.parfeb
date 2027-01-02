@@ -1,0 +1,214 @@
+# shareable_constant_value: literal
+
+module RBS
+  class DefinitionBuilder
+    class AncestorBuilder
+      # The ancestors that were read of the classes, the modules, and the interfaces of the declarations
+      class Memo
+        import Definition::{Ancestor, InstanceAncestors, SingletonAncestors}
+        import AST::TypeParam
+        import Orders::{instance_ordering, singleton_ordering, interface_ordering}
+
+        # Whether the ancestors are those of the name
+        measure instance_read(d :: Declared, name :: TypeName, known :: InstanceAncestors) → bool ≜
+          name ∈ d->classes ∧
+            known.type_name = name ∧
+            known.params->elements = names(class_params(d, name)) ∧
+            instance_ordering(d, name, bare_all(known.ancestors->elements))
+
+        measure singleton_read(d :: Declared, name :: TypeName, known :: SingletonAncestors) → bool ≜
+          name ∈ d->classes ∧
+            known.type_name = name ∧
+            singleton_ordering(d, name, bare_all(known.ancestors->elements))
+
+        measure interface_read(d :: Declared, name :: TypeName, known :: InstanceAncestors) → bool ≜
+          name ∈ d->interfaces ∧
+            known.type_name = name ∧
+            known.params->elements = names(interface_params(d, name)) ∧
+            interface_ordering(d, name, bare_all(known.ancestors->elements))
+
+        # The first `n` ancestors without their type arguments, and the names of the first `n` type parameters: what
+        # `bare_all` and `names` are, written for the invariants, where a comprehension is not read
+        measure bared(all :: seq⟨Ancestor::t⟩, n :: Integer) → seq⟨Ancestor::t⟩ ≜
+          if n ≤ 0 ∨ n > all.size then [] else bared(all, n - 1) + [bare(all[n - 1])]
+          decreases n
+
+        measure named(params :: seq⟨TypeParam⟩, n :: Integer) → seq⟨Symbol⟩ ≜
+          if n ≤ 0 ∨ n > params.size then [] else named(params, n - 1) + [params[n - 1].name]
+          decreases n
+
+        lemma ancestors_step: ∀ s :: seq⟨Ancestor::t⟩, i :: Integer.
+          0 ≤ i < s.size ⇒ s.first(i + 1) = s.first(i) + [s[i]]
+        end
+
+        lemma params_step: ∀ s :: seq⟨TypeParam⟩, i :: Integer.
+          0 ≤ i < s.size ⇒ s.first(i + 1) = s.first(i) + [s[i]]
+        end
+
+        lemma bared_all: ∀ all :: seq⟨Ancestor::t⟩, n :: Integer.
+          0 ≤ n ≤ all.size ⇒ bared(all, n) = bare_all(all.first(n))
+          decreases n
+          if n > 0
+            assert bared(all, n - 1) = bare_all(all.first(n - 1)) by bared_all(all, n - 1)
+            assert all.first(n - 1 + 1) = all.first(n - 1) + [all[n - 1]]
+              by ancestors_step(all, n - 1)
+            show bared(all, n) =
+              bare_all(all.first(n - 1)) + [bare(all[n - 1])] =
+              bare_all(all.first(n))
+          else
+            show bared(all, n) = [] = bare_all(all.first(n))
+          end
+        end
+
+        lemma named_all: ∀ params :: seq⟨TypeParam⟩, n :: Integer.
+          0 ≤ n ≤ params.size ⇒ named(params, n) = names(params.first(n))
+          decreases n
+          if n > 0
+            assert named(params, n - 1) = names(params.first(n - 1)) by named_all(params, n - 1)
+            assert params.first(n - 1 + 1) = params.first(n - 1) + [params[n - 1]]
+              by params_step(params, n - 1)
+            show named(params, n) =
+              names(params.first(n - 1)) + [params[n - 1].name] =
+              names(params.first(n))
+          else
+            show named(params, n) = [] = names(params.first(n))
+          end
+        end
+
+        lemma bared_whole: ∀ all :: seq⟨Ancestor::t⟩. bared(all, all.size) = bare_all(all)
+          assert bared(all, all.size) = bare_all(all.first(all.size)) by bared_all(all, all.size)
+          show bared(all, all.size) = bare_all(all)
+        end
+
+        lemma named_whole: ∀ params :: seq⟨TypeParam⟩. named(params, params.size) = names(params)
+          assert named(params, params.size) = names(params.first(params.size))
+            by named_all(params, params.size)
+          show named(params, params.size) = names(params)
+        end
+
+        # What `instance_read`, `singleton_read`, and `interface_read` are, for the invariants
+        measure instance_known(d :: Declared, name :: TypeName, known :: InstanceAncestors) → bool ≜
+          name ∈ d->classes ∧
+            known.type_name = name ∧
+            known.params->elements = named(class_params(d, name), class_params(d, name).size) ∧
+            instance_ordering(d, name, bared(known.ancestors->elements, known.ancestors.size))
+
+        measure singleton_known(d :: Declared, name :: TypeName, known :: SingletonAncestors) → bool ≜
+          name ∈ d->classes ∧
+            known.type_name = name ∧
+            singleton_ordering(d, name, bared(known.ancestors->elements, known.ancestors.size))
+
+        measure interface_known(d :: Declared, name :: TypeName, known :: InstanceAncestors) → bool ≜
+          name ∈ d->interfaces ∧
+            known.type_name = name ∧
+            known.params->elements = named(
+              interface_params(d, name),
+              interface_params(d, name).size
+            ) ∧
+            interface_ordering(d, name, bared(known.ancestors->elements, known.ancestors.size))
+
+        let @declared :: Declared
+        untracked let @instances :: own Hash⟨TypeName, InstanceAncestors⟩
+        untracked let @singletons :: own Hash⟨TypeName, SingletonAncestors⟩
+        untracked let @interfaces :: own Hash⟨TypeName, InstanceAncestors⟩
+
+        invariant ∀ x ∈ @instances->entries. instance_known(@declared, x, @instances->entries[x])
+
+        invariant ∀ x ∈ @singletons->entries. singleton_known(@declared, x, @singletons->entries[x])
+
+        invariant ∀ x ∈ @interfaces->entries. interface_known(@declared, x, @interfaces->entries[x])
+
+        attr_reader :declared
+
+        def initialize(declared :: Declared) → void
+          ensures self.declared′ = declared
+          @declared = declared
+          @instances = new Hash⟨TypeName, InstanceAncestors⟩
+          @singletons = new Hash⟨TypeName, SingletonAncestors⟩
+          @interfaces = new Hash⟨TypeName, InstanceAncestors⟩
+        end
+
+        def instance(name :: TypeName) → InstanceAncestors?
+          ensures result ≠ nil ⇒ instance_read(declared, name, result)
+          let known = @instances[name]
+          if known
+            assert bared(known.ancestors->elements, known.ancestors.size) = bare_all(
+              known.ancestors->elements
+            )
+              by bared_whole(known.ancestors->elements)
+            assert named(class_params(@declared, name), class_params(@declared, name).size) = names(
+              class_params(@declared, name)
+            )
+              by named_whole(class_params(@declared, name))
+          end
+          known
+        end
+
+        def keep_instance(name :: TypeName, made :: InstanceAncestors) → void
+          requires instance_read(declared, name, made)
+          assert bared(made.ancestors->elements, made.ancestors.size) = bare_all(
+            made.ancestors->elements
+          )
+            by bared_whole(made.ancestors->elements)
+          assert named(class_params(@declared, name), class_params(@declared, name).size) = names(
+            class_params(@declared, name)
+          )
+            by named_whole(class_params(@declared, name))
+          @instances[name] = made
+        end
+
+        def singleton(name :: TypeName) → SingletonAncestors?
+          ensures result ≠ nil ⇒ singleton_read(declared, name, result)
+          let known = @singletons[name]
+          if known
+            assert bared(known.ancestors->elements, known.ancestors.size) = bare_all(
+              known.ancestors->elements
+            )
+              by bared_whole(known.ancestors->elements)
+          end
+          known
+        end
+
+        def keep_singleton(name :: TypeName, made :: SingletonAncestors) → void
+          requires singleton_read(declared, name, made)
+          assert bared(made.ancestors->elements, made.ancestors.size) = bare_all(
+            made.ancestors->elements
+          )
+            by bared_whole(made.ancestors->elements)
+          @singletons[name] = made
+        end
+
+        def interface(name :: TypeName) → InstanceAncestors?
+          ensures result ≠ nil ⇒ interface_read(declared, name, result)
+          let known = @interfaces[name]
+          if known
+            assert bared(known.ancestors->elements, known.ancestors.size) = bare_all(
+              known.ancestors->elements
+            )
+              by bared_whole(known.ancestors->elements)
+            assert named(
+              interface_params(@declared, name),
+              interface_params(@declared, name).size
+            ) = names(interface_params(@declared, name))
+              by named_whole(interface_params(@declared, name))
+          end
+          known
+        end
+
+        def keep_interface(name :: TypeName, made :: InstanceAncestors) → void
+          requires interface_read(declared, name, made)
+          assert bared(made.ancestors->elements, made.ancestors.size) = bare_all(
+            made.ancestors->elements
+          )
+            by bared_whole(made.ancestors->elements)
+          assert named(
+            interface_params(@declared, name),
+            interface_params(@declared, name).size
+          ) = names(interface_params(@declared, name))
+            by named_whole(interface_params(@declared, name))
+          @interfaces[name] = made
+        end
+      end
+    end
+  end
+end

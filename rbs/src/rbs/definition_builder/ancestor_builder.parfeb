@@ -1,0 +1,554 @@
+# shareable_constant_value: literal
+
+module RBS
+  class DefinitionBuilder
+    class AncestorBuilder
+      import Definition::{Ancestor, InstanceAncestors, SingletonAncestors, applied}
+      import AST::TypeParam
+      import Reading::{Building, instances_in, singletons_in}
+      import Memo::{instance_read, singleton_read, interface_read}
+      import Orders::{instance_ordering, singleton_ordering, interface_ordering, inheriting, mixing, bringing, grounding, including}
+      import Orders::{instance_is, singleton_is, interface_is, instance_ordered, singleton_ordered, interface_ordered}
+      import Orders::{inheriting_none, inheriting_instance, inheriting_singleton, bringing_of, mixing_none, mixing_step}
+      import Orders::{grounding_none, grounding_other, grounding_instance, grounding_singleton, including_none, including_step}
+
+      class OneAncestors
+        def each_ancestor(&blk)
+          let parent = super_class
+          yield parent if parent
+          each_self_type() { |t| yield t }
+          each_included_module() { |m| yield m }
+          each_included_interface() { |m| yield m }
+          each_prepended_module() { |m| yield m }
+          each_extended_module() { |m| yield m }
+          each_extended_interface() { |m| yield m }
+        end
+
+        def each_self_type(&blk)
+          let all = self_types
+          all.each { |t| yield t } if all
+        end
+
+        def each_included_module(&blk)
+          let all = included_modules
+          all.each { |m| yield m } if all
+        end
+
+        def each_included_interface(&blk)
+          let all = included_interfaces
+          all.each { |m| yield m } if all
+        end
+
+        def each_prepended_module(&blk)
+          let all = prepended_modules
+          all.each { |m| yield m } if all
+        end
+
+        def each_extended_module(&blk)
+          let all = extended_modules
+          all.each { |m| yield m } if all
+        end
+
+        def each_extended_interface(&blk)
+          let all = extended_interfaces
+          all.each { |m| yield m } if all
+        end
+      end
+
+      # The type parameters as types: the type arguments of a class as it is declared, and of an interface
+      measure variables(params :: seq⟨TypeParam⟩) → seq⟨Types::t⟩ ≜
+        [Types::Variable(p.name, p.location) | p ∈ params]
+
+      measure plain_variables(params :: seq⟨TypeParam⟩) → seq⟨Types::t⟩ ≜
+        [Types::Variable(p.name, nil) | p ∈ params]
+
+      # The classes and the modules, and the interfaces, that are not being read: each call takes one more
+      measure free_instances(d :: Declared, building :: Building?) → set⟨TypeName⟩ ≜
+        d->classes.keys - instances_in(building)
+
+      measure free_singletons(d :: Declared, building :: Building?) → set⟨TypeName⟩ ≜
+        d->classes.keys - singletons_in(building)
+
+      measure free_interfaces(d :: Declared, building :: Building?) → set⟨TypeName⟩ ≜
+        d->interfaces.keys - instances_in(building)
+
+      lemma modules_step: ∀ s :: seq⟨Ancestor::Instance⟩, i :: Integer.
+        0 ≤ i < s.size ⇒ s.first(i + 1) = s.first(i) + [s[i]]
+      end
+
+      lemma types_step: ∀ s :: seq⟨Ancestor::t⟩, i :: Integer.
+        0 ≤ i < s.size ⇒ s.first(i + 1) = s.first(i) + [s[i]]
+      end
+
+      let @env :: Environment
+      let @declared :: Declared
+
+      # The ancestors that were read
+      let @memo :: Memo
+
+      invariant @memo.declared = @declared
+
+      attr_reader :env, :declared
+
+      def initialize(env:, declared:)
+        @env = env
+        @declared = declared
+        @memo = new Memo(declared)
+      end
+
+      def one_instance_ancestors(type_name)
+        @declared.one_instance_ancestors(type_name)
+      end
+
+      def one_singleton_ancestors(type_name)
+        @declared.one_singleton_ancestors(type_name)
+      end
+
+      def one_interface_ancestors(type_name)
+        @declared.one_interface_ancestors(type_name)
+      end
+
+      def instance_ancestors(type_name)
+        let all = instance_of(type_name, nil)
+        assert order_of_instance(@declared, type_name) = bare_all(all.ancestors->elements)
+          by instance_is(@declared, type_name, bare_all(all.ancestors->elements))
+        all
+      end
+
+      def singleton_ancestors(type_name)
+        let all = singleton_of(type_name, nil)
+        assert order_of_singleton(@declared, type_name) = bare_all(all.ancestors->elements)
+          by singleton_is(@declared, type_name, bare_all(all.ancestors->elements))
+        all
+      end
+
+      def interface_ancestors(type_name)
+        let all = interface_of(type_name, nil)
+        assert order_of_interface(@declared, type_name) = bare_all(all.ancestors->elements)
+          by interface_is(@declared, type_name, bare_all(all.ancestors->elements))
+        all
+      end
+
+      # The ancestors of the objects of a class or a module, which is an ancestor of those that are being read
+      private def instance_of(name :: TypeName, building :: Building?) → InstanceAncestors
+        raises    DefinitionError, GenericParameterMismatchError
+        ensures   instance_read(@declared, name, result)
+        decreases free_instances(@declared, building), free_singletons(@declared, building), 0
+        let known = @memo.instance(name)
+        return known if known
+        let params = @declared.class_params(name)
+        raise "Unknown name for instance_ancestors: #{name}" unless params
+        let me = new Ancestor::Instance(name: name, args: variables_of(params), source: nil)
+        if Reading.instance?(building, name)
+          raise new RecursiveAncestorError(
+              ancestors: Reading.chain(building) + [me],
+              location: @declared.location(name)
+            )
+        end
+        let inner = Reading.entered(building, me)
+        assert name ∈ @declared->classes.keys ∧ name ∉ instances_in(building)
+        assert instances_in(inner) = instances_in(building) ∪ {name} ∧
+          singletons_in(inner) = singletons_in(building)
+        let one = @declared.one_instance_ancestors(name)
+        let above = inherited_of(one.super_class, @declared.super_location(name), inner)
+        ground(one.self_types, inner)
+        let rest = mixed_of(one.included_modules, inner)
+        let first = mixed_of(one.prepended_modules, inner)
+        let made = joined(name, params, me, one, first, rest, above)
+        @memo.keep_instance(name, made)
+        made
+      end
+
+      # The ancestors of the objects of a class or a module, of what it has from the others
+      private def joined(
+        name :: TypeName,
+        params :: frozen Array⟨TypeParam⟩,
+        me :: Ancestor::Instance,
+        one :: OneAncestors,
+        first :: frozen Array⟨Ancestor::t⟩,
+        rest :: frozen Array⟨Ancestor::t⟩,
+        above :: frozen Array⟨Ancestor::t⟩
+      ) → InstanceAncestors
+        requires name ∈ @declared->classes ∧ params->elements = class_params(@declared, name)
+        requires me.name = name ∧ me.source = nil
+        requires @declared->one_instance[name] = one ∧ grounding(@declared, types(one.self_types))
+        requires mixing(@declared, list(one.prepended_modules), bare_all(first->elements))
+        requires mixing(@declared, list(one.included_modules), bare_all(rest->elements))
+        requires inheriting(@declared, one.super_class, bare_all(above->elements))
+        ensures  instance_read(@declared, name, result)
+        let made = new InstanceAncestors(
+          type_name: name,
+          params: params.map { |param| param.name },
+          ancestors: first + [me] + rest + above
+        )
+        assert instance_ordering(
+          @declared,
+          name,
+          bare_all(first->elements + [me] + rest->elements + above->elements)
+        )
+          by instance_ordered(
+            @declared,
+            name,
+            one,
+            bare_all(first->elements),
+            bare_all(rest->elements),
+            bare_all(above->elements)
+          )
+        made
+      end
+
+      # The ancestors of a class or a module itself
+      private def singleton_of(name :: TypeName, building :: Building?) → SingletonAncestors
+        raises    DefinitionError, GenericParameterMismatchError
+        ensures   singleton_read(@declared, name, result)
+        decreases free_instances(@declared, building), free_singletons(@declared, building), 0
+        let known = @memo.singleton(name)
+        return known if known
+        raise "Unknown name for singleton_ancestors: #{name}" unless @declared.class?(name)
+        let me = new Ancestor::Singleton(name: name, source: nil)
+        if Reading.singleton?(building, name)
+          raise new RecursiveAncestorError(
+              ancestors: Reading.chain(building) + [me],
+              location: @declared.location(name)
+            )
+        end
+        let inner = Reading.entered(building, me)
+        assert name ∈ @declared->classes.keys ∧ name ∉ singletons_in(building)
+        assert singletons_in(inner) = singletons_in(building) ∪ {name} ∧
+          instances_in(inner) = instances_in(building)
+        let one = @declared.one_singleton_ancestors(name)
+        let above = inherited_of(one.super_class, nil, inner)
+        let rest = mixed_of(one.extended_modules, inner)
+        let made = new SingletonAncestors(
+          type_name: name,
+          ancestors: ([me] :: frozen Array⟨Ancestor::t⟩) + rest + above
+        )
+        assert singleton_ordering(
+          @declared,
+          name,
+          [Ancestor::Singleton(name, nil)] + bare_all(rest->elements) + bare_all(above->elements)
+        )
+          by singleton_ordered(
+            @declared,
+            name,
+            one,
+            bare_all(rest->elements),
+            bare_all(above->elements)
+          )
+        @memo.keep_singleton(name, made)
+        made
+      end
+
+      # What a class has from its superclass
+      private def inherited_of(
+        parent :: Ancestor::t?,
+        location :: Location?,
+        inner :: Building
+      ) → frozen Array⟨Ancestor::t⟩
+        raises    DefinitionError, GenericParameterMismatchError
+        ensures   inheriting(@declared, parent, bare_all(result->elements))
+        decreases free_instances(@declared, inner), free_singletons(@declared, inner), 1
+        case parent
+        when Ancestor::Instance
+          let theirs = instance_of(parent.name, inner)
+          let all = passed_of(theirs, parent, :super, location)
+          assert bringing(
+            @declared,
+            parent,
+            :super,
+            all_from(bare_all(theirs.ancestors->elements), parent.name, :super)
+          )
+            by bringing_of(@declared, parent, :super, bare_all(theirs.ancestors->elements))
+          assert inheriting(@declared, parent, bare_all(all->elements))
+            by inheriting_instance(@declared, parent, bare_all(all->elements))
+          all
+        when Ancestor::Singleton
+          let theirs = singleton_of(parent.name, inner)
+          assert inheriting(@declared, parent, bare_all(theirs.ancestors->elements))
+            by inheriting_singleton(@declared, parent, bare_all(theirs.ancestors->elements))
+          theirs.ancestors
+        else
+          assert inheriting(@declared, nil, []) by inheriting_none(@declared)
+          [] :: frozen Array⟨Ancestor::t⟩
+        end
+      end
+
+      # What a class has from the modules that it mixes in
+      private def mixed_of(
+        modules :: frozen Array⟨Ancestor::Instance⟩?,
+        inner :: Building
+      ) → frozen Array⟨Ancestor::t⟩
+        raises    DefinitionError, GenericParameterMismatchError
+        ensures   mixing(@declared, list(modules), bare_all(result->elements))
+        decreases free_instances(@declared, inner), free_singletons(@declared, inner), 1
+        var all = [] :: frozen Array⟨Ancestor::t⟩
+        assert mixing(@declared, [], []) by mixing_none(@declared)
+        return all unless modules
+        var index = 0
+        while index < modules.size
+          invariant 0 ≤ index ≤ modules.size
+          invariant mixing(@declared, modules->elements.first(index), bare_all(all->elements))
+          decreases modules.size - index
+          let m = modules.fetch(index)
+          let theirs = instance_of(m.name, inner)
+          let last = passed_of(theirs, m, m.source, location_of(m.source))
+          assert bringing(
+            @declared,
+            m,
+            m.source,
+            all_from(bare_all(theirs.ancestors->elements), m.name, m.source)
+          )
+            by bringing_of(@declared, m, m.source, bare_all(theirs.ancestors->elements))
+          assert modules->elements.first(index + 1) = modules->elements.first(index) + [m]
+            by modules_step(modules->elements, index)
+          assert mixing(
+            @declared,
+            modules->elements.first(index) + [m],
+            bare_all(last->elements) + bare_all(all->elements)
+          )
+            by mixing_step(
+              @declared,
+              modules->elements.first(index),
+              m,
+              bare_all(all->elements),
+              bare_all(last->elements)
+            )
+          all = (last + all).freeze
+          index += 1
+        end
+        all
+      end
+
+      # Reads the ancestors of the self types of a module, where they are classes or modules
+      private def ground(self_types :: frozen Array⟨Ancestor::t⟩?, inner :: Building) → void
+        raises    DefinitionError, GenericParameterMismatchError
+        ensures   grounding(@declared, types(self_types))
+        decreases free_instances(@declared, inner), free_singletons(@declared, inner), 1
+        assert grounding(@declared, []) by grounding_none(@declared)
+        return unless self_types
+        var index = 0
+        while index < self_types.size
+          invariant 0 ≤ index ≤ self_types.size
+          invariant grounding(@declared, self_types->elements.first(index))
+          decreases self_types.size - index
+          let one = self_types.fetch(index)
+          assert self_types->elements.first(index + 1) = self_types->elements.first(index) + [one]
+            by types_step(self_types->elements, index)
+          case one
+          when Ancestor::Singleton
+            let theirs = singleton_of(one.name, inner)
+            assert grounding(@declared, self_types->elements.first(index) + [one])
+              by grounding_singleton(
+                @declared,
+                self_types->elements.first(index),
+                one,
+                bare_all(theirs.ancestors->elements)
+              )
+          when Ancestor::Instance
+            let kind = one.name.class?
+            if kind
+              let theirs = instance_of(one.name, inner)
+              assert grounding(@declared, self_types->elements.first(index) + [one])
+                by grounding_instance(
+                  @declared,
+                  self_types->elements.first(index),
+                  one,
+                  bare_all(theirs.ancestors->elements)
+                )
+            else
+              assert grounding(@declared, self_types->elements.first(index) + [one])
+                by grounding_other(@declared, self_types->elements.first(index), one)
+            end
+          end
+          index += 1
+        end
+      end
+
+      # The ancestors of an interface, which is an ancestor of those that are being read
+      private def interface_of(name :: TypeName, building :: Building?) → InstanceAncestors
+        raises    DefinitionError, GenericParameterMismatchError
+        ensures   interface_read(@declared, name, result)
+        decreases free_interfaces(@declared, building), 0
+        let known = @memo.interface(name)
+        return known if known
+        let params = @declared.interface_params(name)
+        raise "Unknown name for interface_ancestors: #{name}" unless params
+        let me = new Ancestor::Instance(name: name, args: plain_variables_of(params), source: nil)
+        if Reading.instance?(building, name)
+          raise new RecursiveAncestorError(
+              ancestors: Reading.chain(building) + [me],
+              location: @declared.location(name)
+            )
+        end
+        let inner = Reading.entered(building, me)
+        assert name ∈ @declared->interfaces.keys ∧ name ∉ instances_in(building)
+        assert instances_in(inner) = instances_in(building) ∪ {name}
+        let one = @declared.one_interface_ancestors(name)
+        let rest = included_of(one.included_interfaces, inner)
+        let made = new InstanceAncestors(
+          type_name: name,
+          params: params.map { |param| param.name },
+          ancestors: ([me] :: frozen Array⟨Ancestor::t⟩) + rest
+        )
+        assert interface_ordering(
+          @declared,
+          name,
+          [Ancestor::Instance(name, [], nil)] + bare_all(rest->elements)
+        )
+          by interface_ordered(@declared, name, one, bare_all(rest->elements))
+        @memo.keep_interface(name, made)
+        made
+      end
+
+      # What an interface has from the interfaces that it includes
+      private def included_of(
+        interfaces :: frozen Array⟨Ancestor::Instance⟩?,
+        inner :: Building
+      ) → frozen Array⟨Ancestor::t⟩
+        raises    DefinitionError, GenericParameterMismatchError
+        ensures   including(@declared, list(interfaces), bare_all(result->elements))
+        decreases free_interfaces(@declared, inner), 1
+        var all = [] :: frozen Array⟨Ancestor::t⟩
+        assert including(@declared, [], []) by including_none(@declared)
+        return all unless interfaces
+        var index = 0
+        while index < interfaces.size
+          invariant 0 ≤ index ≤ interfaces.size
+          invariant including(@declared, interfaces->elements.first(index), bare_all(all->elements))
+          decreases interfaces.size - index
+          let m = interfaces.fetch(index)
+          let theirs = interface_of(m.name, inner)
+          let last = passed_of(theirs, m, m.source, location_of(m.source))
+          assert interfaces->elements.first(index + 1) = interfaces->elements.first(index) + [m]
+            by modules_step(interfaces->elements, index)
+          assert including(
+            @declared,
+            interfaces->elements.first(index) + [m],
+            all_from(bare_all(theirs.ancestors->elements), m.name, m.source) + bare_all(
+              all->elements
+            )
+          )
+            by including_step(
+              @declared,
+              interfaces->elements.first(index),
+              m,
+              bare_all(all->elements),
+              bare_all(theirs.ancestors->elements)
+            )
+          all = (last + all).freeze
+          index += 1
+        end
+        all
+      end
+
+      # The ancestors of a class, a module, or an interface as another one has them, which inherits or mixes it in
+      # from `source` with type arguments
+      private def passed_of(
+        theirs :: InstanceAncestors,
+        m :: Ancestor::Instance,
+        source :: Ancestor::source,
+        location :: Location?
+      ) → fresh Array⟨Ancestor::t⟩
+        raises  InvalidTypeApplicationError
+        ensures bare_all(result->elements) = all_from(
+          bare_all(theirs.ancestors->elements),
+          m.name,
+          source
+        )
+        let applied = theirs.apply(m.args, env: @env, location: location)
+        let out = new Array⟨Ancestor::t⟩
+        var index = 0
+        while index < applied.size
+          invariant 0 ≤ index ≤ applied.size ∧ out.size = index
+          invariant bare_all(out->elements) = from_first(
+            bare_all(theirs.ancestors->elements),
+            m.name,
+            source,
+            index
+          )
+          decreases applied.size - index
+          out << filled(applied.fetch(index), m.name, source)
+          index += 1
+        end
+        out
+      end
+
+      # The ancestor from `source`, where it is the class, the module, or the interface `name` itself
+      private def filled(
+        ancestor :: Ancestor::t,
+        name :: TypeName,
+        source :: Ancestor::source
+      ) → Ancestor::t
+        ensures ancestor is Ancestor::Singleton ⇒ result = ancestor
+        ensures ancestor is Ancestor::Instance ⇒
+          result is Ancestor::Instance ∧
+            result.name = ancestor.name ∧
+            result.args = ancestor.args ∧
+            result.source = (if ancestor.name = name ∧ ancestor.source = nil
+              then source
+              else ancestor.source)
+        case ancestor
+        when Ancestor::Instance
+          let theirs = ancestor.source
+          if ancestor.name == name && theirs.nil?
+            new Ancestor::Instance(name: ancestor.name, args: ancestor.args, source: source)
+          else
+            ancestor
+          end
+        when Ancestor::Singleton then ancestor
+        end
+      end
+
+      # Where a member that mixes a module in is written
+      private def location_of(source :: Ancestor::source) → Location?
+        case source
+        when AST::Members::Include then source.location
+        when AST::Members::Extend then source.location
+        when AST::Members::Prepend then source.location
+        when AST::Ruby::Members::IncludeMember then source.location
+        when AST::Ruby::Members::ExtendMember then source.location
+        when AST::Ruby::Members::PrependMember then source.location
+        when AST::Declarations::Module::Self then source.location
+        else
+          nil
+        end
+      end
+
+      # The type parameters as types, where they are written
+      private def variables_of(params :: frozen Array⟨TypeParam⟩) → frozen Array⟨Types::t⟩
+        ensures result->elements = variables(params->elements)
+        let out = new Array⟨Types::t⟩
+        var index = 0
+        while index < params.size
+          invariant 0 ≤ index ≤ params.size ∧ out.size = index
+          invariant ∀ i ∈ 0...index.
+            out->elements[i] = Types::Variable(
+              params->elements[i].name,
+              params->elements[i].location
+            )
+          decreases params.size - index
+          let param = params.fetch(index)
+          out << new Types::Variable(name: param.name, location: param.location)
+          index += 1
+        end
+        out
+      end
+
+      # The type parameters as types
+      private def plain_variables_of(params :: frozen Array⟨TypeParam⟩) → frozen Array⟨Types::t⟩
+        ensures result->elements = plain_variables(params->elements)
+        let out = new Array⟨Types::t⟩
+        var index = 0
+        while index < params.size
+          invariant 0 ≤ index ≤ params.size ∧ out.size = index
+          invariant ∀ i ∈ 0...index.
+            out->elements[i] = Types::Variable(params->elements[i].name, nil)
+          decreases params.size - index
+          out << new Types::Variable(name: params.fetch(index).name, location: nil)
+          index += 1
+        end
+        out
+      end
+    end
+  end
+end

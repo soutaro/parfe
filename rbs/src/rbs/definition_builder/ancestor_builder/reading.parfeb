@@ -1,0 +1,75 @@
+# shareable_constant_value: literal
+
+module RBS
+  class DefinitionBuilder
+    class AncestorBuilder
+      # The classes, the modules, and the interfaces whose ancestors are being read
+      module Reading
+        import Definition::Ancestor
+
+        # Those that are being read, from the last one: each is an ancestor of the one before it
+        data Building(outer :: Building?, ancestor :: Ancestor::t)
+        end
+
+        # The names of those whose objects, and of those that are themselves, being read
+        measure instances_in(building :: Building?) → set⟨TypeName⟩ ≜
+          if building = nil
+            then ∅
+            else instances_in(building.outer) ∪ (if building.ancestor is Ancestor::Instance
+              then {building.ancestor.name}
+              else ∅)
+          decreases building
+
+        measure singletons_in(building :: Building?) → set⟨TypeName⟩ ≜
+          if building = nil
+            then ∅
+            else singletons_in(building.outer) ∪ (if building.ancestor is Ancestor::Singleton
+              then {building.ancestor.name}
+              else ∅)
+          decreases building
+
+        # Those that are being read with one more, whose ancestors are read next
+        def self.entered(building :: Building?, me :: Ancestor::t) → Building
+          ensures instances_in(result) = instances_in(building) ∪ (if me is Ancestor::Instance
+            then {me.name}
+            else ∅)
+          ensures singletons_in(result) = singletons_in(building) ∪ (if me is Ancestor::Singleton
+            then {me.name}
+            else ∅)
+          new Building(outer: building, ancestor: me)
+        end
+
+        # Whether the objects of the class, the module, or the interface are being read
+        def self.instance?(building :: Building?, name :: TypeName) → bool
+          ensures   result ⇔ name ∈ instances_in(building)
+          decreases building
+          return false unless building
+          let ancestor = building.ancestor
+          case ancestor
+          when Ancestor::Instance then return true if ancestor.name == name
+          end
+          instance?(building.outer, name)
+        end
+
+        # Whether the class or the module itself is being read
+        def self.singleton?(building :: Building?, name :: TypeName) → bool
+          ensures   result ⇔ name ∈ singletons_in(building)
+          decreases building
+          return false unless building
+          let ancestor = building.ancestor
+          case ancestor
+          when Ancestor::Singleton then return true if ancestor.name == name
+          end
+          singleton?(building.outer, name)
+        end
+
+        # Those that are being read, from the first one
+        def self.chain(building :: Building?) → frozen Array⟨Ancestor::t⟩
+          decreases building
+          return [] :: frozen Array⟨Ancestor::t⟩ unless building
+          chain(building.outer) + [building.ancestor]
+        end
+      end
+    end
+  end
+end

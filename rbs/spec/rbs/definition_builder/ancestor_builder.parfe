@@ -1,0 +1,196 @@
+# shareable_constant_value: literal
+
+module RBS
+  class DefinitionBuilder
+    # The ancestors of the classes, the modules, and the interfaces of an environment: what each inherits and mixes in
+    # itself, and all of them in the order that a method is looked up in
+    class AncestorBuilder
+      import Definition::{Ancestor, InstanceAncestors, SingletonAncestors}
+      import AST::TypeParam
+
+      # What a class, a module, or an interface says itself that it inherits and mixes in. The objects of a class or a
+      # module have the superclass or the self types, and the modules that are included and prepended; a class or a
+      # module itself has the superclass and the modules that it is extended with; an interface has the interfaces that
+      # it includes. The others are nil.
+      data OneAncestors(
+        type_name :: TypeName,
+        params :: frozen Array⟨Symbol⟩?,
+        super_class :: Ancestor::t?,
+        self_types :: frozen Array⟨Ancestor::t⟩?,
+        included_modules :: frozen Array⟨Ancestor::Instance⟩?,
+        included_interfaces :: frozen Array⟨Ancestor::Instance⟩?,
+        prepended_modules :: frozen Array⟨Ancestor::Instance⟩?,
+        extended_modules :: frozen Array⟨Ancestor::Instance⟩?,
+        extended_interfaces :: frozen Array⟨Ancestor::Instance⟩?
+      )
+        # Gives the block each of them, from the superclass
+        def each_ancestor(&blk :: λ(Ancestor::t) → void) → void
+
+        def each_self_type(&blk :: λ(Ancestor::t) → void) → void
+
+        def each_included_module(&blk :: λ(Ancestor::Instance) → void) → void
+
+        def each_included_interface(&blk :: λ(Ancestor::Instance) → void) → void
+
+        def each_prepended_module(&blk :: λ(Ancestor::Instance) → void) → void
+
+        def each_extended_module(&blk :: λ(Ancestor::Instance) → void) → void
+
+        def each_extended_interface(&blk :: λ(Ancestor::Instance) → void) → void
+      end
+
+      # The modules of an array that a class has or not
+      measure list(modules :: frozen Array⟨Ancestor::Instance⟩?) → seq⟨Ancestor::Instance⟩ ≜
+        if modules = nil then [] else modules->elements
+
+      measure types(self_types :: frozen Array⟨Ancestor::t⟩?) → seq⟨Ancestor::t⟩ ≜
+        if self_types = nil then [] else self_types->elements
+
+      # The type parameters of a class or a module, and of an interface
+      measure class_params(d :: Declared, name :: TypeName) → seq⟨TypeParam⟩ ≜
+        if name ∈ d->classes then d->classes[name] else []
+
+      measure interface_params(d :: Declared, name :: TypeName) → seq⟨TypeParam⟩ ≜
+        if name ∈ d->interfaces then d->interfaces[name] else []
+
+      measure names(params :: seq⟨TypeParam⟩) → seq⟨Symbol⟩ ≜ [p.name | p ∈ params]
+
+      # An ancestor without its type arguments: what it is, and where the class has it from
+      measure bare(a :: Ancestor::t) → Ancestor::t ≜
+        if a is Ancestor::Instance then Ancestor::Instance(a.name, [], a.source) else a
+
+      measure bare_all(all :: seq⟨Ancestor::t⟩) → seq⟨Ancestor::t⟩ ≜ [bare(a) | a ∈ all]
+
+      # An ancestor of the class, the module, or the interface `name` as another one has it that inherits or mixes
+      # `name` in from `source`: it is from `source` where it is `name` itself
+      measure from(a :: Ancestor::t, name :: TypeName, source :: Ancestor::source) → Ancestor::t ≜
+        if a is Ancestor::Instance ∧ a.name = name ∧ a.source = nil
+          then Ancestor::Instance(a.name, a.args->elements, source)
+          else a
+
+      measure all_from(all :: seq⟨Ancestor::t⟩, name :: TypeName, source :: Ancestor::source) → seq⟨Ancestor::t⟩ ≜
+        from_first(all, name, source, all.size)
+
+      # The first `n` of them, so
+      measure from_first(all :: seq⟨Ancestor::t⟩, name :: TypeName, source :: Ancestor::source, n :: Integer) → seq⟨Ancestor::t⟩ ≜
+        if n ≤ 0 ∨ n > all.size
+          then []
+          else from_first(all, name, source, n - 1) + [from(all[n - 1], name, source)]
+        decreases n
+
+      # The order of the ancestors of the objects of a class or a module, each without its type arguments: what it has
+      # from the modules that it prepends, itself, what it has from the modules that it includes, and what it has from
+      # its superclass. A class that is an ancestor of itself has none, and so does a module with such a self type.
+      least function order_of_instance(d :: Declared, name :: TypeName) → seq⟨Ancestor::t⟩?
+        | name ∈ d->classes ∧
+            d->one_instance[name] = one ∧
+            one ≠ nil ∧
+            grounded(d, types(one.self_types)) ⟹
+          order_of_instance(d, name) = mixed(d, list(one.prepended_modules)) + [Ancestor::Instance(
+            name,
+            [],
+            nil
+          )] + mixed(d, list(one.included_modules)) + inherited(d, one.super_class)
+
+      # The order of the ancestors of a class or a module itself: itself, what it has from the modules that it is
+      # extended with, and what it has from its superclass
+      least function order_of_singleton(d :: Declared, name :: TypeName) → seq⟨Ancestor::t⟩?
+        | name ∈ d->classes ∧ d->one_singleton[name] = one ∧ one ≠ nil ⟹
+          order_of_singleton(d, name) = [Ancestor::Singleton(name, nil)] + mixed(
+            d,
+            list(one.extended_modules)
+          ) + inherited(d, one.super_class)
+
+      # What a class has from its superclass: the ancestors of the objects of a class, or of a class itself
+      least function inherited(d :: Declared, parent :: Ancestor::t?) → seq⟨Ancestor::t⟩?
+        | inherited(d, nil) = []
+        | parent is Ancestor::Instance ⟹ inherited(d, parent) = brought(d, parent, :super)
+        | parent is Ancestor::Singleton ⟹ inherited(d, parent) = order_of_singleton(d, parent.name)
+
+      # What a class has from the modules that it mixes in: from the last one first
+      least function mixed(d :: Declared, modules :: seq⟨Ancestor::Instance⟩) → seq⟨Ancestor::t⟩?
+        | mixed(d, []) = []
+        | mixed(d, ms + [m]) = brought(d, m, m.source) + mixed(d, ms)
+
+      # What a class has from a class or a module that it inherits or mixes in from `source`: the ancestors of that
+      # one, which is from `source` itself
+      least function brought(d :: Declared, m :: Ancestor::Instance, source :: Ancestor::source) → seq⟨Ancestor::t⟩?
+        | m.name ∈ d->classes ⟹
+          brought(d, m, source) = all_from(order_of_instance(d, m.name), m.name, source)
+
+      # Whether each of the self types of a module has ancestors, where it is a class or a module
+      least predicate grounded(d :: Declared, self_types :: seq⟨Ancestor::t⟩)
+        | grounded(d, [])
+        | grounded(d, ts) ∧ t is Ancestor::Instance ∧ ¬t.name.class? ⟹ grounded(d, ts + [t])
+        | grounded(d, ts) ∧
+            t is Ancestor::Instance ∧
+            t.name.class? ∧
+            order_of_instance(d, t.name) ≠ nil ⟹
+          grounded(d, ts + [t])
+        | grounded(d, ts) ∧ t is Ancestor::Singleton ∧ order_of_singleton(d, t.name) ≠ nil ⟹
+          grounded(d, ts + [t])
+
+      # The order of the ancestors of an interface: itself, and what it has from the interfaces that it includes
+      least function order_of_interface(d :: Declared, name :: TypeName) → seq⟨Ancestor::t⟩?
+        | name ∈ d->interfaces ∧ d->one_interface[name] = one ∧ one ≠ nil ⟹
+          order_of_interface(d, name) = [Ancestor::Instance(name, [], nil)] + included(
+            d,
+            list(one.included_interfaces)
+          )
+
+      # What an interface has from the interfaces that it includes: from the last one first, the ancestors of each,
+      # which is from the member that includes it
+      least function included(d :: Declared, interfaces :: seq⟨Ancestor::Instance⟩) → seq⟨Ancestor::t⟩?
+        | included(d, []) = []
+        | m.name ∈ d->interfaces ⟹
+          included(d, ms + [m]) = all_from(
+            order_of_interface(d, m.name),
+            m.name,
+            m.source
+          ) + included(d, ms)
+
+      def initialize(env: :: Environment, declared: :: Declared) → void
+        ensures self.env′ = env ∧ self.declared′ = declared
+
+      def env → Environment
+
+      # What the declarations say of each class, module, and interface itself
+      def declared → Declared
+
+      # What the objects of a class or a module, a class or a module itself, and an interface inherit and mix in
+      # themselves
+      def one_instance_ancestors(type_name :: TypeName) → OneAncestors
+        raises  DefinitionError, GenericParameterMismatchError
+        ensures declared->one_instance[type_name] = result
+
+      def one_singleton_ancestors(type_name :: TypeName) → OneAncestors
+        raises  DefinitionError, GenericParameterMismatchError
+        ensures declared->one_singleton[type_name] = result
+
+      def one_interface_ancestors(type_name :: TypeName) → OneAncestors
+        raises  DefinitionError, GenericParameterMismatchError
+        ensures declared->one_interface[type_name] = result
+
+      # The ancestors of the objects of a class or a module, with its type parameters. One that is an ancestor of
+      # itself is an error, and a name that is not of a class or a module stops the program.
+      def instance_ancestors(type_name :: TypeName) → InstanceAncestors
+        raises  DefinitionError, GenericParameterMismatchError
+        ensures result.type_name = type_name ∧
+          result.params->elements = names(class_params(declared, type_name)) ∧
+          bare_all(result.ancestors->elements) = order_of_instance(declared, type_name)
+
+      # The ancestors of a class or a module itself
+      def singleton_ancestors(type_name :: TypeName) → SingletonAncestors
+        raises  DefinitionError, GenericParameterMismatchError
+        ensures result.type_name = type_name ∧
+          bare_all(result.ancestors->elements) = order_of_singleton(declared, type_name)
+
+      # The ancestors of an interface, with its type parameters
+      def interface_ancestors(type_name :: TypeName) → InstanceAncestors
+        raises  DefinitionError, GenericParameterMismatchError
+        ensures result.type_name = type_name ∧
+          result.params->elements = names(interface_params(declared, type_name)) ∧
+          bare_all(result.ancestors->elements) = order_of_interface(declared, type_name)
+    end
+  end
+end

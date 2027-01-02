@@ -2093,8 +2093,18 @@ module RBS
         raise "Broken substitution: variables=#{variables}, types=#{types}"
       end
       let subst = new Substitution
-      variables.each_with_index do |variable, index|
-        subst.add(from: variable, to: types.fetch(index))
+      var index = 0
+      while index < variables.size
+        invariant 0 ≤ index ≤ variables.size
+        invariant value(subst) = Types::subst(
+          assigned(variables->elements, types->elements, index),
+          nil,
+          nil,
+          nil
+        )
+        decreases variables.size - index
+        subst.add(from: variables.fetch(index), to: types.fetch(index))
+        index += 1
       end
       subst.instance_type = instance_type
       subst.class_type = class_type

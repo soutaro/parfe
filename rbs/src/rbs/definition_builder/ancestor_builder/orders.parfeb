@@ -1,0 +1,215 @@
+# shareable_constant_value: literal
+
+module RBS
+  class DefinitionBuilder
+    class AncestorBuilder
+      # The orders of the ancestors as predicates, each of which is another one: a proof reads what a call of one is, and
+      # then what the calls in that are, and no more, so the methods that put the orders together do not read the rules
+      # of the orders, and the lemmas here, which do, say what the rules give
+      module Orders
+        import Definition::Ancestor
+
+        least predicate instance_order(d :: Declared, name :: TypeName, all :: seq⟨Ancestor::t⟩)
+          | order_of_instance(d, name) = all ⟹ instance_order(d, name, all)
+
+        least predicate instance_ordering(d :: Declared, name :: TypeName, all :: seq⟨Ancestor::t⟩)
+          | instance_order(d, name, all) ⟹ instance_ordering(d, name, all)
+
+        least predicate singleton_order(d :: Declared, name :: TypeName, all :: seq⟨Ancestor::t⟩)
+          | order_of_singleton(d, name) = all ⟹ singleton_order(d, name, all)
+
+        least predicate singleton_ordering(d :: Declared, name :: TypeName, all :: seq⟨Ancestor::t⟩)
+          | singleton_order(d, name, all) ⟹ singleton_ordering(d, name, all)
+
+        least predicate interface_order(d :: Declared, name :: TypeName, all :: seq⟨Ancestor::t⟩)
+          | order_of_interface(d, name) = all ⟹ interface_order(d, name, all)
+
+        least predicate interface_ordering(d :: Declared, name :: TypeName, all :: seq⟨Ancestor::t⟩)
+          | interface_order(d, name, all) ⟹ interface_ordering(d, name, all)
+
+        least predicate inherits(d :: Declared, parent :: Ancestor::t?, all :: seq⟨Ancestor::t⟩)
+          | inherited(d, parent) = all ⟹ inherits(d, parent, all)
+
+        least predicate inheriting(d :: Declared, parent :: Ancestor::t?, all :: seq⟨Ancestor::t⟩)
+          | inherits(d, parent, all) ⟹ inheriting(d, parent, all)
+
+        least predicate mixes(d :: Declared, modules :: seq⟨Ancestor::Instance⟩, all :: seq⟨Ancestor::t⟩)
+          | mixed(d, modules) = all ⟹ mixes(d, modules, all)
+
+        least predicate mixing(d :: Declared, modules :: seq⟨Ancestor::Instance⟩, all :: seq⟨Ancestor::t⟩)
+          | mixes(d, modules, all) ⟹ mixing(d, modules, all)
+
+        least predicate brings(d :: Declared, m :: Ancestor::Instance, source :: Ancestor::source, all :: seq⟨Ancestor::t⟩)
+          | brought(d, m, source) = all ⟹ brings(d, m, source, all)
+
+        least predicate bringing(d :: Declared, m :: Ancestor::Instance, source :: Ancestor::source, all :: seq⟨Ancestor::t⟩)
+          | brings(d, m, source, all) ⟹ bringing(d, m, source, all)
+
+        least predicate grounds(d :: Declared, self_types :: seq⟨Ancestor::t⟩)
+          | grounded(d, self_types) ⟹ grounds(d, self_types)
+
+        least predicate grounding(d :: Declared, self_types :: seq⟨Ancestor::t⟩)
+          | grounds(d, self_types) ⟹ grounding(d, self_types)
+
+        least predicate includes(d :: Declared, interfaces :: seq⟨Ancestor::Instance⟩, all :: seq⟨Ancestor::t⟩)
+          | included(d, interfaces) = all ⟹ includes(d, interfaces, all)
+
+        least predicate including(d :: Declared, interfaces :: seq⟨Ancestor::Instance⟩, all :: seq⟨Ancestor::t⟩)
+          | includes(d, interfaces, all) ⟹ including(d, interfaces, all)
+
+        # The orders are what the predicates say
+        lemma instance_is: ∀ d :: Declared, name :: TypeName, all :: seq⟨Ancestor::t⟩.
+          instance_ordering(d, name, all) ⇒ order_of_instance(d, name) = all
+        end
+
+        lemma singleton_is: ∀ d :: Declared, name :: TypeName, all :: seq⟨Ancestor::t⟩.
+          singleton_ordering(d, name, all) ⇒ order_of_singleton(d, name) = all
+        end
+
+        lemma interface_is: ∀ d :: Declared, name :: TypeName, all :: seq⟨Ancestor::t⟩.
+          interface_ordering(d, name, all) ⇒ order_of_interface(d, name) = all
+        end
+
+        # The rule of each order
+        lemma instance_ordered: ∀ d :: Declared, name :: TypeName, one :: OneAncestors,
+            first, rest, above :: seq⟨Ancestor::t⟩.
+          name ∈ d->classes ∧
+          d->one_instance[name] = one ∧
+          grounding(d, types(one.self_types)) ∧
+          mixing(d, list(one.prepended_modules), first) ∧
+          mixing(d, list(one.included_modules), rest) ∧
+          inheriting(d, one.super_class, above) ⇒
+            instance_ordering(d, name, first + [Ancestor::Instance(name, [], nil)] + rest + above)
+          assert grounded(d, types(one.self_types))
+          assert mixed(d, list(one.prepended_modules)) = first ∧
+            mixed(d, list(one.included_modules)) = rest
+          assert inherited(d, one.super_class) = above
+          assert order_of_instance(d, name) = first + [Ancestor::Instance(
+            name,
+            [],
+            nil
+          )] + rest + above
+          show instance_ordering(
+            d,
+            name,
+            first + [Ancestor::Instance(name, [], nil)] + rest + above
+          )
+        end
+
+        lemma singleton_ordered: ∀ d :: Declared, name :: TypeName, one :: OneAncestors,
+            rest, above :: seq⟨Ancestor::t⟩.
+          name ∈ d->classes ∧
+          d->one_singleton[name] = one ∧
+          mixing(d, list(one.extended_modules), rest) ∧
+          inheriting(d, one.super_class, above) ⇒
+            singleton_ordering(d, name, [Ancestor::Singleton(name, nil)] + rest + above)
+          assert mixed(d, list(one.extended_modules)) = rest ∧ inherited(d, one.super_class) = above
+          assert order_of_singleton(d, name) = [Ancestor::Singleton(name, nil)] + rest + above
+          show singleton_ordering(d, name, [Ancestor::Singleton(name, nil)] + rest + above)
+        end
+
+        lemma interface_ordered: ∀ d :: Declared, name :: TypeName, one :: OneAncestors,
+            rest :: seq⟨Ancestor::t⟩.
+          name ∈ d->interfaces ∧
+          d->one_interface[name] = one ∧
+          including(d, list(one.included_interfaces), rest) ⇒
+            interface_ordering(d, name, [Ancestor::Instance(name, [], nil)] + rest)
+          assert included(d, list(one.included_interfaces)) = rest
+          assert order_of_interface(d, name) = [Ancestor::Instance(name, [], nil)] + rest
+          show interface_ordering(d, name, [Ancestor::Instance(name, [], nil)] + rest)
+        end
+
+        lemma inheriting_none: ∀ d :: Declared. inheriting(d, nil, [])
+          assert inherited(d, nil) = []
+          show inheriting(d, nil, [])
+        end
+
+        lemma inheriting_instance: ∀ d :: Declared, parent :: Ancestor::Instance,
+            all :: seq⟨Ancestor::t⟩.
+          bringing(d, parent, :super, all) ⇒ inheriting(d, parent, all)
+          assert brought(d, parent, :super) = all
+          assert inherited(d, parent) = all
+          show inheriting(d, parent, all)
+        end
+
+        lemma inheriting_singleton: ∀ d :: Declared, parent :: Ancestor::Singleton,
+            all :: seq⟨Ancestor::t⟩.
+          singleton_ordering(d, parent.name, all) ⇒ inheriting(d, parent, all)
+          assert order_of_singleton(d, parent.name) = all
+          assert inherited(d, parent) = all
+          show inheriting(d, parent, all)
+        end
+
+        lemma bringing_of: ∀ d :: Declared, m :: Ancestor::Instance, source :: Ancestor::source,
+            theirs :: seq⟨Ancestor::t⟩.
+          m.name ∈ d->classes ∧ instance_ordering(d, m.name, theirs) ⇒
+            bringing(d, m, source, all_from(theirs, m.name, source))
+          assert order_of_instance(d, m.name) = theirs
+          assert brought(d, m, source) = all_from(theirs, m.name, source)
+          show bringing(d, m, source, all_from(theirs, m.name, source))
+        end
+
+        lemma mixing_none: ∀ d :: Declared. mixing(d, [], [])
+          assert mixed(d, []) = []
+          show mixing(d, [], [])
+        end
+
+        lemma mixing_step: ∀ d :: Declared, ms :: seq⟨Ancestor::Instance⟩, m :: Ancestor::Instance,
+            all, last :: seq⟨Ancestor::t⟩.
+          mixing(d, ms, all) ∧ bringing(d, m, m.source, last) ⇒ mixing(d, ms + [m], last + all)
+          assert mixed(d, ms) = all ∧ brought(d, m, m.source) = last
+          assert (ms + [m]).first(ms.size) = ms
+          assert mixed(d, ms + [m]) = last + all
+          show mixing(d, ms + [m], last + all)
+        end
+
+        lemma grounding_none: ∀ d :: Declared. grounding(d, [])
+          assert grounded(d, [])
+          show grounding(d, [])
+        end
+
+        lemma grounding_other: ∀ d :: Declared, ts :: seq⟨Ancestor::t⟩, t :: Ancestor::Instance.
+          grounding(d, ts) ∧ ¬t.name.class? ⇒ grounding(d, ts + [t])
+          assert grounded(d, ts)
+          assert (ts + [t]).first(ts.size) = ts
+          assert grounded(d, ts + [t])
+          show grounding(d, ts + [t])
+        end
+
+        lemma grounding_instance: ∀ d :: Declared, ts :: seq⟨Ancestor::t⟩, t :: Ancestor::Instance,
+            all :: seq⟨Ancestor::t⟩.
+          grounding(d, ts) ∧ t.name.class? ∧ instance_ordering(d, t.name, all) ⇒
+            grounding(d, ts + [t])
+          assert grounded(d, ts) ∧ order_of_instance(d, t.name) = all
+          assert (ts + [t]).first(ts.size) = ts
+          assert grounded(d, ts + [t])
+          show grounding(d, ts + [t])
+        end
+
+        lemma grounding_singleton: ∀ d :: Declared, ts :: seq⟨Ancestor::t⟩,
+            t :: Ancestor::Singleton, all :: seq⟨Ancestor::t⟩.
+          grounding(d, ts) ∧ singleton_ordering(d, t.name, all) ⇒ grounding(d, ts + [t])
+          assert grounded(d, ts) ∧ order_of_singleton(d, t.name) = all
+          assert (ts + [t]).first(ts.size) = ts
+          assert grounded(d, ts + [t])
+          show grounding(d, ts + [t])
+        end
+
+        lemma including_none: ∀ d :: Declared. including(d, [], [])
+          assert included(d, []) = []
+          show including(d, [], [])
+        end
+
+        lemma including_step: ∀ d :: Declared, ms :: seq⟨Ancestor::Instance⟩,
+            m :: Ancestor::Instance, all, theirs :: seq⟨Ancestor::t⟩.
+          including(d, ms, all) ∧ m.name ∈ d->interfaces ∧ interface_ordering(d, m.name, theirs) ⇒
+            including(d, ms + [m], all_from(theirs, m.name, m.source) + all)
+          assert included(d, ms) = all ∧ order_of_interface(d, m.name) = theirs
+          assert (ms + [m]).first(ms.size) = ms
+          assert included(d, ms + [m]) = all_from(theirs, m.name, m.source) + all
+          show including(d, ms + [m], all_from(theirs, m.name, m.source) + all)
+        end
+      end
+    end
+  end
+end

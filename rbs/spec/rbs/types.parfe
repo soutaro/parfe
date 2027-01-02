@@ -1014,13 +1014,27 @@ module RBS
       modifies mapping
       ensures  value(self)′ = extended(value(self), from, to)
 
-    # The substitution of the types for the variables, one by one
+    # The types of the first `n` variables, one by one
+    measure assigned(variables :: seq⟨Symbol⟩, types :: seq⟨Types::t⟩, n :: Integer) → map⟨Symbol, Types::t⟩ ≜
+      if n ≤ 0 ∨ n > variables.size ∨ n > types.size
+        then {}
+        else assigned(variables, types, n - 1) + {variables[n - 1] => types[n - 1]}
+      decreases n
+
+    # The substitution of the types for the variables, one by one, which are as many
     def self.build(
       variables :: view Array⟨Symbol⟩,
       types :: view Array⟨Types::t⟩,
       instance_type: nil :: Types::t?,
       class_type: nil :: Types::t?
-    ) → Substitution
+    ) → fresh Substitution
+      ensures variables.size = types.size
+      ensures value(result)′ = Types::subst(
+        assigned(variables->elements, types->elements, variables.size),
+        instance_type,
+        class_type,
+        nil
+      )
 
     # The type that the substitution gives a type: that of a variable, of `instance`, or of `class` where it has one,
     # and the type itself where it has none, or is another type
