@@ -1,0 +1,31 @@
+name: Release
+
+# A tag of the version, as v0.1.0, publishes the gem. RubyGems.org trusts this file, in the environment `release`, as the
+# publisher of the gem, so the repository has no key of it.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions: {}
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write # `rake release` can push the tag
+      id-token: write # what RubyGems.org knows the workflow by
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+      # `rake release` publishes the version of the gemspec, whatever the tag is
+      - name: The tag is the version
+        run: test "$GITHUB_REF_NAME" = "v$(bundle exec exe/parfe version | cut -d ' ' -f 2)"
+      - uses: rubygems/release-gem@v1
+        with:
+          owner: "32486" # soutaro, for the first version, when the gem has no owner yet

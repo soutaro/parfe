@@ -167,6 +167,8 @@ bundle exec rake compile  # compile spec/ and src/ into lib/parfe
 bundle exec exe/parfe     # run the CLI
 ```
 
+To release a version, write it in `spec/version.parfe`, compile, give it its date in `CHANGELOG.md`, and push the tag of the merged commit, as `v0.1.0`: [`release.yml`](.github/workflows/release.yml) publishes the gem.
+
 ## License
 
 MIT
