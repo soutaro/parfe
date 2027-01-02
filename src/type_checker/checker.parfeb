@@ -122,12 +122,14 @@ module Parfe
     end
 
     # The methods that a piece of code calls: `names` are those called on receivers other than `self`, `self_names` those
-    # called on `self`, `apart` those called on local variables, with the variable, which `names` does not have, and
-    # `creations` the objects created by `new`
+    # called on `self`, `apart` those called on local variables, with the variable, `given` the calls on `self` and on
+    # constants that are given local variables, neither of which `names` and `self_names` have, and `creations` the
+    # objects created by `new`
     data CalledMethods(
       names :: frozen Array⟨Symbol⟩,
       self_names :: frozen Array⟨Symbol⟩,
       apart :: frozen Array⟨[Symbol, Symbol]⟩,
+      given :: frozen Array⟨AST::CallNode⟩,
       creations :: frozen Array⟨AST::NewNode⟩
     )
     end
@@ -137,8 +139,13 @@ module Parfe
       names :: Shared::Log⟨Symbol⟩,
       self_names :: Shared::Log⟨Symbol⟩,
       apart :: Shared::Log⟨[Symbol, Symbol]⟩,
+      given :: Shared::Log⟨AST::CallNode⟩,
       creations :: Shared::Log⟨AST::NewNode⟩
     )
+    end
+
+    # A field that a call of a method can change: of the object that is its argument at `position`, or of any object
+    data ChangedField(family :: frozen String, position :: Integer?)
     end
 
     # What a piece of code can change of the objects: `families` are the fields of any object, and `objects` the other
@@ -340,7 +347,8 @@ module Parfe
       let @equalities :: own Shared::Table⟨frozen Array⟨Symbol⟩, :contents | :identity | :unknown⟩
       untracked var @steady :: frozen Array⟨frozen String⟩ | nil
       let @copied :: own Shared::Table⟨frozen Array⟨Symbol⟩, frozen String | nil⟩
-      let @called :: own Shared::Table⟨Symbol, frozen Array⟨frozen String⟩⟩
+      let @called :: own Shared::Table⟨Symbol, frozen Array⟨ChangedField⟩⟩
+      let @self_called :: own Shared::Table⟨[Symbol, bool, frozen Array⟨Symbol⟩ | nil], frozen Array⟨ChangedField⟩⟩
       let @trusted :: own Shared::Table⟨[frozen String, Integer], MethodDefinition⟩
       let @tasks :: own Shared::Log⟨Task⟩
       let @trusted_loops :: own Shared::Log⟨Location⟩
@@ -386,7 +394,8 @@ module Parfe
         @equalities = new Shared::Table⟨frozen Array⟨Symbol⟩, :contents | :identity | :unknown⟩()
         # The instance variable of `own T` that the objects of each class can have, in the words of an error
         @copied = new Shared::Table⟨frozen Array⟨Symbol⟩, frozen String | nil⟩()
-        @called = new Shared::Table⟨Symbol, frozen Array⟨frozen String⟩⟩()
+        @called = new Shared::Table⟨Symbol, frozen Array⟨ChangedField⟩⟩()
+        @self_called = new Shared::Table⟨[Symbol, bool, frozen Array⟨Symbol⟩ | nil], frozen Array⟨ChangedField⟩⟩()
         # The methods of `extern` that the bodies of the methods call, by the keys of their declarations (`AST.key`)
         @trusted = new Shared::Table⟨[frozen String, Integer], MethodDefinition⟩()
         # The locations of the loops with `decreases trusted`
@@ -8086,7 +8095,7 @@ module Parfe
         end
         let changed = new Hash⟨frozen String, bool⟩()
         @definitions.class_definitions.freeze.each do |definition|
-          definition.methods.each_value do |method|
+          (definition.methods.values + definition.singleton_methods.values).freeze.each do |method|
             if extern_method?(method) && !method.unchanging?
               changed_by(definition, method).each { |family| changed[family] = true }
             end
@@ -11589,8 +11598,8 @@ module Parfe
 
       # What the calls in the code can change, which runs any number of times: the fields of any object, as
       # `changed_families` says, but where each call that changes a field is of a method that changes only its receiver,
-      # and the receiver is a local variable that the code does not assign, the field of those objects only. `assigned`
-      # are the variables that the code assigns.
+      # or of a method of `self` or of a constant that changes only its arguments, and those are local variables that the
+      # code does not assign, the field of those objects only. `assigned` are the variables that the code assigns.
       private def changes_of(node :: AST::BeginNode | AST::StatementsNode | view Array⟨AST::node⟩, assigned :: view Array⟨Symbol⟩, locals :: Locals, context :: Context) → Changes
         modifies @verifier
         if calls_block?(node, locals)
@@ -11614,7 +11623,19 @@ module Parfe
             others << name
           end
         end
-        let families = called_families(called.with(names: called.names + others), context).freeze
+        let anywhere = called_families(called.with(names: called.names + others), context)
+        called.given.each do |call|
+          changed_fields(call, context).each do |changed|
+            let argument = given_variable(call, changed.position)
+            let bound = argument ? steady[argument] : nil
+            if bound
+              objects << [changed.family, bound.term]
+            else
+              anywhere << changed.family
+            end
+          end
+        end
+        let families = anywhere.uniq.freeze
         new Changes(families: families, objects: objects.reject { |family, _object| families.include?(family) }.uniq)
       end
 
@@ -11641,56 +11662,135 @@ module Parfe
       private def called_methods(node :: AST::BeginNode | AST::StatementsNode | view Array⟨AST::node⟩, variables :: view Array⟨Symbol⟩, context :: Context) → CalledMethods
         let calls = new Calls(
           names: new Shared::Log⟨Symbol⟩(), self_names: new Shared::Log⟨Symbol⟩(), apart: new Shared::Log⟨[Symbol, Symbol]⟩(),
-          creations: new Shared::Log⟨AST::NewNode⟩()
+          given: new Shared::Log⟨AST::CallNode⟩(), creations: new Shared::Log⟨AST::NewNode⟩()
         )
         collect_called(node, calls, variables, context.method_name)
-        new CalledMethods(names: calls.names.to_a, self_names: calls.self_names.to_a, apart: calls.apart.to_a, creations: calls.creations.to_a)
+        new CalledMethods(names: calls.names.to_a, self_names: calls.self_names.to_a, apart: calls.apart.to_a, given: calls.given.to_a, creations: calls.creations.to_a)
       end
 
       # The fields that calls of the methods can change, of any object
       private def called_families(called :: CalledMethods, context :: Context) → fresh Array⟨frozen String⟩
         let families = new Array⟨frozen String⟩()
         called.creations.each { |creation| families.concat(creation_families(creation, context)) }
-        called.names.uniq.each do |name|
-          let known = @called[name]
-          if known
-            families.concat(known)
-          else
-            let found = new Array⟨frozen String⟩()
-            @definitions.class_definitions.freeze.each { |definition| found.concat(method_families(definition, name)) }
-            let distinct = found.uniq.freeze
-            @called[name] = distinct
-            families.concat(distinct)
-          end
-        end
-        # The calls on `self` are of the methods of its class, of its ancestors, and of the classes that inherit it
-        let class_name = context.class_name
-        if class_name
-          related_classes(class_name).each do |related|
-            let definition = @definitions.class_definition(related)
-            if definition
-              called.self_names.uniq.each { |name| families.concat(method_families(definition, name)) }
-            end
-          end
-        end
+        called.names.uniq.each { |name| families.concat(changed_anywhere(changes_by_name(name))) }
+        called.self_names.uniq.each { |name| families.concat(changed_anywhere(changes_on_self(name, context))) }
         families.uniq
       end
 
-      # The fields that a call of the method of the class can change: those of its `modifies`, and those of what its
-      # receiver and the objects in its `modifies` own
-      private def method_families(definition :: ClassDefinition, name :: Symbol) → fresh Array⟨frozen String⟩
-        let method = definition.methods[name]
-        method ? changed_by(definition, method) : new Array⟨frozen String⟩()
+      private def changed_anywhere(changes :: frozen Array⟨ChangedField⟩) → fresh Array⟨frozen String⟩
+        changes.map { |changed| changed.family }
       end
 
-      # The fields that a call of the method, which is of the class or one that the class inherits, can change
+      # The fields that the call, which is on `self` or on a constant, can change
+      private def changed_fields(call :: AST::CallNode, context :: Context) → frozen Array⟨ChangedField⟩
+        let receiver = call.receiver
+        receiver.nil? || receiver.is_a?(AST::SelfNode) ? changes_on_self(call.name, context) : changes_by_name(call.name)
+      end
+
+      # The local variable that the call gives as the argument at the position, where the arguments before it are given
+      # one by one. A parameter that the call does not give has its default value, which can be another argument.
+      private def given_variable(call :: AST::CallNode, position :: Integer?) → Symbol?
+        unless position
+          return nil
+        end
+        let argument = call.arguments[position]
+        let spread = call.arguments.first(position).any? { |given| given.is_a?(AST::SplatNode) }
+        argument.is_a?(AST::LocalVariableReadNode) && !spread ? argument.name : nil
+      end
+
+      # The fields that a call of the name on an object of any class, or on any class, can change
+      private def changes_by_name(name :: Symbol) → frozen Array⟨ChangedField⟩
+        let known = @called[name]
+        if known
+          return known
+        end
+        let changes = new Array⟨ChangedField⟩()
+        @definitions.class_definitions.freeze.each do |definition|
+          changes.concat(method_changes(definition, definition.methods[name]))
+          changes.concat(method_changes(definition, definition.singleton_methods[name]))
+        end
+        let found = changes.uniq.freeze
+        @called[name] = found
+        found
+      end
+
+      # The fields that a call of the name on `self` can change. In a method of a class or of a module, `self` is the
+      # class, or one that inherits it, whose methods are those of `def self.` and those of `Class`. Elsewhere it is an
+      # object of a class that inherits the class of the code, mixes it in, or implements it, whose ancestors can have
+      # the method where the class of the code does not, as where a module says `self :: T`. At the top of a file, it is
+      # an `Object`.
+      private def changes_on_self(name :: Symbol, context :: Context) → frozen Array⟨ChangedField⟩
+        let singleton = context.self_type.is_a?(Types::ClassSingleton)
+        let class_name = context.class_name
+        let key = [name, singleton, class_name] :: [Symbol, bool, frozen Array⟨Symbol⟩ | nil]
+        let known = @self_called[key]
+        if known
+          return known
+        end
+        let changes = new Array⟨ChangedField⟩()
+        let running = class_name ? dispatching_classes(singleton, class_name) : ([] :: frozen Array⟨ClassDefinition⟩)
+        if singleton
+          running.each do |definition|
+            let method = singleton_lookup(definition.name, name)
+            changes.concat(method_changes(definition, method ? method.method : nil))
+          end
+        end
+        let objects =
+          if singleton
+            [class_type(:Class)]
+          elsif class_name
+            running.map { |definition| definition.self_type }
+          else
+            [class_type(:Object)]
+          end
+        objects.flat_map { |object| @subtyping.ancestors(object).map { |ancestor| ancestor.name } }.uniq.each do |path|
+          let definition = @definitions.class_definition(path)
+          if definition
+            changes.concat(method_changes(definition, definition.methods[name]))
+          end
+        end
+        let found = changes.uniq.freeze
+        @self_called[key] = found
+        found
+      end
+
+      # The fields that a call of the method of the class can change, with the arguments whose fields they are
+      private def method_changes(definition :: ClassDefinition, method :: MethodDefinition?) → fresh Array⟨ChangedField⟩
+        unless method
+          return new Array⟨ChangedField⟩()
+        end
+        let node = method.node
+        let parameters = node ? node.parameters : nil
+        let positions = new Hash⟨SMT::term, Integer⟩()
+        if parameters
+          let requireds = parameters.requireds.map { |parameter| parameter.is_a?(AST::RequiredParameterNode) ? parameter.name : nil }
+          (requireds + parameters.optionals.map { |parameter| parameter.name }).each_with_index do |name, index|
+            if name
+              positions[SMT.named("?#{name}")] = index
+            end
+          end
+        end
+        let receiver = new Bound(term: SMT.named("?self"), type: definition.self_type)
+        let changes = footprint(method, receiver, named_parameters(method), Locals.empty(@values)).map do |family, changed|
+          new ChangedField(family: family, position: positions[changed])
+        end
+        owned_changes(definition, method).each { |family| changes << new ChangedField(family: family, position: nil) }
+        changes.dup
+      end
+
+      # The fields that a call of the method, which is of the class or one that the class inherits, can change: those of
+      # its `modifies`, and those of what its receiver and the objects in its `modifies` own
       private def changed_by(definition :: ClassDefinition, method :: MethodDefinition) → fresh Array⟨frozen String⟩
+        let receiver = new Bound(term: SMT.named("?self"), type: definition.self_type)
+        footprint(method, receiver, named_parameters(method), Locals.empty(@values)).map { |family, _changed| family } + owned_changes(definition, method)
+      end
+
+      # The fields of what the receiver of a call of the method, the objects in its `modifies`, and those that it takes
+      # own, with the fields of those that it takes
+      private def owned_changes(definition :: ClassDefinition, method :: MethodDefinition) → fresh Array⟨frozen String⟩
         let families = new Array⟨frozen String⟩()
         let receiver = new Bound(term: SMT.named("?self"), type: definition.self_type)
         let parameters = named_parameters(method)
-        footprint(method, receiver, parameters, Locals.empty(@values)).each do |family, _changed|
-          families << family
-        end
         if changes_whole?(method)
           families.concat(represented(definition.name))
         end
@@ -11740,7 +11840,13 @@ module Parfe
         end
         case value
         when AST::CallNode
-          add_call(value.receiver, value.name, calls, variables)
+          let receiver = value.receiver
+          let named = receiver.nil? || receiver.is_a?(AST::SelfNode) || receiver.is_a?(AST::ConstantReadNode) || receiver.is_a?(AST::ConstantPathNode)
+          if named && value.arguments.any? { |argument| argument.is_a?(AST::LocalVariableReadNode) && variables.include?(argument.name) }
+            calls.given << value
+          else
+            add_call(receiver, value.name, calls, variables)
+          end
         when AST::SuperNode
           if method_name
             calls.self_names << method_name

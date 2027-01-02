@@ -22809,6 +22809,368 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # The methods of a class or a module, `def self.put`, change what their `modifies` names in a loop, a block, and the body
+  # of a `rescue`, as the methods of the objects do
+  def test_what_methods_of_classes_change_in_loops_and_blocks
+    errors = check(<<~PARFE)
+      class Fill
+        overridable def self.put(xs :: Array⟨Integer⟩, n :: Integer) → void
+          modifies xs
+          xs << n
+        end
+
+        def self.loops(xs :: Array⟨Integer⟩) → void
+          modifies xs
+          requires xs.size = 1
+          var i = 0
+          while i < 3
+            decreases 3 - i
+            put(xs, i)
+            i += 1
+          end
+          assert xs.size = 1
+        end
+
+        # A new object that a round changes is not as it was before the loop where the next round begins
+        def self.seen?(n :: Integer) → bool
+          ensures ¬result
+          let xs = new Array⟨Integer⟩()
+          var i = 0
+          while i < n
+            decreases n - i
+            if xs.size > 0
+              return true
+            end
+            self.put(xs, i)
+            i += 1
+          end
+          false
+        end
+
+        def self.blocks(xs :: Array⟨Integer⟩) → void
+          modifies xs
+          requires xs.size = 1
+          [1, 2].each { |n| put(xs, n) }
+          assert xs.size = 1
+        end
+
+        def self.rescued(xs :: Array⟨Integer⟩) → void
+          modifies xs
+          requires xs.size = 1
+          begin
+            put(xs, 1)
+            raise StandardError
+          rescue StandardError
+            assert xs.size = 1
+          end
+        end
+
+        def objects(xs :: Array⟨Integer⟩) → void
+          modifies xs
+          requires xs.size = 1
+          var i = 0
+          while i < 3
+            decreases 3 - i
+            Fill.put(xs, i)
+            i += 1
+          end
+          assert xs.size = 1
+        end
+
+        # A loop whose calls do not change the array keeps it
+        def self.kept(xs :: Array⟨Integer⟩, n :: Integer) → void
+          requires xs.size = 1
+          var i = 0
+          while i < n
+            decreases n - i
+            seen?(i)
+            i += 1
+          end
+          assert xs.size = 1
+        end
+      end
+
+      class More < Fill
+        override def self.put(xs :: Array⟨Integer⟩, n :: Integer) → void
+          modifies xs
+          let before = xs.size
+          var i = 0
+          while i < n
+            decreases n - i
+            super(xs, i)
+            i += 1
+          end
+          assert xs.size = before
+        end
+
+        def self.inherited(xs :: Array⟨Integer⟩) → void
+          modifies xs
+          let before = xs.size
+          var i = 0
+          while i < 3
+            decreases 3 - i
+            put(xs, i)
+            blocks([1].dup)
+            i += 1
+          end
+          assert xs.size = before
+        end
+      end
+    PARFE
+    assert_equal(
+      [
+        "16:4: cannot prove `xs.size = 1`",
+        "27:8: the postcondition `¬result` of `seen?` does not hold",
+        "39:4: cannot prove `xs.size = 1`",
+        "49:6: cannot prove `xs.size = 1`",
+        "62:4: cannot prove `xs.size = 1`",
+        "88:4: cannot prove `xs.size = before`",
+        "101:4: cannot prove `xs.size = before`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  # A call on `self` in a loop can run a method that the class or the module of the code does not have: one of the `T` of
+  # `self :: T`, and one of `Object` in a method of a module and at the top of a file
+  def test_what_methods_that_self_has_from_elsewhere_change_in_loops
+    errors = check(<<~PARFE)
+      extern
+        class Object
+          def fill(xs :: Array⟨Integer⟩) → void
+            modifies xs
+        end
+      end
+
+      class Counter
+        var @count :: Integer
+        model level :: Integer
+        model level = @count
+
+        def initialize → void
+          @count = 0
+        end
+
+        def bump → void
+          modifies level
+          @count += 1
+        end
+      end
+
+      # `bump` is of the class that the class with the module inherits, and not of the module
+      module Twice
+        self :: Counter
+
+        def twice → void
+          modifies level
+          requires level = 1
+          var i = 0
+          while i < 2
+            decreases 2 - i
+            bump
+            i += 1
+          end
+          assert level = 1
+        end
+      end
+
+      class Both < Counter
+        mix Twice
+      end
+
+      # The methods of every object are those of a module too
+      module Filled
+        def self.twice(xs :: Array⟨Integer⟩) → void
+          modifies xs
+          requires xs.size = 1
+          var i = 0
+          while i < 2
+            decreases 2 - i
+            fill(xs)
+            i += 1
+          end
+          assert xs.size = 1
+        end
+      end
+
+      let top = new Array⟨Integer⟩()
+      var i = 0
+      while i < 2
+        decreases 2 - i
+        fill(top)
+        i += 1
+      end
+      assert top.size = 0
+    PARFE
+    assert_equal(
+      [
+        "36:4: cannot prove `level = 1`",
+        "55:4: cannot prove `xs.size = 1`",
+        "66:0: cannot prove `top.size = 0`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  # A loop changes only the objects that it gives the methods of `self` and of a constant, where they are local variables that
+  # it does not assign, and the methods change only their arguments
+  def test_what_loops_that_give_objects_to_methods_do_not_change
+    errors = check(<<~PARFE)
+      module Fill
+        def self.put(xs :: Array⟨Integer⟩, n :: Integer) → void
+          modifies xs
+          xs << n
+        end
+
+        # The array of a call that does not give `ys` is that of `xs`
+        def self.copy(xs :: Array⟨Integer⟩, ys = xs :: Array⟨Integer⟩) → void
+          modifies ys
+          ys << 1
+        end
+
+        def self.apart(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩, n :: Integer) → void
+          modifies ys
+          requires xs.size = 1 ∧ ys.size = 1 ∧ xs ≠ ys
+          var i = 0
+          while i < n
+            decreases n - i
+            put(ys, i)
+            Fill.copy(ys, ys)
+            i += 1
+          end
+          assert xs.size = 1
+          assert ys.size = 1
+        end
+
+        def self.default(xs :: Array⟨Integer⟩, n :: Integer) → void
+          modifies xs
+          requires xs.size = 1
+          var i = 0
+          while i < n
+            decreases n - i
+            copy(xs)
+            i += 1
+          end
+          assert xs.size = 1
+        end
+
+        def self.assigned(xs :: Array⟨Integer⟩, zs :: Array⟨Integer⟩, n :: Integer) → void
+          modifies xs, zs
+          requires xs.size = 1 ∧ xs ≠ zs
+          var i = 0
+          while i < n
+            decreases n - i
+            let ys = xs
+            put(ys, i)
+            i += 1
+          end
+          assert xs.size = 1
+        end
+
+        def self.place(n :: Integer, xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → void
+          modifies xs
+          xs << n
+        end
+
+        # The array in the tuple is the second argument
+        def self.spread(pair :: [Integer, Array⟨Integer⟩], xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩, n :: Integer) → void
+          modifies xs, ys
+          requires xs.size = 1 ∧ xs ≠ ys
+          var i = 0
+          while i < n
+            decreases n - i
+            place(*pair, ys)
+            i += 1
+          end
+          assert xs.size = 1
+        end
+      end
+
+      class Writer
+        private def write(log :: Array⟨Integer⟩) → void
+          modifies log
+          log << 1
+        end
+
+        def writes(log :: Array⟨Integer⟩, other :: Array⟨Integer⟩, n :: Integer) → void
+          modifies log
+          requires log.size = 1 ∧ other.size = 1 ∧ log ≠ other
+          var i = 0
+          while i < n
+            decreases n - i
+            write(log)
+            i += 1
+          end
+          assert other.size = 1
+          assert log.size = 1
+        end
+      end
+    PARFE
+    assert_equal(
+      [
+        "24:4: cannot prove `ys.size = 1`",
+        "33:6: `copy` changes an object of `Array`, which is not in the `modifies` of `default`",
+        "36:4: cannot prove `xs.size = 1`",
+        "49:4: cannot prove `xs.size = 1`",
+        "64:6: `place` changes an object of `Array`, which is not in the `modifies` of `spread`",
+        "67:4: cannot prove `xs.size = 1`",
+        "87:4: cannot prove `log.size = 1`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  # A method of a class of `extern`, `def self.raise_level`, changes the state of the objects that it is given: an invariant
+  # does not read it of an object that other code can change
+  def test_states_that_methods_of_classes_of_extern_change
+    errors = check(<<~PARFE)
+      extern
+        class Store
+          model level :: Integer
+          def level → Integer
+            ensures result = level
+        end
+        module Disk
+          def self.raise_level(store :: Store) → void
+            modifies store
+            ensures store->level′ = store->level + 1
+        end
+      end
+
+      class Gauge
+        let @store :: Store
+        invariant @store->level = 0
+
+        def initialize(store :: Store) → void
+          requires store->level = 0
+          @store = store
+        end
+
+        def read → Integer
+          ensures result = 0
+          @store.level
+        end
+      end
+
+      class Main
+        def broken(store :: Store) → Integer
+          modifies store
+          ensures result = 0
+          return 0 if store.level != 0
+          let gauge = new Gauge(store)
+          Disk.raise_level(store)
+          gauge.read
+        end
+      end
+    PARFE
+    assert_equal(
+      [
+        "16:12: the invariant `@store->level = 0` reads the state of an object of `Store` that `self` does not own, which other code can change: write its type `own T` or `frozen T`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
   def test_blocks_of_calls_in_a_row
     errors = check(<<~PARFE)
       type amount = { n :: Integer where n > 0 }
