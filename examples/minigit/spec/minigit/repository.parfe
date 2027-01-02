@@ -1,0 +1,72 @@
+# The commands of MiniGit
+import MiniHash::{mini_hash}
+
+module MiniGit
+  # What a command prints, and its exit status
+  data Reply(output :: frozen String, status :: Integer)
+  end
+
+  # A commit that `log` comes to is not there, or is its own ancestor
+  class Broken < StandardError
+  end
+
+  # A command changes the files that its contract names, and no other
+  class Repository
+    model files   :: map⟨text, text⟩   # what is in each file of the current directory
+    model folders :: set⟨text⟩
+
+    def initialize(folder :: unique Folder) → void
+      ensures files′ = folder->files ∧ folders′ = folder->folders
+
+    # 4.1 init
+    def init → Reply
+      modifies files, folders
+      raises   SystemCallError
+      ensures  ".minigit" ∈ folders ⇒
+        prints(result, "Repository already initialized\n", 0) ∧ files′ = files ∧ folders′ = folders
+      ensures  ".minigit" ∉ folders ⇒
+        prints(result, "", 0) ∧
+          files′ = files + {".minigit/index" => "", ".minigit/HEAD" => ""} ∧
+          folders′ = folders ∪ {".minigit", ".minigit/objects", ".minigit/commits"}
+
+    # 4.2 add <file>
+    def add(name :: view String) → Reply
+      modifies files
+      raises   SystemCallError
+      ensures  folders′ = folders
+      ensures  name->text ∉ files ⇒ prints(result, "File not found\n", 1) ∧ files′ = files
+      ensures  name->text ∈ files ⇒
+        let blob = content(files, name->text) in
+          let index = content(files, ".minigit/index") in
+            prints(result, "", 0) ∧
+              files′ = files + {
+                ".minigit/objects/" + mini_hash(blob) => blob,
+                ".minigit/index" => if name->text ∈ staged(files) then index else index + name->text + "\n"
+              }
+
+    # 4.3 commit -m "<message>"
+    def commit(message :: view String, time :: Integer) → Reply
+      modifies files
+      raises   SystemCallError
+      ensures  folders′ = folders
+      ensures  staged(files).size = 0 ⇒ prints(result, "Nothing to commit\n", 1) ∧ files′ = files
+      ensures  (∃ name ∈ staged(files). name ∉ files) ⇒
+        prints(result, "File not found\n", 1) ∧ files′ = files
+      ensures  staged(files).size > 0 ∧ (∀ name ∈ staged(files). name ∈ files) ⇒
+        let commit = new_commit(files, message->text, time) in
+          let hash = mini_hash(commit) in
+            prints(result, "Committed " + hash + "\n", 0) ∧
+              files′ = with_blobs(files, staged(files)) + {
+                ".minigit/commits/" + hash => commit,
+                ".minigit/HEAD" => hash,
+                ".minigit/index" => ""
+              }
+
+    # 4.4 log
+    def log → Reply
+      raises  SystemCallError
+      raises  Broken when head(files) ≠ "" ∧ history(files, head(files)) = nil
+      ensures head(files) = "" ⇒ prints(result, "No commits\n", 0)
+      ensures let printed = history(files, head(files)) in printed ≠ nil ⇒ prints(result, printed, 0)
+  end
+end

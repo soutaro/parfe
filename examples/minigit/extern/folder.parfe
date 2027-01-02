@@ -1,0 +1,32 @@
+# What the proofs trust of the world outside: the current directory. `lib/folder.rb` has the Ruby of it.
+#
+# A text is of bytes here, a character for each byte, as the strings of `String#b` are: a file can have any bytes.
+extern
+  class Folder
+    # Every file under the directory, by its path, and what is in it
+    model files :: map⟨text, text⟩
+
+    # Every directory under it, by its path
+    model folders :: set⟨text⟩
+
+    def file?(path :: view String) → bool
+      ensures result ⇔ path->text ∈ files
+
+    def folder?(path :: view String) → bool
+      ensures result ⇔ path->text ∈ folders
+
+    def read(path :: view String) → fresh String
+      raises  SystemCallError
+      ensures path->text ∈ files ∧ result->text = files[path->text]
+
+    def write(path :: view String, content :: view String) → void
+      modifies files
+      raises   SystemCallError
+      ensures  files′ = files + {path->text => content->text} ∧ folders′ = folders
+
+    def make_folder(path :: view String) → void
+      modifies folders
+      raises   SystemCallError
+      ensures  folders′ = folders ∪ {path->text} ∧ files′ = files
+  end
+end

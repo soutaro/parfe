@@ -1,0 +1,89 @@
+# How the files of `.minigit` are written and read
+import MiniHash::{mini_hash}
+
+module MiniGit
+  measure prints(reply :: Reply, output :: text, status :: Integer) → bool ≜
+    reply.output->text = output ∧ reply.status = status
+
+  # The files with the blobs of the names
+  measure with_blobs(files :: map⟨text, text⟩, names :: seq⟨text⟩) → map⟨text, text⟩ ≜
+    if names.size = 0
+      then files
+      else let blob = content(files, names[names.size - 1]) in
+        with_blobs(files, names.first(names.size - 1)) + {".minigit/objects/" + mini_hash(blob) => blob}
+    decreases names.size
+
+  # What is in the file, or nothing where there is no such file
+  measure content(files :: map⟨text, text⟩, path :: text) → text ≜
+    if path ∈ files then files[path] else ""
+
+  # The characters after the last newline
+  measure unfinished(t :: text) → text ≜
+    if t.size = 0 ∨ t[t.size - 1] = "\n" then "" else unfinished(t.first(t.size - 1)) + t[t.size - 1]
+    decreases t.size
+
+  # The lines of the text, each of which ends with a newline
+  measure lines(t :: text) → seq⟨text⟩ ≜
+    if t.size = 0
+      then []
+      else lines(t.first(t.size - 1)) +
+        (if t[t.size - 1] = "\n" then [unfinished(t.first(t.size - 1))] else [])
+    decreases t.size
+
+  # The hash of the latest commit, or nothing where there is none
+  measure head(files :: map⟨text, text⟩) → text ≜ content(files, ".minigit/HEAD")
+
+  # The names in the index, in the order of `add`
+  measure staged(files :: map⟨text, text⟩) → seq⟨text⟩ ≜ lines(content(files, ".minigit/index"))
+
+  # Whether `a` comes before `b` in the lexicographic order of the bytes
+  measure before(a :: text, b :: text) → bool ≜
+    if a.size = 0 ∨ b.size = 0
+      then a.size < b.size
+      else a[0].ord < b[0].ord ∨ a[0] = b[0] ∧ before(a.last(a.size - 1), b.last(b.size - 1))
+    decreases a.size
+
+  # The sorted names with one more name in its place
+  measure placed(names :: seq⟨text⟩, name :: text) → seq⟨text⟩ ≜
+    if names.size > 0 ∧ before(name, names[names.size - 1])
+      then placed(names.first(names.size - 1), name) + [names[names.size - 1]]
+      else names + [name]
+    decreases names.size
+
+  measure sorted(names :: seq⟨text⟩) → seq⟨text⟩ ≜
+    if names.size = 0
+      then []
+      else placed(sorted(names.first(names.size - 1)), names[names.size - 1])
+    decreases names.size
+
+  # `<filename> <blobhash>` of each file, in a line
+  measure file_lines(files :: map⟨text, text⟩, names :: seq⟨text⟩) → text ≜
+    if names.size = 0
+      then ""
+      else let name = names[names.size - 1] in
+        file_lines(files, names.first(names.size - 1)) + name + " " + mini_hash(content(files, name)) + "\n"
+    decreases names.size
+
+  # The commit that the staged files make
+  measure new_commit(files :: map⟨text, text⟩, message :: text, time :: Integer) → text ≜
+    "parent: " + (if head(files) = "" then "NONE" else head(files)) + "\n" +
+      "timestamp: " + time.to_s + "\n" +
+      "message: " + message + "\n" +
+      "files:\n" + file_lines(files, sorted(staged(files)))
+
+  # What a commit has after the label in its line `i`, as the message after `message: ` in the line 2
+  measure field(commit :: text, i :: Integer, label :: text) → text ≜
+    if 0 ≤ i < lines(commit).size
+      then lines(commit)[i].last(lines(commit)[i].size - label.size)
+      else ""
+
+  # What `log` prints from the commit of the hash on, or nil where a commit of it is not there, or is its own ancestor
+  least function history(files :: map⟨text, text⟩, hash :: text) → text?
+    | history(files, "NONE") = ""
+    | hash ≠ "NONE" ∧ ".minigit/commits/" + hash ∈ files ⟹
+      history(files, hash) = (let commit = content(files, ".minigit/commits/" + hash) in
+        "commit " + hash + "\n" +
+          "Date: " + field(commit, 1, "timestamp: ") + "\n" +
+          "Message: " + field(commit, 2, "message: ") + "\n" +
+          history(files, field(commit, 0, "parent: ")))
+end

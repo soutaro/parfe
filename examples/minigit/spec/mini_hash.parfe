@@ -1,0 +1,22 @@
+# 3. Custom Hash Algorithm
+module MiniHash
+  # a XOR b, of integers that are not negative
+  measure xor(a :: Integer, b :: Integer) → Integer ≜
+    if a ≤ 0 ∨ b ≤ 0 then a + b else xor(a / 2, b / 2) * 2 + (if a % 2 = b % 2 then 0 else 1)
+    decreases a
+
+  # The number `h` after all the bytes: 18446744073709551616 is 2^64
+  measure hash_number(bytes :: text) → Integer ≜
+    if bytes.size = 0
+      then 1469598103934665603
+      else xor(hash_number(bytes.first(bytes.size - 1)), bytes[bytes.size - 1].ord) * 1099511628211 %
+        18446744073709551616
+    decreases bytes.size
+
+  # The last `count` digits of `n` in lowercase hex
+  measure hex(n :: Integer, count :: Integer) → text ≜
+    if count ≤ 0 then "" else hex(n / 16, count - 1) + "0123456789abcdef"[n % 16]
+    decreases count
+
+  measure mini_hash(bytes :: text) → text ≜ hex(hash_number(bytes), 16)
+end
