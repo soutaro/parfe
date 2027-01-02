@@ -6,6 +6,9 @@ module Parfe
     CORE = ::File.expand_path("prelude/core.parfe", __dir__ || ".").freeze :: frozen String
 
     def self.load(path)
+      unless ::File.exist?(path)
+        raise new ::Parfe::Project::Error("#{path} is not found: it has the settings of a project, `spec` and `body`")
+      end
       let settings = ::Parfe::Project::Settings.table(::YAML.safe_load(::File.read(path)))
       unless settings
         raise new ::Parfe::Project::Error("#{path}: expected the settings")
@@ -33,9 +36,15 @@ module Parfe
       unless extern_directories
         raise new ::Parfe::Project::Error("#{path}: `extern` is a list of the names of directories")
       end
+      # Without it every method of the implementations would be reported. The directory of the implementations can be
+      # missing, as in a project whose specifications are written first.
+      let specifications = ::File.expand_path(spec, root)
+      unless ::File.exist?(specifications)
+        raise new ::Parfe::Project::Error("#{path}: the directory of `spec`, `#{spec}`, is not found")
+      end
       new ::Parfe::Project(
         root: root,
-        spec: ::File.expand_path(spec, root),
+        spec: specifications,
         body: ::File.expand_path(body, root),
         output: ::File.expand_path(output, root),
         extern: extern_directories.map { |directory| ::File.expand_path(directory, root) },

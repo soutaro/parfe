@@ -261,7 +261,45 @@ class CLITest < Minitest::Test
       status, _, stderr = run_cli("build", ::File.join(dir, "parfe.yml"))
 
       assert_equal 1, status
-      assert_match(/No such file or directory/, stderr)
+      assert_equal "#{::File.join(dir, "parfe.yml")} is not found: it has the settings of a project, `spec` and `body`\n", stderr
+    end
+  end
+
+  def test_build_without_the_directory_of_the_specifications
+    ::Dir.mktmpdir do |dir|
+      config = ::File.join(dir, "parfe.yml")
+      ::File.write(config, "spec:\n  source: specs\nbody:\n  source: src\n  output: build\n")
+      status, _, stderr = run_cli("build", config)
+
+      assert_equal 1, status
+      assert_equal "#{config}: the directory of `spec`, `specs`, is not found\n", stderr
+
+      # That of the implementations can be written later
+      ::FileUtils.mkdir(::File.join(dir, "specs"))
+      status, = run_cli("build", config)
+
+      assert_equal 0, status
+    end
+  end
+
+  # The first check after Parfe is installed can be without Z3
+  def test_check_without_z3
+    ::Dir.mktmpdir do |dir|
+      ::FileUtils.mkdir(::File.join(dir, "spec"))
+      ::File.write(::File.join(dir, "parfe.yml"), "spec:\n  source: spec\nbody:\n  source: src\n  output: build\n")
+      ::File.write(::File.join(dir, "spec", "a.parfe"), "lemma one: 1 > 0\n")
+      path = ::ENV["PATH"]
+      begin
+        ::ENV["PATH"] = dir
+        ["check", "review"].each do |command|
+          status, _, stderr = run_cli(command, ::File.join(dir, "parfe.yml"))
+
+          assert_equal 1, status
+          assert_match(/^`z3` does not run: .*`pip install z3-solver`/, stderr)
+        end
+      ensure
+        ::ENV["PATH"] = path
+      end
     end
   end
 

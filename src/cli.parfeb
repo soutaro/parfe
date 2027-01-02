@@ -155,6 +155,7 @@ module Parfe
         end
       end
       diagnostics.each { |diagnostic| @stderr.puts diagnostic.to_s }
+      report_missing_solver unless diagnostics.empty?
       if diagnostics.empty?
         @stdout.puts "No errors"
         0
@@ -189,6 +190,7 @@ module Parfe
       let diagnostics = checked.diagnostics
       diagnostics.each { |diagnostic| @stderr.puts diagnostic.to_s }
       unless diagnostics.empty?
+        report_missing_solver
         @stdout.puts "Not proved: #{diagnostics.size} #{diagnostics.size == 1 ? "error" : "errors"}"
         @stdout.puts ""
       end
@@ -200,6 +202,14 @@ module Parfe
     rescue ::SystemCallError, ::Psych::Exception, ::Parfe::Project::Error => error
       @stderr.puts error.message
       1
+    end
+
+    # Says what to install where Z3 does not run, as the first check after Parfe is installed
+    private def report_missing_solver → void
+      raises IOError, SystemCallError
+      unless ::Parfe::TypeChecker::SMT::Solver.version
+        @stderr.puts "`z3` does not run: Parfe proves the contracts with Z3, which is installed apart from Parfe, as by `pip install z3-solver`, and is found on `PATH`"
+      end
     end
 
     private def run_format(paths :: view Array⟨String⟩) → Integer
