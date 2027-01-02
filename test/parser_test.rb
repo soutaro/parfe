@@ -1631,6 +1631,14 @@ end")[1][:body][1][:body][0]
       formula("[x | x :: Circle | Rect ∈ s]")
     )
     assert_equal(
+      compare(
+        [:Entries, { body: binary(:+, spec_var(:v), spec_int(1)), binder: [:Binder, { name: :k, domain: spec_var(:m) }], value: :v }],
+        :"=",
+        [:Entries, { body: spec_var(:k), binder: [:Binder, { name: :k, type: named(:Symbol), domain: spec_var(:s) }] }]
+      ),
+      formula("{k => v + 1 | k => v ∈ m} = {k => k |\n  k :: Symbol in s}")
+    )
+    assert_equal(
       [:If, { condition: compare(spec_var(:x), :"=", [:Nil]), then_branch: spec_int(0), else_branch: binary(:+, spec_var(:x), spec_int(1)) }],
       formula("if x = nil then 0 else x + 1")
     )
@@ -1641,6 +1649,7 @@ end")[1][:body][1][:body][0]
   end
 
   def test_contract_errors
+    assert_syntax_error "the key of `{k => t | k => v ∈ h}` is the name after `|`", "assert {k => 1 | x ∈ s} = {}"
     assert_syntax_error "`requires` must be in the lines after the signature of a method", "def foo → void
   x
   requires x

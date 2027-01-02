@@ -26,6 +26,11 @@ module Parfe
     # says it of each equality with a comprehension, with a quantifier too. Where the two are not equal, a new name is
     # an index where they differ, and the elements of the comprehensions are written for it.
     #
+    # The maps `{k => t | k ∈ s}` and `{k => t | k => v ∈ m}` are functions in the same way, of the sequence, the set, or
+    # the map that the keys are of, `(entries.0 m)`. What a query says of one is its value of each key that the query
+    # looks up in a map or a set: the term of the key where the key is one of `m`, and nil where it is not. Two maps, one
+    # of which is written so, are equal where their values of every key are, which is said as it is of two sequences.
+    #
     # So `:unsat` for what is written is `:unsat` for the assertions, and `:sat` can be for what is not written.
     class Maps
       let @functions :: own Hash⟨frozen String, Function⟩
@@ -40,6 +45,9 @@ module Parfe
       # The name of the index in what is said of a function
       INDEX = "?.i" :: frozen String
 
+      # The name of the key in what is said of a map
+      KEY = "?.k" :: frozen String
+
       # The most applications of the functions that a query says something of
       LIMIT = 200 :: Integer
 
@@ -49,24 +57,33 @@ module Parfe
       # The function of the comprehensions of a term: `body` is the term, with `VARIABLE` for the element and the names
       # of `PARAMETER` for the other values that it reads, as many as `parameters`, `elements` is the type of the
       # elements of its sequences, `type` the type of the term, and `origins` the elements `(seq.nth s i)` of the term,
-      # as `SMT.substitute` gives them
+      # as `SMT.substitute` gives them. `domain` is what the keys are of, where the function is of a map, whose
+      # `elements` are the keys, and nil where it is of a sequence.
       data Function(
         name :: frozen String,
         body :: SMT::term,
         elements :: Types::ty,
         type :: Types::ty,
         origins :: frozen Array⟨[frozen String, frozen String]⟩,
-        parameters :: Integer
+        parameters :: Integer,
+        domain :: domain?
       )
       end
+
+      # What the keys of a map that a comprehension writes are: the elements of a sequence, the members of a set, or the
+      # keys of a map
+      type domain = :map | :sequence | :set
 
       # What is said of the functions: the assertions, the types of the elements `(seq.nth s i)` in them, as pairs of
       # the term in SMT-LIB and the type, and the elements that were written for the ones of the terms, as pairs of
       # the two terms in SMT-LIB, the new one and the one it is written for
+      #
+      # `values` are the types of the values `(select m k)` in them, as `elements`.
       data Described(
         facts :: frozen Array⟨SMT::term⟩,
         elements :: frozen Array⟨[frozen String, Types::ty]⟩,
-        origins :: frozen Array⟨[frozen String, frozen String]⟩
+        origins :: frozen Array⟨[frozen String, frozen String]⟩,
+        values :: frozen Array⟨[frozen String, Types::ty]⟩
       )
       end
 
@@ -80,8 +97,9 @@ module Parfe
       # The comprehension of the term `body` of the element `variable`, which is a name, of the sequence: the function
       # of the term, of the sequence and of `captured`, the terms of the other values that the term reads, each of which
       # is a parameter of the function wherever the term has it. The comprehensions of a term are of one function where
-      # their sequences are of different types too, as `[r[0] | r ∈ s]`, whose elements are of one of them.
-      def comprehension(variable :: SMT::Name, body :: SMT::term, sequence :: SMT::term, captured :: frozen Array⟨SMT::term⟩, elements :: Types::ty, ty :: Types::ty) → SMT::Apply
+      # their sequences are of different types too, as `[r[0] | r ∈ s]`, whose elements are of one of them. Where there is
+      # a `domain`, `sequence` is the sequence, the set, or the map of the keys, and the application is of a map.
+      def comprehension(variable :: SMT::Name, body :: SMT::term, sequence :: SMT::term, captured :: frozen Array⟨SMT::term⟩, elements :: Types::ty, ty :: Types::ty, domain = nil :: domain?) → SMT::Apply
         modifies @functions, @named
         let parameters = new Hash⟨SMT::term, SMT::term⟩()
         let values = new Array⟨SMT::term⟩()
@@ -94,7 +112,7 @@ module Parfe
         let origins = new Array⟨[frozen String, frozen String]⟩()
         let term = Maps.replaced(body, parameters, origins)
         let written = SMT.substituted(term, variable.name, SMT.named(VARIABLE))
-        let name = function(written.term, (origins + written.origins).freeze, elements, ty, values.size)
+        let name = function(written.term, (origins + written.origins).freeze, elements, ty, values.size, domain)
         SMT.apply(name, [sequence] + values)
       end
 
@@ -111,16 +129,16 @@ module Parfe
           return subject
         end
         let written = SMT.apply(subject.function, subject.arguments.map { |argument| replaced(argument, table, origins) })
-        if subject.function == "seq.nth" && written != subject
+        if (subject.function == "seq.nth" || subject.function == "select") && written != subject
           origins << ([written.to_s.freeze, subject.to_s.freeze] :: [frozen String, frozen String])
         end
         written
       end
 
       # The name of the function of the term, which has `VARIABLE` for the element and as many parameters
-      private def function(term :: SMT::term, origins :: frozen Array⟨[frozen String, frozen String]⟩, elements :: Types::ty, ty :: Types::ty, parameters :: Integer) → frozen String
+      private def function(term :: SMT::term, origins :: frozen Array⟨[frozen String, frozen String]⟩, elements :: Types::ty, ty :: Types::ty, parameters :: Integer, domain :: domain?) → frozen String
         modifies @functions, @named
-        let key = term.to_s.freeze
+        let key = Maps.function_key(term, domain)
         let known = @functions[key]
         if known
           # The term of another comprehension is written with other names, whose elements are of the same types
@@ -131,10 +149,18 @@ module Parfe
           @named[known.name] = widened
           return known.name
         end
-        let found = new Function(name: "map.#{@functions.size}".freeze, body: term, elements: elements, type: ty, origins: origins, parameters: parameters)
+        let found = new Function(
+          name: "#{domain ? "entries" : "map"}.#{@functions.size}".freeze, body: term, elements: elements, type: ty, origins: origins,
+          parameters: parameters, domain: domain
+        )
         @functions[key] = found
         @named[found.name] = found
         found.name
+      end
+
+      # What the function of the term is kept by: a sequence and the maps of each domain are of different functions
+      def self.function_key(term :: SMT::term, domain :: domain?) → frozen String
+        domain ? "#{domain} #{term}".freeze : term.to_s.freeze
       end
 
       # The names with those of the functions whose terms call a function of the names, which are the placeholders of the
@@ -150,7 +176,7 @@ module Parfe
             next
           end
           let body = Recursions.rename(function.body, all)
-          let key = body.to_s.freeze
+          let key = Maps.function_key(body, function.domain)
           let known = @functions[key]
           if known
             all[function.name] = known.name
@@ -164,7 +190,7 @@ module Parfe
           let written = new Hash⟨frozen String, frozen String⟩()
           before.each_with_index { |text, index| written[text] = after.fetch(index) }
           let origins = function.origins.map { |element, original| [written[element] || element, original] :: [frozen String, frozen String] }
-          let found = function.with(name: "map.#{@functions.size}".freeze, body: body, origins: origins)
+          let found = function.with(name: "#{function.domain ? "entries" : "map"}.#{@functions.size}".freeze, body: body, origins: origins)
           @functions[key] = found
           @named[found.name] = found
           all[function.name] = found.name
@@ -172,12 +198,13 @@ module Parfe
         all.dup
       end
 
-      # The elements `(seq.nth s i)` of the term, which has no quantifier or sum, in the order they are written
+      # The elements `(seq.nth s i)` and the values `(select m k)` of the term, which has no quantifier or sum, in the
+      # order they are written
       def self.elements(subject :: SMT::term, found :: Array⟨frozen String⟩) → void
         modifies found
         decreases subject
         if subject.is_a?(SMT::Apply)
-          if subject.function == "seq.nth"
+          if subject.function == "seq.nth" || subject.function == "select"
             found << subject.to_s.freeze
           end
           subject.arguments.each { |argument| elements(argument, found) }
@@ -213,6 +240,7 @@ module Parfe
         let facts = new Array⟨SMT::term⟩()
         let elements = new Array⟨[frozen String, Types::ty]⟩()
         let origins = new Array⟨[frozen String, frozen String]⟩()
+        let values = new Array⟨[frozen String, Types::ty]⟩()
         let limit = LIMIT
         var count = 0
         until pending.empty? || count >= limit
@@ -229,17 +257,28 @@ module Parfe
           end
           described[key] = true
           count += 1
+          let domain = function.domain
+          if domain
+            origins.concat(function.origins)
+            let stated = entries_of(application, function, domain, sequence, origins, values)
+            facts << stated
+            let held = new Hash⟨frozen String, SMT::Apply⟩()
+            collect(stated, held)
+            applications.merge!(held)
+            pending.concat(held.values)
+            next
+          end
           unless used.key?(function.name)
             used[function.name] = function
             origins.concat(function.origins)
           end
-          let values = application.arguments.drop(1).freeze
-          given[[function.name, values.join(" ").freeze]] = values
+          let parameters = application.arguments.drop(1).freeze
+          given[[function.name, parameters.join(" ").freeze]] = parameters
           let index = SMT.named(INDEX)
           let size = SMT.apply("seq.len", [sequence])
           let element = SMT.apply("seq.nth", [sequence, index])
           let mapped = SMT.apply("seq.nth", [application, index])
-          let body = applied(function, element, values, origins)
+          let body = applied(function, element, parameters, origins)
           facts << SMT.equality(SMT.apply("seq.len", [application]), size)
           facts << new SMT::Quantifier(kind: :forall, variable: index, low: SMT.number(0), high: size, body: SMT.equality(mapped, body))
           elements << [element.to_s.freeze, function.elements]
@@ -268,15 +307,15 @@ module Parfe
               unless producer.nil? || consumed.key?([function.name, producer])
                 next
               end
-              places.each do |place, values|
+              places.each do |place, parameters|
                 let name, values_key = place
                 let key = "#{function.name} #{sequence} #{values_key}".freeze
                 if name != function.name || defined.key?(key) || defined.size >= limit
                   next
                 end
                 defined[key] = true
-                let mapped = definition(function, sequence, values, origins)
-                facts << SMT.equality(SMT.apply(function.name, [sequence] + values), mapped)
+                let mapped = definition(function, sequence, parameters, origins)
+                facts << SMT.equality(SMT.apply(function.name, [sequence] + parameters), mapped)
                 let found = new Hash⟨frozen String, SMT::Apply⟩()
                 collect(mapped, found)
                 found.each_value { |application| consume(application, consumed) }
@@ -294,7 +333,133 @@ module Parfe
           written = added.dup.freeze
           round += 1
         end
-        new Described(facts: facts.dup, elements: elements, origins: origins.dup)
+        new Described(facts: facts.dup, elements: elements, origins: origins.dup, values: values.dup)
+      end
+
+      # What the map of the application is: its value of every key that the query looks up
+      private def entries_of(application :: SMT::Apply, function :: Function, domain :: domain, keys :: SMT::term, origins :: Array⟨[frozen String, frozen String]⟩, values :: Array⟨[frozen String, Types::ty]⟩) → SMT::Quantifier
+        modifies origins, values
+        let key = SMT.named(KEY)
+        new SMT::Quantifier(
+          kind: :forall, variable: key, low: nil, high: nil, set: SMT.every_key,
+          body: entry_of(application, function, domain, keys, key, origins, values)
+        )
+      end
+
+      # What the value of the key is in the map of the application
+      private def entry_of(application :: SMT::Apply, function :: Function, domain :: domain, keys :: SMT::term, key :: SMT::Name, origins :: Array⟨[frozen String, frozen String]⟩, values :: Array⟨[frozen String, Types::ty]⟩) → SMT::term
+        modifies origins, values
+        let value = SMT.apply("select", [application, key])
+        values << [value.to_s.freeze, function.type]
+        let body = applied(function, key, application.arguments.drop(1).freeze, origins)
+        SMT.equality(value, SMT.condition(Maps.key_of(domain, keys, key), body, SMT.named("v.nil")))
+      end
+
+      # Two maps are equal where their values of every key are: where the two values are not equal, `key`, a new name, is
+      # a key whose values in them are not. Where it is `SMT.difference?`, what the comprehensions are of it is said here
+      # for those of the two maps, and those of `stated`, the maps that the query says that others are, and not for every
+      # one of the query.
+      def difference(left :: SMT::term, right :: SMT::term, stated :: view Array⟨SMT::term⟩, key :: SMT::Name) → Described
+        let origins = new Array⟨[frozen String, frozen String]⟩()
+        let values = new Array⟨[frozen String, Types::ty]⟩()
+        let first = SMT.apply("select", [SMT.map_of(left), key])
+        let second = SMT.apply("select", [SMT.map_of(right), key])
+        let facts = new Array⟨SMT::term⟩()
+        facts << SMT.disjunction([SMT.equality(left, right), SMT.negation(SMT.equality(first, second))])
+        if SMT.difference?(key.name)
+          let applications = new Hash⟨frozen String, SMT::Apply⟩()
+          collect(left, applications)
+          collect(right, applications)
+          stated.each { |map| collect(map, applications) }
+          applications.values.freeze.each do |application|
+            let function = @named[application.function]
+            let domain = function ? function.domain : nil
+            let keys = application.arguments[0]
+            if function && domain && keys
+              facts << entry_of(application, function, domain, keys, key, origins, values)
+            end
+          end
+        end
+        new Described(facts: facts.dup, elements: [], origins: origins.dup, values: values.dup)
+      end
+
+      # That the value is one of the keys that the sequence, the set, or the map gives
+      def self.key_of(domain :: domain, keys :: SMT::term, key :: SMT::term) → SMT::term
+        case domain
+        when :sequence then SMT.apply("seq.contains", [keys, SMT.apply("seq.unit", [key])])
+        when :set then SMT.apply("select", [keys, key])
+        else SMT.negation(SMT.equality(SMT.apply("select", [keys, key]), SMT.named("v.nil")))
+        end
+      end
+
+      # The equalities of the assertions with a map that a comprehension writes, as pairs of the two values, which are
+      # maps where they are equal, and the entries of each two frozen hashes, one of which is such a map, as `equalities`.
+      # The third of each is whether it is of two frozen hashes.
+      def map_equalities(assertions :: view Array⟨SMT::term⟩, shallow :: bool) → fresh Array⟨[SMT::term, SMT::term, bool]⟩
+        let found = new Hash⟨frozen String, [SMT::term, SMT::term, bool]⟩()
+        unless @named.values.any? { |function| !function.domain.nil? }
+          return new Array⟨[SMT::term, SMT::term, bool]⟩()
+        end
+        let contents = new Hash⟨frozen String, SMT::term⟩()
+        assertions.each { |assertion| collect_maps(assertion, found, contents) }
+        let values = contents.values.freeze
+        values.each_with_index do |left, index|
+          values.drop(index + 1).each do |right|
+            if (written_map?(left) || written_map?(right)) && !(shallow && (field_entries?(left) || field_entries?(right)))
+              found["#{left} #{right}".freeze] = [left, right, true]
+            end
+          end
+        end
+        found.values.reject { |left, right, _| nil_value?(left) || nil_value?(right) }
+      end
+
+      # The equalities with a map that a comprehension writes in the term, and the entries of its frozen hashes
+      private def collect_maps(subject :: SMT::term, found :: Hash⟨frozen String, [SMT::term, SMT::term, bool]⟩, contents :: Hash⟨frozen String, SMT::term⟩) → void
+        modifies found, contents
+        decreases subject
+        case subject
+        when SMT::Apply
+          let arguments = subject.arguments
+          let left = arguments[0]
+          let right = arguments[1]
+          if left && right && !variable?(subject)
+            if subject.function == "=" && (written_map?(left) || written_map?(right)) && !own_entries?(left, right)
+              found[subject.to_s.freeze] = [left, right, false]
+            end
+          end
+          if left && subject.function == "frozen.Hash" && !variable?(subject)
+            contents[left.to_s.freeze] = left
+          end
+          arguments.each { |argument| collect_maps(argument, found, contents) }
+        when SMT::Quantifier
+          collect_maps(subject.body, found, contents)
+        end
+      end
+
+      # Whether the value is a map that is written with a comprehension
+      private def written_map?(subject :: SMT::term) → bool
+        unless subject.is_a?(SMT::Apply) && subject.function == "v.map"
+          return false
+        end
+        SMT.function_list(subject).any? { |name| entries_function?(name) }
+      end
+
+      private def entries_function?(name :: frozen String) → bool
+        let function = @named[name]
+        function ? !function.domain.nil? : false
+      end
+
+      # Whether the value is the entries of a hash that a function reads, as a field of a `data`
+      private def field_entries?(subject :: SMT::term) → bool
+        let state = subject.is_a?(SMT::Apply) && subject.function == "Hash#entries" ? subject.arguments[0] : nil
+        state.is_a?(SMT::Apply) && state.arguments[0].is_a?(SMT::Apply)
+      end
+
+      # Whether the equality is what a query says of the entries of `(frozen.Hash m)`, which are `m`
+      private def own_entries?(left :: SMT::term, right :: SMT::term) → bool
+        let state = left.is_a?(SMT::Apply) ? left.arguments[0] : nil
+        let hash = state.is_a?(SMT::Apply) ? state.arguments[0] : nil
+        hash.is_a?(SMT::Apply) && hash.function == "frozen.Hash" && hash.arguments[0] == right
       end
 
       # The equalities of the assertions with a comprehension, as pairs of the two values, which are sequences where

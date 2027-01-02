@@ -5428,7 +5428,8 @@ module Parfe
       ::Parfe::AST::Spec::Sequence.new(elements: elements, location: location_from(start))
     end
 
-    # `{k => v, l => w}` and `{}`, the map of the keys to the values, and `{a, b}`, the set of the elements
+    # `{k => v, l => w}` and `{}`, the map of the keys to the values, `{a, b}`, the set of the elements, and
+    # `{k => t | k => v ∈ m}`, the map of `t` for the entries of `m`
     private def parse_spec_map
 
 
@@ -5452,8 +5453,11 @@ module Parfe
         end
         advance_operator
         value = parse_term
-        entries << ::Parfe::AST::Spec::MapEntry.new(key: key, value: value, location: location_from(entry_start))
         skip_spec_newlines
+        if entries.empty? && peek.type == :"|"
+          return parse_spec_entries(key, value, start)
+        end
+        entries << ::Parfe::AST::Spec::MapEntry.new(key: key, value: value, location: location_from(entry_start))
         unless accept(:",", :spec)
           break
         end
@@ -5501,6 +5505,34 @@ module Parfe
       skip_spec_newlines
       expect(:"]", :spec)
       ::Parfe::AST::Spec::Comprehension.new(body: body, binder: binder, location: location_from(start))
+    end
+
+    # `| k ∈ s}`, `| k :: Symbol ∈ s}`, and `| k => v ∈ m}` after the key and the term of its value, which read `k` and `v`
+    private def parse_spec_entries(key, body, start)
+
+
+
+
+      advance(:spec)
+      skip_spec_newlines
+      binder_start = peek.location.start_pos
+      name = expect(:identifier, :spec)
+      unless key.is_a?(::Parfe::AST::Spec::Variable) && key.name == name.value.to_sym
+        raise syntax_error("the key of `{k => t | k => v ∈ h}` is the name after `|`".freeze, name)
+      end
+      value = nil
+      if peek.type == :"=>"
+        advance_operator
+        value = expect(:identifier, :spec).value.to_sym
+      end
+      ty = parse_binder_type
+      domain = parse_term
+      binder = ::Parfe::AST::Spec::Binder.new(
+        name: name.value.to_sym, name_location: name.location, type: ty, domain: domain, location: location_from(binder_start)
+      )
+      skip_spec_newlines
+      expect(:"}", :spec)
+      ::Parfe::AST::Spec::Entries.new(body: body, binder: binder, value: value, location: location_from(start))
     end
 
     # `∀ i ∈ 0...n, j ∈ 0...m. φ`. The formula after `.` extends as far as it can.

@@ -811,7 +811,10 @@ extern
     def sort_by⟨U⟩(&blk :: λ([K, V]) → U) → fresh Array⟨[K, V]⟩
       blk takes _, entries
       calls <=> of blk
+    # A value that is nil is given to the block too, whose key `entries` does not have
     def transform_values⟨U⟩(&blk :: λ(V) → U) → fresh Hash⟨K, U⟩
+      ensures result->entries = {key => blk(value) | key => value ∈ entries}
+      ensures result->keys = keys
       blk takes entries
     def merge(other :: view Hash⟨K, V⟩) → fresh Hash⟨K, V⟩
       calls hash, eql? of other->entries.keys

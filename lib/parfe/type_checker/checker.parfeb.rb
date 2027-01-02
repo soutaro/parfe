@@ -503,7 +503,10 @@ module Parfe
             ordered = hash.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && hash.name == [:Hash].freeze && declared_model.member == :keys
             keys = hash.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && (mapped || setted || ordered) ? hash.arguments[0] : nil
             values = ordered && hash.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? hash.arguments[1] : nil
-            if values && can_be_nil?(values)
+            if ordered && hash.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && [:frozen, :freezing, :view].freeze.include?(hash.ownership)
+              error("the keys of `#{name}` are not known for the model `#{declared_model.name}`: a frozen `Hash` is the map of its entries, whose keys have no order", declared_model.location)
+            end
+            if values && @verifier.can_be_nil?(values)
               error("the keys of `#{name}` are not known for the model `#{declared_model.name}`: a value of `#{values}` can be nil", declared_model.location)
             end
             if keys && !hashed_by_identity?(keys) && !(mapped && ::Parfe::TypeChecker::Types.content_key(keys))
@@ -4752,24 +4755,6 @@ module Parfe
         end
       end
 
-      # Whether a value of the type can be nil, as one of a type parameter can
-      private def can_be_nil?(subject)
-        members(subject).any? do |member|
-          case member
-          when ::Parfe::TypeChecker::Types::Nil, ::Parfe::TypeChecker::Types::Unknown, ::Parfe::TypeChecker::Types::Variable
-            true
-          when ::Parfe::TypeChecker::Types::Refinement
-            @definitions.nilable?(member.base)
-          when ::Parfe::TypeChecker::Types::ClassInstance
-            [[:Object].freeze, [:BasicObject].freeze, [:Kernel].freeze, [:NilClass].freeze].freeze.include?(member.name)
-          when ::Parfe::TypeChecker::Types::Interface
-            true
-          else
-            false
-          end
-        end
-      end
-
       # Whether a class of the type, or one that inherits it or implements it, has its own `eql?` or `hash`
       private def own_hashing?(member)
         paths =
@@ -4843,15 +4828,22 @@ module Parfe
         end
       end
 
-      # Whether the value of the type is a frozen array or a frozen set of values whose `==` is `=`, so its own is too, as
-      # the proofs read it as the value of its elements
+      # Whether the value of the type is a frozen array, set, or hash of values whose `==` is `=`, so its own is too, as
+      # the proofs read it as the value of its elements or of its entries
       private def content_equal?(member, seen)
 
         unless member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && @verifier.content_member?(member)
           return false
         end
-        element = member.arguments[0]
-        !element.nil? && field_equal?(element, seen) && (member.name == [:Array].freeze || members(element).none? { |found| own_hashing?(found) })
+        element = member.arguments.fetch(0)
+        case member.name
+        when [:Array].freeze
+          field_equal?(element, seen)
+        when [:Hash].freeze
+          (hashed_by_identity?(element) || !::Parfe::TypeChecker::Types.content_key(element).nil?) && field_equal?(member.arguments.fetch(1), seen)
+        else
+          field_equal?(element, seen) && members(element).none? { |found| own_hashing?(found) }
+        end
       end
 
       # The class of a constant, without reporting errors
@@ -8747,7 +8739,7 @@ module Parfe
           # are where its values are not nil
           keyed = !extern_method?(method) ||
             (@verifier.hash_keys.drop(hashed).all? { |key| hashed_by_identity?(::Parfe::TypeChecker::Types.substitute(key, arguments_of)) } &&
-              @verifier.hash_values.drop(valued).all? { |item| !can_be_nil?(::Parfe::TypeChecker::Types.substitute(item, arguments_of)) })
+              @verifier.hash_values.drop(valued).all? { |item| !@verifier.can_be_nil?(::Parfe::TypeChecker::Types.substitute(item, arguments_of)) })
           if term && keyed && @verifier.block_compared.drop(compared).none? { |left, right| run_equality(left, right) }
             terms << term
           end

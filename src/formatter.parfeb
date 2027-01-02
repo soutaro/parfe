@@ -1571,6 +1571,13 @@ module Parfe
           "[", spec_doc(node.body, ::Parfe::Formatter::SPEC_SUM), " | ", binder_name_doc(binder), " ∈ ",
           spec_doc(binder.domain, ::Parfe::Formatter::SPEC_SUM), "]"
         )
+      when ::Parfe::AST::Spec::Entries
+        let binder = node.binder
+        let value = node.value
+        concat(
+          "{", binder.name.to_s, " => ", spec_doc(node.body, ::Parfe::Formatter::SPEC_SUM), " | ",
+          value ? concat(binder.name.to_s, " => ", value.to_s) : binder_name_doc(binder), " ∈ ", spec_doc(binder.domain, ::Parfe::Formatter::SPEC_SUM), "}"
+        )
       when ::Parfe::AST::Spec::Data
         let arguments = node.arguments.map { |argument| spec_doc(argument, ::Parfe::Formatter::SPEC_QUANTIFIER) }
         concat(type_doc(node.type, false), list("(", arguments, ")"))

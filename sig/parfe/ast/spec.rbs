@@ -24,6 +24,7 @@ module Parfe
         | Literal
         | Sequence
         | Comprehension
+        | Entries
         | Map
         | Set
         | Data
@@ -322,6 +323,20 @@ module Parfe
         def self.new: (body: node, binder: Binder, location: Location) -> Comprehension
 
         def with: (?body: node, ?binder: Binder, ?location: Location) -> self
+      end
+
+      # `{k => t | k ∈ s}` and `{k => t | k => v ∈ m}`: the map of the keys, which are the elements of a sequence or the
+      # members of a set, or the keys of a map, to the term `body`. `binder` is the `Binder` of the
+      # key, whose `domain` is the term after `∈`, and `value` the name of the value of the key, or nil.
+      class Entries < ::Data
+        attr_reader body: node
+        attr_reader binder: Binder
+        attr_reader value: Symbol?
+        attr_reader location: Location
+
+        def self.new: (body: node, binder: Binder, ?value: Symbol?, location: Location) -> Entries
+
+        def with: (?body: node, ?binder: Binder, ?value: Symbol?, ?location: Location) -> self
       end
 
       # `{k => v, l => w}` and `{}`: the map of the keys to the values. `entries` are the `MapEntry`s, in the order they

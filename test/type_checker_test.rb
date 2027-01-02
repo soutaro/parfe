@@ -14315,6 +14315,208 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A frozen hash is the value of its keys in their order and of its entries: a formula writes it with its entries, or from
+  # another one, and `=` is not `==` of Ruby, which does not compare the order
+  def test_frozen_hashes_as_values
+    assert_errors(
+      [],
+      <<~PARFE
+        type t = Var | Fun
+
+        model data subst(types :: map⟨Symbol, t⟩)
+
+        data Var(name :: Symbol)
+          def sub(by :: frozen Hash⟨Symbol, t⟩) → t ≜ replaced(self, subst(by->entries))
+            let found = by[name]
+            found ? found : self
+          end
+        end
+
+        data Fun(keywords :: frozen Hash⟨Symbol, t⟩, ret :: t)
+          def sub(by :: frozen Hash⟨Symbol, t⟩) → t ≜ replaced(self, subst(by->entries))
+            decreases self
+            new Fun(keywords: keywords.transform_values { |ty| ty.sub(by) }, ret: ret.sub(by))
+          end
+
+          def copy → Fun ≜ Fun({k => v | k => v ∈ keywords->entries}, ret)
+            new Fun(keywords: keywords.dup, ret: ret)
+          end
+
+          def with_x(x :: t) → Fun ≜ Fun(keywords->entries + {:x => x}, ret)
+            let all = keywords.dup
+            all[:x] = x
+            new Fun(keywords: all, ret: ret)
+          end
+
+          def pair(x :: t, y :: t) → Fun ≜ Fun({:x => x, :y => y}, ret)
+            new Fun(keywords: { y: y, x: x }, ret: ret)
+          end
+
+          def none → Fun ≜ Fun({}, ret)
+            new Fun(keywords: new Hash⟨Symbol, t⟩(), ret: ret)
+          end
+        end
+
+        # `==` of two hashes does not compare the order of their keys
+        data Sizes(all :: frozen Hash⟨Symbol, Integer⟩)
+          def same?(other :: Sizes) → bool ≜ self = other
+            self == other
+          end
+        end
+
+        data Paths(all :: frozen Hash⟨frozen Array⟨Symbol⟩, Integer⟩)
+        end
+
+        measure replaced(ty :: t, by :: subst) → t ≜
+            if ty is Var
+              then if ty.name ∈ by.types then by.types[ty.name] else ty
+              else Fun({k => replaced(v, by) | k => v ∈ ty.keywords->entries}, replaced(ty.ret, by))
+          decreases ty
+
+        lemma entry: ∀ ty :: Fun, by :: subst, r :: Fun, k :: Symbol.
+          replaced(ty, by) = r ∧ k ∈ ty.keywords->entries ⇒ r.keywords->entries[k] = replaced(ty.keywords->entries[k], by)
+        end
+        lemma reordered: ∀ a, b :: t. Fun({:x => a, :y => b}, a) = Fun({:y => b, :x => a}, a)
+        end
+        lemma of_map: ∀ m :: map⟨Symbol, t⟩, a :: t. Fun(m, a).keywords->entries = m
+        end
+        lemma one: ∀ a :: Symbol, by :: subst. by.types = {} ⇒ replaced(Fun({:x => Var(a)}, Var(a)), by) = Fun({:x => Var(a)}, Var(a))
+        end
+        lemma path: ∀ m :: map⟨seq⟨Symbol⟩, Integer⟩. Paths(m + {[:a, :b] => 1}).all->entries[[:a, :b]] = 1
+        end
+      PARFE
+    )
+  end
+
+  # Two frozen hashes with the same entries are one value, so nothing says what the order of the keys of one is, also of
+  # one that is only read, which can be frozen
+  def test_order_of_frozen_hashes
+    ordered = "is not of its value: `frozen Hash⟨Symbol, Integer⟩` can be a frozen `Hash`, which is the map"
+    assert_errors(
+      [
+        "6:4: `add` does not return `H(h->entries + {:x => x})`, when x = 3",
+        "10:6: the proof of `other` does not show `H({:x => a}) = H({:x => b})`, when a = 3, b = 5",
+        "12:30: the order of the keys of `f.h` #{ordered} `f.h->entries`, whose keys have no order",
+        "15:80: the order of the keys of `h` #{ordered.sub("frozen Hash", "view Hash")} `h->entries`, whose keys have no order",
+        "22:4: cannot prove `a->elements = b->elements`",
+        "29:4: cannot prove `a->keys = b->keys`",
+        "36:4: cannot prove `a->elements = b->elements`",
+        "50:106: `h` is `frozen Hash⟨Symbol, Integer⟩`, which has no keys, as a sequence, a set, or a map has: write `h->entries`",
+        "51:85: `h` is `frozen Hash⟨Symbol, Integer⟩`, which is not a map: write `h->entries`",
+        "54:6: the proof of `nils` does not show `a = b`",
+        "42:8: the keys of `@h` are not known for the model `order`: a frozen `Hash` is the map of its entries, whose keys have no order"
+      ],
+      <<~PARFE
+        data N(h :: frozen Hash⟨Symbol, Integer?⟩)
+        end
+
+        data H(h :: frozen Hash⟨Symbol, Integer⟩)
+          def add(x :: Integer) → H ≜ H(h->entries + {:x => x})
+            new H(h: { x: x })
+          end
+        end
+
+        lemma other: ∀ a, b :: Integer. H({:x => a}) = H({:x => b})
+        end
+        lemma first: ∀ f :: H. f.h->keys = []
+        end
+
+        measure keys_of(h :: view Hash⟨Symbol, Integer⟩) → seq⟨Symbol⟩ ≜ h->keys
+
+        module M
+          def self.listed(f :: H, g :: H) → void
+            requires f = g
+            let a = f.h.keys
+            let b = g.h.keys
+            assert a->elements = b->elements
+          end
+
+          def self.copied(f :: H, g :: H) → void
+            requires f = g
+            let a = f.h.dup
+            let b = g.h.dup
+            assert a->keys = b->keys
+          end
+
+          def self.valued(f :: H, g :: H) → void
+            requires f = g
+            let a = f.h.values
+            let b = g.h.values
+            assert a->elements = b->elements
+          end
+        end
+
+        class Kept
+          let @h :: frozen Hash⟨Symbol, Integer⟩
+          model order :: seq⟨Symbol⟩
+          model order = @h->keys
+
+          def initialize(h :: frozen Hash⟨Symbol, Integer⟩) → void
+            @h = h
+          end
+        end
+
+        measure kept(h :: frozen Hash⟨Symbol, Integer⟩) → map⟨Symbol, Integer⟩ ≜ {k => v | k => v ∈ h}
+        measure more(h :: frozen Hash⟨Symbol, Integer⟩) → map⟨Symbol, Integer⟩ ≜ h + {:x => 1}
+
+        # A key whose value is nil is not one of the entries
+        lemma nils: ∀ a, b :: N. a.h->entries = b.h->entries ⇒ a = b
+        end
+      PARFE
+    )
+  end
+
+  # The elements of a hash that a quantifier reads the fields of have what the frozen hashes and arrays in them have
+  def test_frozen_hashes_of_elements
+    assert_errors(
+      [
+        "38:4: the invariant `∀ c ∈ @cells->entries. @cells->entries[c].h = @h ∧ @cells->entries[c].items = @items` does not hold when `wrong` returns"
+      ],
+      <<~PARFE
+        data Cell(h :: frozen Hash⟨Symbol, Integer⟩, items :: frozen Array⟨Integer⟩)
+        end
+
+        class Table
+          let @cells :: own Hash⟨Symbol, Cell⟩
+
+          let @h :: frozen Hash⟨Symbol, Integer⟩
+
+          let @items :: frozen Array⟨Integer⟩
+
+          invariant ∀ c ∈ @cells->entries. @cells->entries[c].h = @h ∧ @cells->entries[c].items = @items
+
+          def initialize(h :: frozen Hash⟨Symbol, Integer⟩, items :: frozen Array⟨Integer⟩) → void
+            @h = h
+            @items = items
+            @cells = new Hash⟨Symbol, Cell⟩()
+          end
+
+          def look(c :: Symbol, k :: Symbol) → Integer?
+            ensures result = @h->entries[k]
+            let cell = @cells[c]
+            cell ? cell.h[k] : @h[k]
+          end
+
+          def first(c :: Symbol) → Integer?
+            ensures @items.size > 0 ⇒ result = @items->elements[0]
+            let cell = @cells[c]
+            cell ? cell.items[0] : @items[0]
+          end
+
+          def put(c :: Symbol) → void
+            modifies @cells
+            @cells[c] = new Cell(h: @h, items: @items)
+          end
+
+          def wrong(c :: Symbol, h :: frozen Hash⟨Symbol, Integer⟩) → void
+            modifies @cells
+            @cells[c] = new Cell(h: h, items: @items)
+          end
+        end
+      PARFE
+    )
+  end
+
   # An object of a class that inherits `Array` has more than its elements
   def test_arrays_of_inheriting_classes_as_values
     program = <<~PARFE
@@ -23889,6 +24091,96 @@ class TypeCheckerTest < Minitest::Test
 
   # A comprehension in a rule reads the variables of the rule, and a measure with a comprehension is a function, whose
   # term a proof has of the calls that it is written with
+  # `{k => t | k ∈ s}` is the map of the keys that a sequence, a set, or a map gives, and `{k => t | k => v ∈ m}` names
+  # their values in a map too
+  def test_comprehensions_of_maps
+    assert_errors(
+      [
+        "44:6: the proof of `no_two` does not show `named({:a, :b}) = {:a => :a}`",
+        "46:6: the proof of `no_next` does not show `next_of({:a => 1, :b => 2}) = {:a => 2, :b => 2}`",
+        "48:6: the proof of `no_added` does not show `next_of(m + {k => n}) = next_of(m) + {k => n}`, when n = 0",
+        "50:6: the proof of `no_member` does not show `named(s ∪ {x}) = named(s)`",
+        "52:6: the proof of `absurd` does not show `false`, when next_of(m)[x] = 2",
+        "59:4: cannot prove `r->entries = {k => v + 1 | k => v ∈ h->entries}`",
+        "65:4: cannot prove `r->entries = {k => 1 | k ∈ h->entries}`",
+        "69:93: `s` has no values of its keys: write `k ∈ s`",
+        "70:78: `n` is `Integer`, which has no keys, as a sequence, a set, or a map has"
+      ],
+      <<~'PARFE'
+        measure named(s :: set⟨Symbol⟩) → map⟨Symbol, Symbol⟩ ≜ {k => k | k ∈ s}
+        measure listed(s :: seq⟨Symbol⟩) → map⟨Symbol, Symbol⟩ ≜ {k => k | k ∈ s}
+        measure next_of(m :: map⟨Symbol, Integer⟩) → map⟨Symbol, Integer⟩ ≜ {k => v + 1 | k => v ∈ m}
+        measure counted(m :: map⟨Symbol, Integer⟩, n :: Integer) → map⟨Symbol, Integer⟩ ≜ {k => n | k ∈ m}
+
+        lemma two: named({:a, :b}) = {:a => :a, :b => :b}
+        end
+        lemma three: listed([:a, :b, :a]) = {:b => :b, :a => :a} ∧ listed([]) = {}
+        end
+        lemma next_two: next_of({:a => 1, :b => 2}) = {:a => 2, :b => 3}
+        end
+        lemma added: ∀ m :: map⟨Symbol, Integer⟩, k :: Symbol, n :: Integer. next_of(m + {k => n}) = next_of(m) + {k => n + 1}
+        end
+        lemma member: ∀ s :: set⟨Symbol⟩, x :: Symbol. named(s ∪ {x}) = named(s) + {x => x}
+        end
+        lemma last: ∀ s :: seq⟨Symbol⟩, x :: Symbol. listed(s + [x]) = listed(s) + {x => x}
+        end
+        lemma one: ∀ m :: map⟨Symbol, Integer⟩, k :: Symbol. k ∈ m ⇒ next_of(m)[k] = m[k] + 1 ∧ counted(m, 3)[k] = 3
+        end
+        lemma none: ∀ m :: map⟨Symbol, Integer⟩, k :: Symbol. k ∉ m ⇒ k ∉ next_of(m)
+        end
+
+        module T
+          def self.up(h :: Hash⟨Symbol, Integer⟩) → fresh Hash⟨Symbol, Integer⟩
+            ensures result->entries = next_of(h->entries)
+            ensures result->keys = h->keys
+            h.transform_values { |v| v + 1 }
+          end
+
+          def self.each_value(h :: Hash⟨Symbol, Integer⟩) → void
+            let q = h.transform_values { |v| v + 2 }
+            assert ∀ k ∈ h->entries. q->entries[k] = h->entries[k] + 2
+          end
+
+          def self.store(h :: Hash⟨Symbol, Integer⟩, k :: Symbol) → void
+            modifies h
+            ensures next_of(h->entries′) = next_of(h->entries) + {k => 6}
+            h[k] = 5
+          end
+        end
+
+        # The errors
+
+        lemma no_two: named({:a, :b}) = {:a => :a}
+        end
+        lemma no_next: next_of({:a => 1, :b => 2}) = {:a => 2, :b => 2}
+        end
+        lemma no_added: ∀ m :: map⟨Symbol, Integer⟩, k :: Symbol, n :: Integer. next_of(m + {k => n}) = next_of(m) + {k => n}
+        end
+        lemma no_member: ∀ s :: set⟨Symbol⟩, x :: Symbol. named(s ∪ {x}) = named(s)
+        end
+        lemma absurd: ∀ s :: set⟨Symbol⟩, x :: Symbol, m :: map⟨Symbol, Integer⟩. named(s) = named({x}) ∧ next_of(m)[x] = 2 ⇒ false
+        end
+
+        module U
+          # The strings are keys by their contents
+          def self.texts(h :: Hash⟨String, Integer⟩) → void
+            let r = h.transform_values { |v| v + 1 }
+            assert r->entries = {k => v + 1 | k => v ∈ h->entries}
+          end
+
+          # A value that is nil has no entry, and the block gives one for it
+          def self.nilable(h :: Hash⟨Symbol, Integer?⟩) → void
+            let r = h.transform_values { |v| 1 }
+            assert r->entries = {k => 1 | k ∈ h->entries}
+          end
+        end
+
+        measure no_values(s :: set⟨Symbol⟩) → map⟨Symbol, Symbol⟩ ≜ {k => v | k => v ∈ s}
+        measure no_keys(n :: Integer) → map⟨Symbol, Symbol⟩ ≜ {k => k | k ∈ n}
+      PARFE
+    )
+  end
+
   def test_comprehensions_in_rules
     assert_errors(
       [

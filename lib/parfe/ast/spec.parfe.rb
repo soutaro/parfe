@@ -106,6 +106,12 @@ module Parfe
       ::Parfe::AST::Spec::Comprehension = ::Data.define(:body, :binder, :location); class ::Parfe::AST::Spec::Comprehension
       end
 
+      # `{k => t | k ∈ s}` and `{k => t | k => v ∈ m}`: the map of the keys, which are the elements of a sequence or the
+      # members of a set, or the keys of a map, to the term `body`. `binder` is the `Binder` of the
+      # key, whose `domain` is the term after `∈`, and `value` the name of the value of the key, or nil.
+      ::Parfe::AST::Spec::Entries = ::Data.define(:body, :binder, :value, :location); class ::Parfe::AST::Spec::Entries; def initialize(body:, binder:, value: nil, location:) = super(body: body, binder: binder, value: value, location: location)
+      end
+
       # `{k => v, l => w}` and `{}`: the map of the keys to the values. `entries` are the `MapEntry`s, in the order they
       # are written, where a later one of a key takes the place of an earlier one.
       ::Parfe::AST::Spec::Map = ::Data.define(:entries, :location); class ::Parfe::AST::Spec::Map; def initialize(entries:, location:) = super(entries: entries.freeze, location: location)

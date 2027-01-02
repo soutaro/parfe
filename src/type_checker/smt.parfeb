@@ -359,6 +359,16 @@ module Parfe
         named("set.none")
       end
 
+      # Whether the name is of a key whose values in two maps are not equal, where the maps are not
+      def self.difference?(name :: view String) → bool
+        name.start_with?("differs.")
+      end
+
+      # The set of a quantifier of every value that a query looks up in a set or a map, which has all of them
+      def self.every_key → Name
+        named("set.every")
+      end
+
       def self.truth → Name
         named("true")
       end
@@ -707,7 +717,7 @@ module Parfe
             inner.term
           end
           let replaced = apply(subject.function, arguments)
-          if subject.function == "seq.nth" && replaced != subject
+          if (subject.function == "seq.nth" || subject.function == "select") && replaced != subject
             origins << ([replaced.to_s.freeze, subject.to_s.freeze] :: [frozen String, frozen String])
           end
           new Substituted(term: replaced, origins: origins)

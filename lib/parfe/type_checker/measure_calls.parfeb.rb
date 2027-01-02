@@ -15,7 +15,8 @@ module Parfe
       # What is around a call: no quantifier, sum, or comprehension, comprehensions only, `∃` only, or another of them
 
 
-      # What names a value around a call: a `let`, or a comprehension, whose variable is an element of its sequence
+      # What names a value around a call: a `let`, or a comprehension, whose variable is an element of its sequence, or a
+      # key of its map, with its value
 
 
       # A call of a measure of the group in the term of a measure: `node` is the `Spec::Call`, or the `Spec::Variable` of
@@ -121,7 +122,7 @@ module Parfe
       def self.comprehension?(node)
 
         case node
-        when ::Parfe::AST::Spec::Comprehension
+        when ::Parfe::AST::Spec::Comprehension, ::Parfe::AST::Spec::Entries
           true
         when ::Parfe::AST::Spec::Quantifier
           node.binders.any? { |binder| comprehension?(binder.domain) } || comprehension?(node.body)
@@ -276,10 +277,14 @@ module Parfe
             inner[binder.name] = true
           end
           walk(node.body, definition, inner, conditions, lets, :every, found)
-        when ::Parfe::AST::Spec::Comprehension
+        when ::Parfe::AST::Spec::Comprehension, ::Parfe::AST::Spec::Entries
           walk(node.binder.domain, definition, bound, conditions, lets, within, found)
           inner = bound.dup
           inner[node.binder.name] = true
+          item = node.is_a?(::Parfe::AST::Spec::Entries) ? node.value : nil
+          if item
+            inner[item] = true
+          end
           # A call in comprehensions only is of an element of each sequence, which is named as a `let` is
           only = within == :nothing || within == :each
           walk(node.body, definition, inner, conditions, only ? lets + [node].freeze : lets, only ? :each : :every, found)

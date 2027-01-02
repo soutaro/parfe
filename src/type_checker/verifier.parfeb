@@ -259,7 +259,7 @@ module Parfe
 
       # The functions of the sets and of the maps, which a query defines with the arrays
       # The classes whose frozen objects are values of their elements in the proofs
-      VALUED = [[:Array], [:Set]] :: frozen Array⟨frozen Array⟨Symbol⟩⟩
+      VALUED = [[:Array], [:Set], [:Hash]] :: frozen Array⟨frozen Array⟨Symbol⟩⟩
 
       SET_FUNCTIONS = ["set.union", "set.inter", "set.minus", "set.subset", "map.keys", "map.without", "seq.minus"] :: frozen Array⟨frozen String⟩
 
@@ -579,8 +579,9 @@ module Parfe
           end
           let comprehension = @maps.named(term.function)
           if comprehension && object
+            let parts = comprehension.domain ? nil : represented_parts(object, objects, depth - 1)
             # The term of the comprehension reads its element, and the other values that it is given
-            var inner = bound_object(objects, Maps::VARIABLE, represented_parts(object, objects, depth - 1))
+            var inner = bound_object(objects, Maps::VARIABLE, parts)
             (0...comprehension.parameters).each do |index|
               let argument = term.arguments[index + 1]
               inner = bound_object(inner, "#{Maps::PARAMETER}#{index}".freeze, argument ? represented(argument, objects, depth - 1) : nil)
@@ -742,19 +743,43 @@ module Parfe
         members(subject).freeze.any? { |member| member.is_a?(Types::ClassInstance) ? gives_self?(member.name) : false }
       end
 
-      # --- Frozen arrays and sets as values
+      # --- Frozen arrays, sets, and hashes as values
       #
       # A frozen array or a frozen set does not change, so a program tells two of them with the same elements apart by
       # `equal?` only. The proofs do not, as they do not tell two values of a `data` with the same fields apart: in the
       # field of a `data`, one is the value `(frozen.Array s)` or `(frozen.Set s)` of its elements, whatever object
       # `new` is given, and `=` of two frozen arrays or sets compares their elements. So `Classes({a} ∪ p.names->elements)`
       # of `data Classes(names :: frozen Set⟨Symbol⟩)` is the value that `new Classes(names: …)` makes of a set of those
-      # members. An object of a class that inherits `Array` or `Set` can have more than its elements, so where a class
-      # of the program does, nothing of this holds.
+      # members. A frozen hash is the value `(frozen.Hash m)` of its entries, a map, which has no order of its keys, as `==`
+      # of Ruby has none: two frozen hashes that are equal can have their keys in different orders, so a contract does
+      # not read `h->keys` of a hash that can be a frozen one. One whose values can be nil has keys that its entries do
+      # not, and is the object that it is. An object of a class that inherits `Array`, `Set`, or `Hash` can have more than
+      # its elements, so where a class of the program does, nothing of this holds.
 
-      # Whether the value of the type, a member of a union, is a frozen array or a frozen set
+      # Whether the value of the type, a member of a union, is a frozen array, a frozen set, or a frozen hash
       def content_member?(member :: Types::ty) → bool
-        member.is_a?(Types::ClassInstance) && frozen_ownership?(member.ownership) && VALUED.include?(member.name) && !extended?(member.name)
+        unless member.is_a?(Types::ClassInstance) && frozen_ownership?(member.ownership) && VALUED.include?(member.name)
+          return false
+        end
+        !extended?(member.name) && !(member.name == [:Hash] && can_be_nil?(member.arguments[1] || new Types::Unknown()))
+      end
+
+      # Whether a value of the type can be nil, as one of a type parameter can
+      def can_be_nil?(subject :: Types::ty) → bool
+        members(subject).any? do |member|
+          case member
+          when Types::Nil, Types::Unknown, Types::Variable
+            true
+          when Types::Refinement
+            @definitions.nilable?(member.base)
+          when Types::ClassInstance
+            [[:Object], [:BasicObject], [:Kernel], [:NilClass]].include?(member.name)
+          when Types::Interface
+            true
+          else
+            false
+          end
+        end
       end
 
       # Whether a class of the program inherits the class
@@ -796,8 +821,9 @@ module Parfe
       private def content_of(value :: SMT::term, member :: Types::ClassInstance) → SMT::term?
         modifies self
         let keys = @hash_keys.size
-        let reader = model_accessor(member.with(ownership: :frozen), :elements)
-        # What `Set` says of its members is known of some only, and that two sets have the same ones is so of all
+        let reader = model_accessor(member.with(ownership: :frozen), member.name == [:Hash] ? :entries : :elements)
+        # What `Set` says of its members, and `Hash` of its entries, is known of some only, and that two with the same
+        # ones are equal is so of all
         @hash_keys.slice!(keys, @hash_keys.size - keys)
         reader ? SMT.apply("frozen.#{member.name.join("::")}", [reader.read(Locals.empty(@values), value)]) : nil
       end
@@ -805,6 +831,10 @@ module Parfe
       # The value of a formula as a place of the type takes it: a sequence or a set, where the type is a frozen array or
       # a frozen set of its elements, is the value of them
       private def coerced(bound :: Bound, expected :: Types::ty) → Bound
+        let entries = map_types(bound.type)
+        if entries
+          return coerced_hash(bound, entries, expected)
+        end
         let sequence = element_type(bound.type)
         let elements = sequence || set_members(bound.type)
         unless elements
@@ -817,8 +847,22 @@ module Parfe
         taking.is_a?(Types::ClassInstance) ? new Bound(term: SMT.apply("frozen.#{name.join("::")}", [bound.term]), type: taking.with(ownership: :frozen)) : bound
       end
 
+      # The map, where the type is a frozen hash of its entries
+      private def coerced_hash(bound :: Bound, entries :: [Types::ty, Types::ty], expected :: Types::ty) → Bound
+        let keys, values = entries
+        let taking = members(expected).find do |member|
+          if member.is_a?(Types::ClassInstance) && member.name == [:Hash] && content_member?(member)
+            let declared = member.arguments.fetch(0)
+            @subtyping.subtype?(keys, Types.content_key(declared) || declared) && @subtyping.subtype?(values, member.arguments.fetch(1))
+          else
+            false
+          end
+        end
+        taking.is_a?(Types::ClassInstance) ? new Bound(term: SMT.apply("frozen.Hash", [bound.term]), type: taking.with(ownership: :frozen)) : bound
+      end
+
       # The arguments of a measure or of a method that calls itself, which a query reads as a function of them: a frozen
-      # array or a frozen set is the value of its elements, so what the measure says of an array is said of a field that
+      # array, set, or hash is the value of its elements or entries, so what the measure says of an array is said of a field that
       # `new` is given the array for. A field of a `data` is that value.
       private def argument_values(variables :: view Hash⟨Symbol, Bound⟩) → fresh Hash⟨Symbol, Bound⟩
         modifies self
@@ -831,7 +875,7 @@ module Parfe
         found
       end
 
-      # What a query says of the frozen arrays and the frozen sets that are values of their elements, where it has one:
+      # What a query says of the frozen arrays, sets, and hashes that are values of their elements, where it has one:
       # the elements of each, and that one that a field of a `data` has is one too, of the fields that the query
       # compares with such a value or gives one, as the others are many in a query of large trees
       private def content_facts(assertions :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
@@ -871,10 +915,10 @@ module Parfe
         applications.uniq.freeze.each do |application|
           if application.function.start_with?("frozen.")
             let name = application.function.delete_prefix("frozen.").to_sym
-            let member = new Types::ClassInstance(name: [name], arguments: [new Types::Unknown()], ownership: :frozen)
+            let member = new Types::ClassInstance(name: [name], arguments: application.arguments.map { |_| new Types::Unknown() }, ownership: :frozen)
             let read = content_of(application, member)
             if read.is_a?(SMT::Apply)
-              facts << SMT.equality(read.arguments.fetch(0), application.arguments.fetch(0))
+              read.arguments.each_with_index { |argument, index| facts << SMT.equality(argument, application.arguments.fetch(index)) }
               facts << instance_of([name], application)
             end
           elsif compared.key?(family_of(application.function)) && !given.key?(application.to_s)
@@ -887,7 +931,7 @@ module Parfe
             end
           end
         end
-        facts
+        facts.dup
       end
 
       # The fields of the values of `data`, and the values of elements, in the term, without the variables of quantifiers
@@ -1191,7 +1235,9 @@ module Parfe
             let same = first.is_a?(Types::ClassInstance) && subject.types.all? do |member|
               member.is_a?(Types::ClassInstance) && member.name == first.name && member.arguments == first.arguments
             end
-            return same && first.is_a?(Types::ClassInstance) ? accessor_of(first.with(ownership: nil), name, modelled, depth - 1) : nil
+            let fixed = subject.types.find { |member| member.is_a?(Types::ClassInstance) && [:frozen, :freezing, :view].include?(member.ownership) }
+            let ownership = name == :keys && fixed.is_a?(Types::ClassInstance) ? fixed.ownership : nil
+            return same && first.is_a?(Types::ClassInstance) ? accessor_of(first.with(ownership: ownership), name, modelled, depth - 1) : nil
           when Types::Tuple
             # A tuple is a frozen array of its members
             new Types::ClassInstance(name: [:Array], arguments: [Types.union(subject.types)], ownership: :frozen)
@@ -1254,6 +1300,10 @@ module Parfe
             end
             if (definition.name == [:Hash] && name == :entries) || (definition.name == [:Set] && name == :elements)
               @hash_keys << keys
+            end
+            if definition.name == [:Hash] && name == :keys && [:frozen, :freezing, :view].include?(receiver_type.ownership)
+              # Two frozen hashes with the same entries are one value, whatever the order of their keys
+              return nil
             end
             if definition.name == [:Hash] && name == :keys
               # A key whose value is nil is one of the keys, and not of the entries, which the contracts read
@@ -1599,13 +1649,23 @@ module Parfe
         node.operands.any? { |operand| operand.is_a?(AST::Spec::Call) && !block_function(operand, scope).nil? }
       end
 
-      # `=` of the two, which compares two frozen arrays or two frozen sets by their elements
+      # `=` of the two, which compares two frozen arrays, sets, or hashes by what they have. What the values of the
+      # elements are is said of those that a query names, `content_facts`, so `=` of two that read the variable of a
+      # quantifier is of the elements themselves.
       private def value_equality(left :: Bound, right :: Bound) → SMT::term
         modifies self
-        if members(left.type).any? { |member| content_member?(member) } && members(right.type).any? { |member| content_member?(member) }
-          return SMT.equality(contents(left.term, left.type), contents(right.term, right.type))
+        unless members(left.type).any? { |member| content_member?(member) } && members(right.type).any? { |member| content_member?(member) }
+          return SMT.equality(left.term, right.term)
         end
-        SMT.equality(left.term, right.term)
+        let whole = contents(left.term, left.type)
+        let other = contents(right.term, right.type)
+        unless SMT.bound?(whole) || SMT.bound?(other)
+          return SMT.equality(whole, other)
+        end
+        unless whole.is_a?(SMT::Apply) && other.is_a?(SMT::Apply) && whole.function.start_with?("frozen.") && whole.function == other.function
+          return SMT.equality(whole, other)
+        end
+        SMT.equality(whole.arguments.fetch(0), other.arguments.fetch(0))
       end
 
       # The number of an integer, of the sort `Int`: `x + 1`, `2 * x`, `x / 2`, `x % 2`, and `-x`. A multiplication
@@ -1937,6 +1997,8 @@ module Parfe
             new Bound(term: SMT.set(SMT.empty_set), type: set_type(Types.union([])))
           when AST::Spec::Comprehension
             comprehension(node, scope, labels)
+          when AST::Spec::Entries
+            entries_comprehension(node, scope, labels)
           when AST::Spec::Data
             data_value(node.type, node.arguments, node.location, node.created, scope, labels)
           when AST::Spec::Sum
@@ -1978,7 +2040,7 @@ module Parfe
           return nil
         end
         # A sequence is not shown with the values that break a proof
-        let written = node.is_a?(AST::Spec::Sequence) || node.is_a?(AST::Spec::Comprehension) || node.is_a?(AST::Spec::Data) ||
+        let written = node.is_a?(AST::Spec::Sequence) || node.is_a?(AST::Spec::Comprehension) || node.is_a?(AST::Spec::Entries) || node.is_a?(AST::Spec::Data) ||
           node.is_a?(AST::Spec::Map) || node.is_a?(AST::Spec::Set) || node.is_a?(AST::Spec::EmptySet) ||
           (node.is_a?(AST::Spec::Call) && !@definitions.written_type(node, scope.type_context.scopes).nil?)
         if !node.is_a?(AST::Spec::Nil) && !node.is_a?(AST::Spec::Literal) && !written
@@ -2151,6 +2213,10 @@ module Parfe
         let read = found ? new Bound(term: found.read(scope.state, object.term), type: found.type) : common_model(object.type, node.name, scope.state, object.term)
         unless read
           let hint = accessor(object.type, node.name) || defined_method(object.type, node.name) ? ": write `#{receiver.location.text}.#{node.name}`" : ""
+          if node.name == :keys && model_accessor(object.type, :entries)
+            error("the order of the keys of `#{receiver.location.text}` is not of its value: `#{object.type}` can be a frozen `Hash`, which is the map `#{receiver.location.text}->entries`, whose keys have no order", node.name_location)
+            return nil
+          end
           error("`#{node.name}` is not a model of `#{object.type}`#{hint}", node.name_location)
           return nil
         end
@@ -2711,6 +2777,126 @@ module Parfe
         end
       end
 
+      # What the keys of `{k => t | …}` are of: the sequence, the set, or the map that gives them, `term`, with the types
+      # of the keys and of the values, where it is a map
+      data KeySource(
+        domain :: Maps::domain,
+        term :: SMT::term,
+        keys :: Types::ty,
+        values :: Types::ty?
+      )
+      end
+
+      # `{k => t | k ∈ s}` and `{k => t | k => v ∈ m}`, the map of the keys to the term, which is a function as a
+      # comprehension of a sequence is
+      private def entries_comprehension(node :: AST::Spec::Entries, scope :: SpecScope, labels :: Shared::Table⟨frozen String, SMT::term⟩) → Bound?
+        modifies self
+        let binder = node.binder
+        let given = value(binder.domain, scope, labels)
+        let source = given ? key_source(given, binder.domain, scope) : nil
+        unless source
+          return nil
+        end
+        @ghost_reads += 1
+        let variable = SMT.named("?#{@binding}")
+        let variables = scope.variables.dup
+        variables[binder.name] = new Bound(term: variable, type: binder_type(binder, source.keys, "keys", scope))
+        let item = node.value
+        if item
+          let bound = value_of_key(source, variable)
+          unless bound
+            error("`#{binder.domain.location.text}` has no values of its keys: write `#{binder.name} ∈ #{binder.domain.location.text}`", binder.domain.location)
+            return nil
+          end
+          variables[item] = bound
+          # A method of `extern` that says so what it does with the values of a hash does it with those that are nil too,
+          # which the entries do not have: its contract is known of a hash that has none
+          @hash_values << (source.values || new Types::Unknown())
+        end
+        @binding += 1
+        let body = value(node.body, scope.with(variables: variables), new Shared::Table⟨frozen String, SMT::term⟩())
+        @binding -= 1
+        unless body
+          return nil
+        end
+        if SMT.quantified?(body.term) || SMT.summed?(body.term)
+          error("`∀`, `∃`, `∈`, and `Σ` are not supported in the term of a comprehension yet", node.body.location)
+          return nil
+        end
+        let names = new Hash⟨frozen String, bool⟩()
+        SMT.names(source.term, names)
+        SMT.names(body.term, names)
+        if names.keys.any? { |name| name.start_with?("?") && name != variable.name && !name.start_with?(PARAMETER) }
+          error("a comprehension that reads the variable of `∀`, `∃`, `Σ`, or another comprehension is not supported yet", node.location)
+          return nil
+        end
+        let captured = new Array⟨SMT::term⟩()
+        captured_values(body.term, variable.name, captured)
+        let map = SMT.map(@maps.comprehension(variable, body.term, source.term, captured.dup.freeze, source.keys, body.type, source.domain))
+        new Bound(term: map, type: map_type(source.keys, non_nil(body.type)))
+      end
+
+      # What the term after `∈` of `{k => t | …}`, whose value is `given`, gives, or nil after reporting an error
+      private def key_source(given :: Bound, domain :: AST::Spec::node, scope :: SpecScope) → KeySource?
+        modifies self
+        let elements = element_type(given.type)
+        if elements
+          return new KeySource(domain: :sequence, term: SMT.sequence_of(given.term), keys: elements, values: nil)
+        end
+        let found = set_members(given.type)
+        if found
+          return new KeySource(domain: :set, term: SMT.set_of(given.term), keys: found, values: nil)
+        end
+        let entries = map_types(given.type)
+        if entries
+          let keys, values = entries
+          return new KeySource(domain: :map, term: SMT.map_of(given.term), keys: keys, values: values)
+        end
+        let text = domain.location.text
+        let hint = model_accessor(given.type, :entries) ? ": write `#{text}->entries`" : ""
+        error("`#{text}` is `#{given.type}`, which has no keys, as a sequence, a set, or a map has#{hint}", domain.location)
+        nil
+      end
+
+      # The value of a key of a map, which is not nil, or nil for what has no values
+      private def value_of_key(source :: KeySource, key :: SMT::term) → Bound?
+        modifies self
+        let values = source.values
+        unless values
+          return nil
+        end
+        let term = SMT.apply("select", [source.term, key])
+        map_value_of(term, values)
+        new Bound(term: term, type: values)
+      end
+
+      # Keeps the type of a value `(select m k)` that a formula reads, as `element_of`
+      private def map_value_of(term :: SMT::Apply, ty :: Types::ty) → void
+        modifies @map_values
+        let written = term.to_s
+        let known = SMT.bound?(term) ? @map_values[written] : nil
+        @map_values[written] = known ? Types.union([known, ty]) : ty
+      end
+
+      # Two maps are equal where their values of every key are: of the two values of each pair, where they are maps
+      private def same_maps(equalities :: view Array⟨[SMT::term, SMT::term, bool]⟩) → Maps::Described
+        let facts = new Array⟨SMT::term⟩()
+        let origins = new Array⟨[frozen String, frozen String]⟩()
+        let values = new Array⟨[frozen String, Types::ty]⟩()
+        let stated = new Array⟨SMT::term⟩()
+        let pairs = equalities.dup.freeze
+        pairs.each { |left, right, hashes| stated << left << right unless hashes }
+        pairs.each do |left, right, hashes|
+          let key = SMT.named(@values.fresh(hashes ? "differs" : "member", new Types::Unknown()).freeze)
+          let guard = SMT.conjunction([instance_of([:map], left), instance_of([:map], right)])
+          let described = @maps.difference(left, right, stated, key)
+          facts.concat(described.facts.map { |fact| SMT.implication(guard, fact) })
+          origins.concat(described.origins)
+          values.concat(described.values)
+        end
+        new Maps::Described(facts: facts.dup, elements: [], origins: origins.dup, values: values.dup)
+      end
+
       # Two sequences are equal where their sizes are equal and their elements are, at every index: of the two values
       # of each pair, where they are sequences
       private def same_sequences(equalities :: view Array⟨[SMT::term, SMT::term]⟩) → fresh Array⟨SMT::term⟩
@@ -2899,7 +3085,7 @@ module Parfe
         end
         @ghost_reads += 1
         let term = SMT.apply("select", [SMT.map_of(object.term), key_term(key, key_type, scope)])
-        @map_values[term.to_s] = value_type
+        map_value_of(term, value_type)
         new Bound(term: term, type: Types.union([value_type, new Types::Nil()]))
       end
 
@@ -3165,7 +3351,9 @@ module Parfe
           return nil
         end
         if map_types(right.type)
-          error("`#{node.left.location.text}` is `#{left.type}`, which is not a map", node.left.location)
+          let text = node.left.location.text
+          let hint = model_accessor(left.type, :entries) ? ": write `#{text}->entries`" : ""
+          error("`#{text}` is `#{left.type}`, which is not a map#{hint}", node.left.location)
           return nil
         end
         let left_elements = element_type(left.type)
@@ -3921,6 +4109,24 @@ module Parfe
             # A call in a comprehension is of an element of its sequence, any of them: the one at an index that is
             # not known
             let binder = let_binding.binder
+            if let_binding.is_a?(AST::Spec::Entries)
+              # A call in a map is of a key of it, any of them, and of its value
+              let given = value(binder.domain, current, new Shared::Table⟨frozen String, SMT::term⟩())
+              let source = given ? key_source(given, binder.domain, current) : nil
+              unless source
+                return
+              end
+              let key = SMT.named(@values.fresh("key", source.keys))
+              facts << Maps.key_of(source.domain, source.term, key)
+              let bound = current.variables.merge({ binder.name => new Bound(term: key, type: binder_type(binder, source.keys, "keys", current)) })
+              let item = let_binding.value
+              let read = item ? value_of_key(source, key) : nil
+              if item && read
+                bound[item] = read
+              end
+              current = current.with(variables: bound)
+              next
+            end
             let sequence = value(binder.domain, current, new Shared::Table⟨frozen String, SMT::term⟩())
             let elements = sequence ? element_type(sequence.type) : nil
             unless sequence && elements
@@ -4529,6 +4735,14 @@ module Parfe
         when AST::Spec::Comprehension
           let found = rule_free(node.binder.domain, variables, bound, scopes)
           found || rule_free(node.body, variables, bound.merge({ node.binder.name => true }), scopes)
+        when AST::Spec::Entries
+          let found = rule_free(node.binder.domain, variables, bound, scopes)
+          let inner = bound.merge({ node.binder.name => true })
+          let item = node.value
+          if item
+            inner[item] = true
+          end
+          found || rule_free(node.body, variables, inner, scopes)
         when AST::Spec::Let
           let found = rule_free(node.value, variables, bound, scopes)
           found || rule_free(node.body, variables, bound.merge({ node.name => true }), scopes)
@@ -4733,10 +4947,14 @@ module Parfe
             inner[binder.name] = true
           end
           check_polarity(node.body, definition, names, inner, :term)
-        when AST::Spec::Comprehension
+        when AST::Spec::Comprehension, AST::Spec::Entries
           check_polarity(node.binder.domain, definition, names, bound, :term)
           let inner = bound.dup
           inner[node.binder.name] = true
+          let item = node.is_a?(AST::Spec::Entries) ? node.value : nil
+          if item
+            inner[item] = true
+          end
           check_polarity(node.body, definition, names, inner, :term)
         when AST::Spec::Let
           check_polarity(node.value, definition, names, bound, :term)
@@ -5637,7 +5855,7 @@ module Parfe
       private def elements_type(subject :: Types::ty) → Types::ClassInstance?
         let found = members(subject)
         let member = found[0]
-        if found.size == 1 && member.is_a?(Types::ClassInstance) && VALUED.include?(member.name)
+        if found.size == 1 && member.is_a?(Types::ClassInstance) && member.name != [:Hash] && VALUED.include?(member.name)
           let elements = member.arguments[0] || new Types::Unknown()
           return member.name == [:Array] ? sequence_type(elements) : set_type(elements)
         end
@@ -6611,16 +6829,26 @@ module Parfe
         # is written with quantifiers
         let described = @maps.describe(stated)
         described.elements.each { |element, element_type| @elements[element] = element_type }
+        described.values.each { |item, value_type| @map_values[item] = value_type }
         # What a quantifier writes for an element has what the measures that call themselves are of its calls too
         let unfolding = new Recursions::Unfolding(recursions: @recursions, ending: @ending.dup, defined: recursion.defined)
-        let quantified = quantifiers.expand(stated + described.facts + same_sequences(@maps.equalities(stated, shallow)), recursion.left ? nil : unfolding)
+        let differences = same_maps(@maps.map_equalities(stated, shallow))
+        differences.values.each { |item, value_type| @map_values[item] = value_type }
+        let quantified = quantifiers.expand(stated + described.facts + same_sequences(@maps.equalities(stated, shallow)) + differences.facts, recursion.left ? nil : unfolding)
         let joins = new Joins()
         let summed = sums.expand(quantified + joins.facts(quantified))
         var shown = wanted.map { |term| sums.replace(term) }.freeze
-        (recursion.origins + described.origins + quantifiers.origins + joins.origins + sums.origins).each do |written, original|
+        # The values of the maps that the quantifiers write are of their types where the query has a map of a
+        # comprehension, whose terms read them: the others are many in a query of large trees
+        let mapped = !described.values.empty? || !differences.values.empty?
+        (recursion.origins + described.origins + differences.origins + quantifiers.origins + joins.origins + sums.origins).each do |written, original|
           let element_type = @elements[original]
           if element_type && !@elements.key?(written)
             @elements[written] = element_type
+          end
+          let value_type = mapped ? @map_values[original] : nil
+          if value_type && !@map_values.key?(written)
+            @map_values[written] = value_type
           end
         end
         let objects = new Hash⟨frozen String, Array⟨SMT::term⟩⟩()
@@ -6980,7 +7208,14 @@ module Parfe
           end
           let comprehension = @maps.named(name)
           if comprehension
-            commands << "(declare-fun #{SMT.quote(name)} ((Seq Value)#{" Value" * comprehension.parameters}) (Seq Value))"
+            let sorts =
+              case comprehension.domain
+              when :sequence then ["(Seq Value)", "(Array Value Value)"] :: frozen Array⟨frozen String⟩
+              when :set then ["(Array Value Bool)", "(Array Value Value)"] :: frozen Array⟨frozen String⟩
+              when :map then ["(Array Value Value)", "(Array Value Value)"] :: frozen Array⟨frozen String⟩
+              else ["(Seq Value)", "(Seq Value)"] :: frozen Array⟨frozen String⟩
+              end
+            commands << "(declare-fun #{SMT.quote(name)} (#{sorts.fetch(0)}#{" Value" * comprehension.parameters}) #{sorts.fetch(1)})"
           end
           if name.start_with?("data.")
             let fields = data_fields(data_path(name))

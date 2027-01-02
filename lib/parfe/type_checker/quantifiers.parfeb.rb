@@ -311,6 +311,10 @@ module Parfe
           if @used.key?([universal, key].freeze) || @count >= ::Parfe::TypeChecker::Quantifiers::LIMIT
             next
           end
+          # What a comprehension is of the key for which two maps differ is said where the key is named
+          if ::Parfe::TypeChecker::SMT.difference?(key) && universal.quantifier.set == ::Parfe::TypeChecker::SMT.every_key
+            next
+          end
           @used[[universal, key].freeze] = true
           @count += 1
           within, matter = instance(universal.quantifier, universal.holds, index)
@@ -439,7 +443,9 @@ module Parfe
         low = quantifier.low
         high = quantifier.high
         within =
-          if set
+          if set == ::Parfe::TypeChecker::SMT.every_key
+            ::Parfe::TypeChecker::SMT.truth
+          elsif set
             ::Parfe::TypeChecker::SMT.apply("select".freeze, [set, index].freeze)
           elsif low && high
             ::Parfe::TypeChecker::SMT.conjunction([::Parfe::TypeChecker::SMT.apply("<=".freeze, [low, index].freeze), ::Parfe::TypeChecker::SMT.apply("<".freeze, [index, high].freeze)].freeze)

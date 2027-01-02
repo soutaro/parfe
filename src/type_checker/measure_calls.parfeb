@@ -15,8 +15,9 @@ module Parfe
       # What is around a call: no quantifier, sum, or comprehension, comprehensions only, `∃` only, or another of them
       type within = :nothing | :each | :some | :every
 
-      # What names a value around a call: a `let`, or a comprehension, whose variable is an element of its sequence
-      type naming = AST::Spec::Let | AST::Spec::Comprehension
+      # What names a value around a call: a `let`, or a comprehension, whose variable is an element of its sequence, or a
+      # key of its map, with its value
+      type naming = AST::Spec::Let | AST::Spec::Comprehension | AST::Spec::Entries
 
       # A call of a measure of the group in the term of a measure: `node` is the `Spec::Call`, or the `Spec::Variable` of
       # a measure without parameters. `conditions` are the `Condition`s where it is called, `lets` the `Spec::Let`s
@@ -121,7 +122,7 @@ module Parfe
       def self.comprehension?(node :: AST::Spec::node?) → bool
         decreases node
         case node
-        when AST::Spec::Comprehension
+        when AST::Spec::Comprehension, AST::Spec::Entries
           true
         when AST::Spec::Quantifier
           node.binders.any? { |binder| comprehension?(binder.domain) } || comprehension?(node.body)
@@ -276,10 +277,14 @@ module Parfe
             inner[binder.name] = true
           end
           walk(node.body, definition, inner, conditions, lets, :every, found)
-        when AST::Spec::Comprehension
+        when AST::Spec::Comprehension, AST::Spec::Entries
           walk(node.binder.domain, definition, bound, conditions, lets, within, found)
           let inner = bound.dup
           inner[node.binder.name] = true
+          let item = node.is_a?(AST::Spec::Entries) ? node.value : nil
+          if item
+            inner[item] = true
+          end
           # A call in comprehensions only is of an element of each sequence, which is named as a `let` is
           let only = within == :nothing || within == :each
           walk(node.body, definition, inner, conditions, only ? lets + [node] : lets, only ? :each : :every, found)

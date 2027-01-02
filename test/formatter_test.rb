@@ -673,6 +673,7 @@ class FormatterTest < Minitest::Test
     assert_formatted "assert (Σ x ∈ s. x) + 1 = -(Σ x ∈ s. 2 * x)\n"
     assert_format "assert [x + 1 | x ∈ s + [a]] = [(if y > 0 then y else -y) | y ∈ t]\n", "assert [ x+1|x in s + [a] ] == [(if y > 0 then y else -y) | y in t]"
     assert_formatted "assert [line(entry) | entry ∈ entries].size = (Σ x ∈ [y * 2 | y ∈ s]. x)\n"
+    assert_format "assert {k => v + 1 | k => v ∈ m + {a => 1}} = {k => (if k = a then 1 else 2) | k :: Symbol ∈ s}\n", "assert {k=>v + 1|k=>v in m + {a => 1}} == { k => (if k == a then 1 else 2) | k :: Symbol in s }"
     assert_format "assert ∀ x :: Integer ∈ s, y :: Circle | Rect ∈ t. x > 0\n", "assert forall x ::  Integer in s, y :: Circle|Rect in t. x > 0"
     assert_formatted "assert (Σ entry :: Entry ∈ entries. entry.amount) = [x | x :: frozen Array⟨AST::node?⟩ ∈ s].size\n"
     assert_formatted "assert x = \"a\" ∧ y = false ∧ self ≠ nil\n"

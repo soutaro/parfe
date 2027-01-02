@@ -26,6 +26,11 @@ module Parfe
     # says it of each equality with a comprehension, with a quantifier too. Where the two are not equal, a new name is
     # an index where they differ, and the elements of the comprehensions are written for it.
     #
+    # The maps `{k => t | k ∈ s}` and `{k => t | k => v ∈ m}` are functions in the same way, of the sequence, the set, or
+    # the map that the keys are of, `(entries.0 m)`. What a query says of one is its value of each key that the query
+    # looks up in a map or a set: the term of the key where the key is one of `m`, and nil where it is not. Two maps, one
+    # of which is written so, are equal where their values of every key are, which is said as it is of two sequences.
+    #
     # So `:unsat` for what is written is `:unsat` for the assertions, and `:sat` can be for what is not written.
     class Maps
 
@@ -40,6 +45,9 @@ module Parfe
       # The name of the index in what is said of a function
       INDEX = "?.i".freeze
 
+      # The name of the key in what is said of a map
+      KEY = "?.k".freeze
+
       # The most applications of the functions that a query says something of
       LIMIT = 200
 
@@ -49,8 +57,10 @@ module Parfe
       # The function of the comprehensions of a term: `body` is the term, with `VARIABLE` for the element and the names
       # of `PARAMETER` for the other values that it reads, as many as `parameters`, `elements` is the type of the
       # elements of its sequences, `type` the type of the term, and `origins` the elements `(seq.nth s i)` of the term,
-      # as `SMT.substitute` gives them
-      ::Parfe::TypeChecker::Maps::Function = ::Data.define(:name, :body, :elements, :type, :origins, :parameters); class ::Parfe::TypeChecker::Maps::Function; def initialize(name:, body:, elements:, type:, origins:, parameters:) = super(name: name.freeze, body: body, elements: elements, type: type, origins: origins.freeze, parameters: parameters)
+      # as `SMT.substitute` gives them. `domain` is what the keys are of, where the function is of a map, whose
+      # `elements` are the keys, and nil where it is of a sequence.
+      ::Parfe::TypeChecker::Maps::Function = ::Data.define(:name, :body, :elements, :type, :origins, :parameters, :domain); class ::Parfe::TypeChecker::Maps::Function; def initialize(name:, body:, elements:, type:, origins:, parameters:, domain: nil) = super(name: name.freeze, body: body, elements: elements, type: type, origins: origins.freeze, parameters: parameters, domain: domain)
+
 
 
 
@@ -60,10 +70,17 @@ module Parfe
 
       end
 
+      # What the keys of a map that a comprehension writes are: the elements of a sequence, the members of a set, or the
+      # keys of a map
+
+
       # What is said of the functions: the assertions, the types of the elements `(seq.nth s i)` in them, as pairs of
       # the term in SMT-LIB and the type, and the elements that were written for the ones of the terms, as pairs of
       # the two terms in SMT-LIB, the new one and the one it is written for
-      ::Parfe::TypeChecker::Maps::Described = ::Data.define(:facts, :elements, :origins); class ::Parfe::TypeChecker::Maps::Described; def initialize(facts:, elements:, origins:) = super(facts: facts.freeze, elements: elements.freeze, origins: origins.freeze)
+      #
+      # `values` are the types of the values `(select m k)` in them, as `elements`.
+      ::Parfe::TypeChecker::Maps::Described = ::Data.define(:facts, :elements, :origins, :values); class ::Parfe::TypeChecker::Maps::Described; def initialize(facts:, elements:, origins:, values:) = super(facts: facts.freeze, elements: elements.freeze, origins: origins.freeze, values: values.freeze)
+
 
 
 
@@ -80,8 +97,9 @@ module Parfe
       # The comprehension of the term `body` of the element `variable`, which is a name, of the sequence: the function
       # of the term, of the sequence and of `captured`, the terms of the other values that the term reads, each of which
       # is a parameter of the function wherever the term has it. The comprehensions of a term are of one function where
-      # their sequences are of different types too, as `[r[0] | r ∈ s]`, whose elements are of one of them.
-      def comprehension(variable, body, sequence, captured, elements, ty); captured.freeze
+      # their sequences are of different types too, as `[r[0] | r ∈ s]`, whose elements are of one of them. Where there is
+      # a `domain`, `sequence` is the sequence, the set, or the map of the keys, and the application is of a map.
+      def comprehension(variable, body, sequence, captured, elements, ty, domain = nil); captured.freeze
 
         parameters = ::Hash.new()
         values = ::Array.new()
@@ -94,7 +112,7 @@ module Parfe
         origins = ::Array.new()
         term = ::Parfe::TypeChecker::Maps.replaced(body, parameters, origins)
         written = ::Parfe::TypeChecker::SMT.substituted(term, variable.name, ::Parfe::TypeChecker::SMT.named(::Parfe::TypeChecker::Maps::VARIABLE))
-        name = function(written.term, (origins + written.origins).freeze, elements, ty, values.size)
+        name = function(written.term, (origins + written.origins).freeze, elements, ty, values.size, domain)
         ::Parfe::TypeChecker::SMT.apply(name, [sequence].freeze + values)
       end
 
@@ -111,16 +129,16 @@ module Parfe
           return subject
         end
         written = ::Parfe::TypeChecker::SMT.apply(subject.function, subject.arguments.map { |argument| replaced(argument, table, origins) })
-        if subject.function == "seq.nth".freeze && written != subject
+        if (subject.function == "seq.nth".freeze || subject.function == "select".freeze) && written != subject
           origins << ([written.to_s.freeze, subject.to_s.freeze].freeze)
         end
         written
       end
 
       # The name of the function of the term, which has `VARIABLE` for the element and as many parameters
-      private def function(term, origins, elements, ty, parameters); origins.freeze
+      private def function(term, origins, elements, ty, parameters, domain); origins.freeze
 
-        key = term.to_s.freeze
+        key = ::Parfe::TypeChecker::Maps.function_key(term, domain)
         known = @functions[key]
         if known
           # The term of another comprehension is written with other names, whose elements are of the same types
@@ -131,10 +149,18 @@ module Parfe
           @named[known.name] = widened
           return (known.name).freeze
         end
-        found = ::Parfe::TypeChecker::Maps::Function.new(name: "map.#{@functions.size}".freeze, body: term, elements: elements, type: ty, origins: origins, parameters: parameters)
+        found = ::Parfe::TypeChecker::Maps::Function.new(
+          name: "#{domain ? "entries".freeze : "map".freeze}.#{@functions.size}".freeze, body: term, elements: elements, type: ty, origins: origins,
+          parameters: parameters, domain: domain
+        )
         @functions[key] = found
         @named[found.name] = found
         (found.name).freeze
+      end
+
+      # What the function of the term is kept by: a sequence and the maps of each domain are of different functions
+      def self.function_key(term, domain)
+        domain ? ("#{domain} #{term}".freeze).freeze : (term.to_s.freeze).freeze
       end
 
       # The names with those of the functions whose terms call a function of the names, which are the placeholders of the
@@ -150,7 +176,7 @@ module Parfe
             next
           end
           body = ::Parfe::TypeChecker::Recursions.rename(function.body, all)
-          key = body.to_s.freeze
+          key = ::Parfe::TypeChecker::Maps.function_key(body, function.domain)
           known = @functions[key]
           if known
             all[function.name] = known.name
@@ -164,7 +190,7 @@ module Parfe
           written = ::Hash.new()
           before.each_with_index { |text, index| written[text] = after.fetch(index) }
           origins = function.origins.map { |element, original| [written[element] || element, original].freeze }
-          found = function.with(name: "map.#{@functions.size}".freeze, body: body, origins: origins)
+          found = function.with(name: "#{function.domain ? "entries".freeze : "map".freeze}.#{@functions.size}".freeze, body: body, origins: origins)
           @functions[key] = found
           @named[found.name] = found
           all[function.name] = found.name
@@ -172,12 +198,13 @@ module Parfe
         all.dup
       end
 
-      # The elements `(seq.nth s i)` of the term, which has no quantifier or sum, in the order they are written
+      # The elements `(seq.nth s i)` and the values `(select m k)` of the term, which has no quantifier or sum, in the
+      # order they are written
       def self.elements(subject, found)
 
 
         if subject.is_a?(::Parfe::TypeChecker::SMT::Apply)
-          if subject.function == "seq.nth".freeze
+          if subject.function == "seq.nth".freeze || subject.function == "select".freeze
             found << subject.to_s.freeze
           end
           subject.arguments.each { |argument| elements(argument, found) }
@@ -213,6 +240,7 @@ module Parfe
         facts = ::Array.new()
         elements = ::Array.new()
         origins = ::Array.new()
+        values = ::Array.new()
         limit = ::Parfe::TypeChecker::Maps::LIMIT
         count = 0
         until pending.empty? || count >= limit
@@ -229,17 +257,28 @@ module Parfe
           end
           described[key] = true
           count += 1
+          domain = function.domain
+          if domain
+            origins.concat(function.origins)
+            stated = entries_of(application, function, domain, sequence, origins, values)
+            facts << stated
+            held = ::Hash.new()
+            collect(stated, held)
+            applications.merge!(held)
+            pending.concat(held.values)
+            next
+          end
           unless used.key?(function.name)
             used[function.name] = function
             origins.concat(function.origins)
           end
-          values = application.arguments.drop(1).freeze
-          given[[function.name, values.join(" ".freeze).freeze].freeze] = values
+          parameters = application.arguments.drop(1).freeze
+          given[[function.name, parameters.join(" ".freeze).freeze].freeze] = parameters
           index = ::Parfe::TypeChecker::SMT.named(::Parfe::TypeChecker::Maps::INDEX)
           size = ::Parfe::TypeChecker::SMT.apply("seq.len".freeze, [sequence].freeze)
           element = ::Parfe::TypeChecker::SMT.apply("seq.nth".freeze, [sequence, index].freeze)
           mapped = ::Parfe::TypeChecker::SMT.apply("seq.nth".freeze, [application, index].freeze)
-          body = applied(function, element, values, origins)
+          body = applied(function, element, parameters, origins)
           facts << ::Parfe::TypeChecker::SMT.equality(::Parfe::TypeChecker::SMT.apply("seq.len".freeze, [application].freeze), size)
           facts << ::Parfe::TypeChecker::SMT::Quantifier.new(kind: :forall, variable: index, low: ::Parfe::TypeChecker::SMT.number(0), high: size, body: ::Parfe::TypeChecker::SMT.equality(mapped, body))
           elements << [element.to_s.freeze, function.elements].freeze
@@ -268,15 +307,15 @@ module Parfe
               unless producer.nil? || consumed.key?([function.name, producer].freeze)
                 next
               end
-              places.each do |place, values|
+              places.each do |place, parameters|
                 name, values_key = place
                 key = "#{function.name} #{sequence} #{values_key}".freeze
                 if name != function.name || defined.key?(key) || defined.size >= limit
                   next
                 end
                 defined[key] = true
-                mapped = definition(function, sequence, values, origins)
-                facts << ::Parfe::TypeChecker::SMT.equality(::Parfe::TypeChecker::SMT.apply(function.name, [sequence].freeze + values), mapped)
+                mapped = definition(function, sequence, parameters, origins)
+                facts << ::Parfe::TypeChecker::SMT.equality(::Parfe::TypeChecker::SMT.apply(function.name, [sequence].freeze + parameters), mapped)
                 found = ::Hash.new()
                 collect(mapped, found)
                 found.each_value { |application| consume(application, consumed) }
@@ -294,7 +333,133 @@ module Parfe
           written = added.dup.freeze
           round += 1
         end
-        ::Parfe::TypeChecker::Maps::Described.new(facts: facts.dup, elements: elements, origins: origins.dup)
+        ::Parfe::TypeChecker::Maps::Described.new(facts: facts.dup, elements: elements, origins: origins.dup, values: values.dup)
+      end
+
+      # What the map of the application is: its value of every key that the query looks up
+      private def entries_of(application, function, domain, keys, origins, values)
+
+        key = ::Parfe::TypeChecker::SMT.named(::Parfe::TypeChecker::Maps::KEY)
+        ::Parfe::TypeChecker::SMT::Quantifier.new(
+          kind: :forall, variable: key, low: nil, high: nil, set: ::Parfe::TypeChecker::SMT.every_key,
+          body: entry_of(application, function, domain, keys, key, origins, values)
+        )
+      end
+
+      # What the value of the key is in the map of the application
+      private def entry_of(application, function, domain, keys, key, origins, values)
+
+        value = ::Parfe::TypeChecker::SMT.apply("select".freeze, [application, key].freeze)
+        values << [value.to_s.freeze, function.type].freeze
+        body = applied(function, key, application.arguments.drop(1).freeze, origins)
+        ::Parfe::TypeChecker::SMT.equality(value, ::Parfe::TypeChecker::SMT.condition(::Parfe::TypeChecker::Maps.key_of(domain, keys, key), body, ::Parfe::TypeChecker::SMT.named("v.nil".freeze)))
+      end
+
+      # Two maps are equal where their values of every key are: where the two values are not equal, `key`, a new name, is
+      # a key whose values in them are not. Where it is `SMT.difference?`, what the comprehensions are of it is said here
+      # for those of the two maps, and those of `stated`, the maps that the query says that others are, and not for every
+      # one of the query.
+      def difference(left, right, stated, key)
+        origins = ::Array.new()
+        values = ::Array.new()
+        first = ::Parfe::TypeChecker::SMT.apply("select".freeze, [::Parfe::TypeChecker::SMT.map_of(left), key].freeze)
+        second = ::Parfe::TypeChecker::SMT.apply("select".freeze, [::Parfe::TypeChecker::SMT.map_of(right), key].freeze)
+        facts = ::Array.new()
+        facts << ::Parfe::TypeChecker::SMT.disjunction([::Parfe::TypeChecker::SMT.equality(left, right), ::Parfe::TypeChecker::SMT.negation(::Parfe::TypeChecker::SMT.equality(first, second))].freeze)
+        if ::Parfe::TypeChecker::SMT.difference?(key.name)
+          applications = ::Hash.new()
+          collect(left, applications)
+          collect(right, applications)
+          stated.each { |map| collect(map, applications) }
+          applications.values.freeze.each do |application|
+            function = @named[application.function]
+            domain = function ? function.domain : nil
+            keys = application.arguments[0]
+            if function && domain && keys
+              facts << entry_of(application, function, domain, keys, key, origins, values)
+            end
+          end
+        end
+        ::Parfe::TypeChecker::Maps::Described.new(facts: facts.dup, elements: [].freeze, origins: origins.dup, values: values.dup)
+      end
+
+      # That the value is one of the keys that the sequence, the set, or the map gives
+      def self.key_of(domain, keys, key)
+        case domain
+        when :sequence then ::Parfe::TypeChecker::SMT.apply("seq.contains".freeze, [keys, ::Parfe::TypeChecker::SMT.apply("seq.unit".freeze, [key].freeze)].freeze)
+        when :set then ::Parfe::TypeChecker::SMT.apply("select".freeze, [keys, key].freeze)
+        else ::Parfe::TypeChecker::SMT.negation(::Parfe::TypeChecker::SMT.equality(::Parfe::TypeChecker::SMT.apply("select".freeze, [keys, key].freeze), ::Parfe::TypeChecker::SMT.named("v.nil".freeze)))
+        end
+      end
+
+      # The equalities of the assertions with a map that a comprehension writes, as pairs of the two values, which are
+      # maps where they are equal, and the entries of each two frozen hashes, one of which is such a map, as `equalities`.
+      # The third of each is whether it is of two frozen hashes.
+      def map_equalities(assertions, shallow)
+        found = ::Hash.new()
+        unless @named.values.any? { |function| !function.domain.nil? }
+          return ::Array.new()
+        end
+        contents = ::Hash.new()
+        assertions.each { |assertion| collect_maps(assertion, found, contents) }
+        values = contents.values.freeze
+        values.each_with_index do |left, index|
+          values.drop(index + 1).each do |right|
+            if (written_map?(left) || written_map?(right)) && !(shallow && (field_entries?(left) || field_entries?(right)))
+              found["#{left} #{right}".freeze] = [left, right, true].freeze
+            end
+          end
+        end
+        found.values.reject { |left, right, _| nil_value?(left) || nil_value?(right) }
+      end
+
+      # The equalities with a map that a comprehension writes in the term, and the entries of its frozen hashes
+      private def collect_maps(subject, found, contents)
+
+
+        case subject
+        when ::Parfe::TypeChecker::SMT::Apply
+          arguments = subject.arguments
+          left = arguments[0]
+          right = arguments[1]
+          if left && right && !variable?(subject)
+            if subject.function == "=".freeze && (written_map?(left) || written_map?(right)) && !own_entries?(left, right)
+              found[subject.to_s.freeze] = [left, right, false].freeze
+            end
+          end
+          if left && subject.function == "frozen.Hash".freeze && !variable?(subject)
+            contents[left.to_s.freeze] = left
+          end
+          arguments.each { |argument| collect_maps(argument, found, contents) }
+        when ::Parfe::TypeChecker::SMT::Quantifier
+          collect_maps(subject.body, found, contents)
+        end
+      end
+
+      # Whether the value is a map that is written with a comprehension
+      private def written_map?(subject)
+        unless subject.is_a?(::Parfe::TypeChecker::SMT::Apply) && subject.function == "v.map".freeze
+          return false
+        end
+        ::Parfe::TypeChecker::SMT.function_list(subject).any? { |name| entries_function?(name) }
+      end
+
+      private def entries_function?(name); name.freeze
+        function = @named[name]
+        function ? !function.domain.nil? : false
+      end
+
+      # Whether the value is the entries of a hash that a function reads, as a field of a `data`
+      private def field_entries?(subject)
+        state = subject.is_a?(::Parfe::TypeChecker::SMT::Apply) && subject.function == "Hash#entries".freeze ? subject.arguments[0] : nil
+        state.is_a?(::Parfe::TypeChecker::SMT::Apply) && state.arguments[0].is_a?(::Parfe::TypeChecker::SMT::Apply)
+      end
+
+      # Whether the equality is what a query says of the entries of `(frozen.Hash m)`, which are `m`
+      private def own_entries?(left, right)
+        state = left.is_a?(::Parfe::TypeChecker::SMT::Apply) ? left.arguments[0] : nil
+        hash = state.is_a?(::Parfe::TypeChecker::SMT::Apply) ? state.arguments[0] : nil
+        hash.is_a?(::Parfe::TypeChecker::SMT::Apply) && hash.function == "frozen.Hash".freeze && hash.arguments[0] == right
       end
 
       # The equalities of the assertions with a comprehension, as pairs of the two values, which are sequences where

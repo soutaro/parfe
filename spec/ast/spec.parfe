@@ -7,7 +7,7 @@ module Parfe
     module Spec
       # A formula or a term
       type node = Quantifier | Sum | Range | Every | Binary | Unary | Comparison | Is | If | Let | Variable | InstanceVariable
-        | Call | Post | RubyExpression | Literal | Sequence | Comprehension | Map | Set | Data | Nil | Self | Result
+        | Call | Post | RubyExpression | Literal | Sequence | Comprehension | Entries | Map | Set | Data | Nil | Self | Result
         | EmptySet | Constant
 
       # `∀ i ∈ 0...xs.size. φ` and `∃ s ∈ shapes. s is Circle`. `kind` is `:forall` or `:exists`.
@@ -104,6 +104,12 @@ module Parfe
       # `[line(entry) | entry ∈ entries]`: the sequence of the term `body` for the elements of a sequence, in their
       # order. `binder` is the `Binder` of the element, whose `domain` is the term of the sequence.
       data Comprehension(body :: node, binder :: Binder, location :: Location)
+      end
+
+      # `{k => t | k ∈ s}` and `{k => t | k => v ∈ m}`: the map of the keys, which are the elements of a sequence or the
+      # members of a set, or the keys of a map, to the term `body`. `binder` is the `Binder` of the
+      # key, whose `domain` is the term after `∈`, and `value` the name of the value of the key, or nil.
+      data Entries(body :: node, binder :: Binder, value :: Symbol?, location :: Location)
       end
 
       # `{k => v, l => w}` and `{}`: the map of the keys to the values. `entries` are the `MapEntry`s, in the order they

@@ -298,7 +298,7 @@ module Parfe
             check_formula(entry.key)
             check_formula(entry.value)
           end
-        when AST::Spec::Comprehension
+        when AST::Spec::Comprehension, AST::Spec::Entries
           check_formula(node.binder.domain)
           check_formula(node.body)
         when AST::Spec::Data

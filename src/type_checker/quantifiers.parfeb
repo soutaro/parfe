@@ -311,6 +311,10 @@ module Parfe
           if @used.key?([universal, key]) || @count >= LIMIT
             next
           end
+          # What a comprehension is of the key for which two maps differ is said where the key is named
+          if SMT.difference?(key) && universal.quantifier.set == SMT.every_key
+            next
+          end
           @used[[universal, key]] = true
           @count += 1
           let within, matter = instance(universal.quantifier, universal.holds, index)
@@ -439,7 +443,9 @@ module Parfe
         let low = quantifier.low
         let high = quantifier.high
         let within =
-          if set
+          if set == SMT.every_key
+            SMT.truth
+          elsif set
             SMT.apply("select", [set, index])
           elsif low && high
             SMT.conjunction([SMT.apply("<=", [low, index]), SMT.apply("<", [index, high])])
