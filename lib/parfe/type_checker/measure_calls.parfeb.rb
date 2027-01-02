@@ -12,12 +12,16 @@ module Parfe
 
 
 
-      # What is around a call: no quantifier, sum, or comprehension, `∃` only, or another of them
+      # What is around a call: no quantifier, sum, or comprehension, comprehensions only, `∃` only, or another of them
+
+
+      # What names a value around a call: a `let`, or a comprehension, whose variable is an element of its sequence
 
 
       # A call of a measure of the group in the term of a measure: `node` is the `Spec::Call`, or the `Spec::Variable` of
       # a measure without parameters. `conditions` are the `Condition`s where it is called, `lets` the `Spec::Let`s
-      # around it, outermost first, and `within` is what is around it of the quantifiers, the sums, and the comprehensions.
+      # and the comprehensions around it, outermost first, and `within` is what is around it of the quantifiers, the
+      # sums, and the comprehensions.
       ::Parfe::TypeChecker::MeasureCalls::Site = ::Data.define(:callee, :node, :conditions, :lets, :within); class ::Parfe::TypeChecker::MeasureCalls::Site; def initialize(callee:, node:, conditions:, lets:, within:) = super(callee: callee, node: node, conditions: conditions.freeze, lets: lets.freeze, within: within)
 
 
@@ -28,7 +32,7 @@ module Parfe
       end
 
       # `formula` holds where the call is, or does not when `holds` is false. `lets` is the number of the `Spec::Let`s
-      # of the site around it.
+      # and the comprehensions of the site around it.
       ::Parfe::TypeChecker::MeasureCalls::Condition = ::Data.define(:formula, :holds, :lets); class ::Parfe::TypeChecker::MeasureCalls::Condition
 
 
@@ -111,6 +115,49 @@ module Parfe
         end
         # The variable is read in a block, so it is not new there
         groups.dup
+      end
+
+      # Whether the term has a comprehension
+      def self.comprehension?(node)
+
+        case node
+        when ::Parfe::AST::Spec::Comprehension
+          true
+        when ::Parfe::AST::Spec::Quantifier
+          node.binders.any? { |binder| comprehension?(binder.domain) } || comprehension?(node.body)
+        when ::Parfe::AST::Spec::Sum
+          node.binders.any? { |binder| comprehension?(binder.domain) } || comprehension?(node.body)
+        when ::Parfe::AST::Spec::Binary
+          comprehension?(node.left) || comprehension?(node.right)
+        when ::Parfe::AST::Spec::Unary
+          comprehension?(node.operand)
+        when ::Parfe::AST::Spec::Range
+          comprehension?(node.left) || comprehension?(node.right)
+        when ::Parfe::AST::Spec::Comparison
+          node.operands.any? { |operand| comprehension?(operand) }
+        when ::Parfe::AST::Spec::Is
+          comprehension?(node.subject)
+        when ::Parfe::AST::Spec::If
+          comprehension?(node.condition) || comprehension?(node.then_branch) || comprehension?(node.else_branch)
+        when ::Parfe::AST::Spec::Let
+          comprehension?(node.value) || comprehension?(node.body)
+        when ::Parfe::AST::Spec::Call
+          comprehension?(node.receiver) || node.arguments.any? { |argument| comprehension?(argument) }
+        when ::Parfe::AST::Spec::InstanceVariable
+          comprehension?(node.receiver)
+        when ::Parfe::AST::Spec::Post
+          comprehension?(node.subject)
+        when ::Parfe::AST::Spec::Sequence
+          node.elements.any? { |element| comprehension?(element) }
+        when ::Parfe::AST::Spec::Set
+          node.elements.any? { |element| comprehension?(element) }
+        when ::Parfe::AST::Spec::Map
+          node.entries.any? { |entry| comprehension?(entry.key) || comprehension?(entry.value) }
+        when ::Parfe::AST::Spec::Data
+          node.arguments.any? { |argument| comprehension?(argument) }
+        else
+          false
+        end
       end
 
       private def bound_names(definition)
@@ -233,7 +280,9 @@ module Parfe
           walk(node.binder.domain, definition, bound, conditions, lets, within, found)
           inner = bound.dup
           inner[node.binder.name] = true
-          walk(node.body, definition, inner, conditions, lets, :every, found)
+          # A call in comprehensions only is of an element of each sequence, which is named as a `let` is
+          only = within == :nothing || within == :each
+          walk(node.body, definition, inner, conditions, only ? lets + [node].freeze : lets, only ? :each : :every, found)
         when ::Parfe::AST::Spec::Binary
           walk(node.left, definition, bound, conditions, lets, within, found)
           case node.operator

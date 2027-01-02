@@ -111,33 +111,52 @@ module Parfe
         "rec?#{measure_name.join("::")}".freeze
       end
 
+      # The names of the functions of the measures of a group that is defined, by the names of the measures
+      def group(templates :: view Array⟨Template⟩) → frozen Hash⟨frozen Array⟨Symbol⟩, frozen String⟩?
+        @groups[Recursions.key(templates)]
+      end
+
+      # The names that the functions of the measures of the group that is defined next have, by their placeholders
+      def names(templates :: view Array⟨Template⟩) → fresh Hash⟨frozen String, frozen String⟩
+        let number = @groups.size
+        let found = new Hash⟨frozen String, frozen String⟩()
+        templates.each { |template| found[Recursions.placeholder(template.measure)] = "rec.#{number}.#{template.measure.join("::")}".freeze }
+        found
+      end
+
       # The names of the functions of the measures of a group, by the names of the measures, with the templates of its
       # terms
-      def define(templates :: view Array⟨Template⟩) → frozen Hash⟨frozen Array⟨Symbol⟩, frozen String⟩
+      #
+      # The term of a comprehension of a template is a function, which calls the measures of the group by their
+      # placeholders too: `renamed` is the names of `names`, with those of the functions of the same terms with the
+      # names of the group for the functions of the comprehensions, which the terms of the functions are written with.
+      def define(templates :: view Array⟨Template⟩, renamed :: view Hash⟨frozen String, frozen String⟩) → frozen Hash⟨frozen Array⟨Symbol⟩, frozen String⟩
         modifies @functions, @groups
-        let key = templates.map do |template|
-          "#{template.measure.join("::")} #{template.parameters.join(" ")} #{template.body} #{(template.decreases || ([] :: frozen Array⟨SMT::term⟩)).join(" ")} #{template.link}"
-        end.join("\n").freeze
+        let key = Recursions.key(templates)
         let found = @groups[key]
         if found
           return found
         end
-        let number = @groups.size
-        let names = new Hash⟨frozen String, frozen String⟩()
-        templates.each { |template| names[Recursions.placeholder(template.measure)] = "rec.#{number}.#{template.measure.join("::")}".freeze }
+        let named = new Hash⟨frozen Array⟨Symbol⟩, frozen String⟩()
         templates.each do |template|
-          let name = names.fetch(Recursions.placeholder(template.measure))
-          let body = rename(template.body, names)
+          let name = renamed.fetch(Recursions.placeholder(template.measure))
+          let body = Recursions.rename(template.body, renamed)
           @functions[name] = new Function(
             name: name, parameters: template.parameters, body: body, sort: template.sort, type: template.type, decreases: template.decreases,
             link: template.link, choosing: SMT.chosen?(body)
           )
+          named[template.measure] = name
         end
-        let named = new Hash⟨frozen Array⟨Symbol⟩, frozen String⟩()
-        templates.each { |template| named[template.measure] = names.fetch(Recursions.placeholder(template.measure)) }
         let defined = named.freeze
         @groups[key] = defined
         defined
+      end
+
+      # The templates of a group as a text, which names the group
+      def self.key(templates :: view Array⟨Template⟩) → frozen String
+        templates.map do |template|
+          "#{template.measure.join("::")} #{template.parameters.join(" ")} #{template.body} #{(template.decreases || ([] :: frozen Array⟨SMT::term⟩)).join(" ")} #{template.link}"
+        end.join("\n").freeze
       end
 
       def function(name :: view String) → Function?
@@ -672,7 +691,7 @@ module Parfe
       end
 
       # The term with the names of the functions for the placeholders
-      private def rename(subject :: SMT::term, names :: view Hash⟨frozen String, frozen String⟩) → SMT::term
+      def self.rename(subject :: SMT::term, names :: view Hash⟨frozen String, frozen String⟩) → SMT::term
         decreases subject
         case subject
         when SMT::Apply
